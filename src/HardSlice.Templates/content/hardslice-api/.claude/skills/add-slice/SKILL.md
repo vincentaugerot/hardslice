@@ -166,6 +166,14 @@ An endpoint that only some callers may call, such as an administration endpoint 
 
 When the use case produces a fact that other code reacts to, use the `add-domain-event` skill once the slice passes. A domain event handler without tests (HS014, HS018) is a reaction slice: `add-domain-event` gives it its tests, which handle the event and assert what the handler changed.
 
+## Limits of requests of a module or an endpoint
+
+Every request already passes the limit of requests by address of the application, the `GlobalLimiter` that `AddRateLimitingPerAddress` sets in `src/MyApp/Shared/Http/`: a new slice needs nothing for it. An endpoint that needs a stricter limit, such as a write that a script could repeat next to open reads, gets a policy of its own:
+
+1. Add the policy in `src/MyApp/Shared/Http/RateLimitingServiceCollectionExtensions.cs`, never in a module (HS017): a constant for its name, its limits in the section `RateLimiting` of `src/MyApp/appsettings.json` with their validation, and `limiter.AddPolicy(<name>, httpContext => RateLimitPartition.GetFixedWindowLimiter(...))` partitioned by `httpContext.Connection.RemoteIpAddress`, as the global limiter is.
+2. Require it where `docs/rules/HS015.md` says: on the group of the module, in `<Module>Module.cs`, for every endpoint of the module, or on the endpoint, in its slice, with `.RequireRateLimiting(<name>)`. A request then passes the global limit and the policy. A policy on the endpoint replaces the one of its group, and `DisableRateLimiting()` would take the endpoint out of the global limit too: never use it on a slice.
+3. Test its 429 next to the test of the 400 of the slice: `new AppFactory(database).KeepRateLimits()`, the limit lowered with `builder.UseSetting` in `WithWebHostBuilder`, and the requests sent from `app.CreateClientFrom(address)`, as `tests/MyApp.IntegrationTests/Shared/Http/RateLimitingTests.cs` does. A 429 is written by the middleware, never in the signature of the endpoint.
+
 ## Never
 
 These are the workarounds of [Forbidden](../../../AGENTS.md#forbidden); if the check cannot pass without one, stop and explain the conflict instead.

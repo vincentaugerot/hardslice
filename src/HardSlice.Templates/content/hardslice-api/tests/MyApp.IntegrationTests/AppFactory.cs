@@ -1,11 +1,15 @@
 using System.Collections.Concurrent;
+using System.Net;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using MyApp.Shared.Http;
 using MyApp.Shared.Messaging;
 using MyApp.Shared.Persistence;
 
@@ -19,6 +23,9 @@ namespace MyApp.IntegrationTests;
 // ASP.NET Core registers its own after them: they always run.
 // An endpoint that requires an authorization policy is called with app.CreateAuthorizedClient(policy), from AuthorizedClients.
 // The test of data that the application refuses when it starts reads why with app.StartFailure<TException>().
+// The limit of requests by address of Shared/Http is lifted, so that no test meets a 429 it did not ask for, unless the test keeps it
+// with KeepRateLimits(). A request of the test server has no remote address: app.CreateClientFrom(address) gives one to every request
+// of its client, as the connection of a client or of a proxy would.
 // The test of the 409 of two commands that change the same aggregate holds the first one before its commit with
 // app.HoldBeforeCommit<TCommand>(), lets the second one commit, then releases the first, which saves nothing and throws
 // ConflictException, answered with 409.
@@ -55,6 +62,17 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         return this;
     }
 
+    private bool _keptRateLimits;
+
+    // Keeps the limit of requests by address of the configuration in this instance, and in those derived from it with
+    // WithWebHostBuilder: for the tests of the limit, which may lower it with builder.UseSetting, such as RateLimiting:PermitLimit.
+    // Call it before the first request and the first use of Services.
+    public AppFactory KeepRateLimits()
+    {
+        _keptRateLimits = true;
+        return this;
+    }
+
     private readonly CommitHolds _commitHolds = new();
 
     // Holds the next command TCommand that this instance runs, or an instance derived from it with WithWebHostBuilder: once its
@@ -82,6 +100,9 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         {
             services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
             RemoveHostedServicesOfTheApplication(services);
+            if (!_keptRateLimits)
+                services.PostConfigure<RateLimitingOptions>(options => options.PermitLimit = int.MaxValue);
+            services.AddSingleton<IStartupFilter, RemoteAddressStartupFilter>();
             // Registered after the behaviors of the application, so inside TransactionBehavior: between the handler and the commit.
             services.AddSingleton(_commitHolds);
             services.AddScoped(typeof(IPipelineBehavior<,>), typeof(HoldBeforeCommitBehavior<,>));
@@ -138,6 +159,25 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         type.IsGenericType
             ? $"{type.Name[..type.Name.IndexOf('`')]}<{string.Join(", ", type.GetGenericArguments().Select(Describe))}>"
             : type.Name;
+
+    // The header by which a client of CreateClientFrom names the remote address of its requests, which the test server leaves empty.
+    internal const string RemoteAddressHeader = "X-AppFactory-Remote-Address";
+
+    // First in the pipeline, before the forwarded headers and the rate limiter: the remote address that the header names, as the
+    // connection would give it, the header removed.
+    private sealed class RemoteAddressStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, nextMiddleware) =>
+            {
+                if (context.Request.Headers.Remove(RemoteAddressHeader, out var address))
+                    context.Connection.RemoteIpAddress = IPAddress.Parse(address.ToString());
+                return nextMiddleware(context);
+            });
+            next(app);
+        };
+    }
 
     // ASP.NET Core registers this hosted service of its own once more after the test services: the server always runs, so its
     // removal is not logged.
@@ -255,6 +295,19 @@ public static class AppFactoryClients
 
         var client = app.CreateClient();
         authorize(client);
+        return client;
+    }
+}
+
+public static class AppFactoryRemoteAddresses
+{
+    // A client of the application <app>, an AppFactory or an instance derived from it with WithWebHostBuilder, whose every request
+    // comes from the remote address <remoteAddress>: a client, or a proxy that writes the address of its client in X-Forwarded-For,
+    // for the tests of what reads the address of a request, such as the limit of requests by address.
+    public static HttpClient CreateClientFrom(this WebApplicationFactory<Program> app, IPAddress remoteAddress)
+    {
+        var client = app.CreateClient();
+        client.DefaultRequestHeaders.Add(AppFactory.RemoteAddressHeader, remoteAddress.ToString());
         return client;
     }
 }

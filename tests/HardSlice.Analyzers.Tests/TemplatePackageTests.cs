@@ -3822,7 +3822,9 @@ public sealed class TemplatePackageTests
 
         sheet.ShouldContain("An authentication scheme that protects the endpoints of several modules, its options, its policy and the extension that registers them go in `Http`");
         Directory.GetFiles(Path.Combine(shared, "Http")).Select(Path.GetFileName).Order()
-            .ShouldBe(["BadRequestExceptionHandler.cs", "DomainExceptionHandler.cs", "ExplicitOffsetJsonConverter.cs", "ValidationExceptionHandler.cs"]);
+            .ShouldBe([
+                "BadRequestExceptionHandler.cs", "DomainExceptionHandler.cs", "ExplicitOffsetJsonConverter.cs",
+                "ForwardedHeadersServiceCollectionExtensions.cs", "RateLimitingServiceCollectionExtensions.cs", "ValidationExceptionHandler.cs"]);
         Directory.GetFiles(Path.Combine(shared, "Behaviors")).Select(File.ReadAllText)
             .ShouldAllBe(text => !text.Contains("IExceptionHandler") && !text.Contains("JsonConverter<"), "Behaviors holds an answer of the HTTP pipeline.");
     }
@@ -3848,6 +3850,79 @@ public sealed class TemplatePackageTests
             "An integration test of the 401 stands for the signature",
         })
             section.ShouldContain(expected);
+    }
+
+    // PB-129: the generated API limits the requests by address on the whole API, the counterpart of the FallbackPolicy, reads the
+    // address of a client behind a proxy from the forwarded headers of the proxies that the configuration names only, in that order in
+    // Program.cs, and marks the place of CORS without generating a policy. AppFactory lifts the limits, keeps them for a test and gives a
+    // request its remote address. HS015.md, add-slice, AGENTS.md and the getting started say where each goes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Generated_API_limits_requests_by_address_behind_the_proxies_that_its_configuration_names(bool noSample)
+    {
+        var repository = FindRepositoryRoot();
+        var template = TemplateRoot(repository);
+        var program = File.ReadAllText(Path.Combine(template, "src", "MyApp", "Program.cs"));
+        var http = Path.Combine(template, "src", "MyApp", "Shared", "Http");
+        var rateLimiting = File.ReadAllText(Path.Combine(http, "RateLimitingServiceCollectionExtensions.cs"));
+        var forwardedHeaders = File.ReadAllText(Path.Combine(http, "ForwardedHeadersServiceCollectionExtensions.cs"));
+        var appFactory = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "AppFactory.cs"));
+        var sheet = File.ReadAllText(Path.Combine(template, "docs", "rules", "HS015.md"));
+        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var gettingStarted = File.ReadAllText(Path.Combine(repository, "docs", "getting-started.md"));
+        var agents = AgentGuidance(File.ReadAllLines(Path.Combine(template, "AGENTS.md")), noSample);
+        using var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(template, "src", "MyApp", "appsettings.json")));
+
+        program.ShouldContain("builder.Services.AddRateLimitingPerAddress();");
+        program.ShouldContain("builder.Services.AddForwardedHeadersOfKnownProxies();");
+        var pipeline = new[] { "app.UseForwardedHeadersOfKnownProxies();", "app.UseExceptionHandler();", "app.UseCors()", "app.UseRateLimiter();" }
+            .Select(line => program.IndexOf(line, StringComparison.Ordinal))
+            .ToArray();
+        pipeline.ShouldAllBe(index => index >= 0);
+        pipeline.ShouldBeInOrder();
+        program.ShouldNotContain("AddCors");
+
+        rateLimiting.ShouldContain("limiter.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(");
+        rateLimiting.ShouldContain("httpContext.Connection.RemoteIpAddress?.ToString() ?? UnknownAddress");
+        rateLimiting.ShouldContain("limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;");
+        rateLimiting.ShouldContain("public const string Section = \"RateLimiting\";");
+        forwardedHeaders.ShouldContain("public const string Section = \"ForwardedHeaders\";");
+        forwardedHeaders.ShouldContain("return settings.NamesAProxy ? app.UseForwardedHeaders() : app;");
+        settings.RootElement.GetProperty("RateLimiting").GetProperty("PermitLimit").GetInt32().ShouldBe(100);
+        settings.RootElement.GetProperty("RateLimiting").GetProperty("WindowSeconds").GetInt32().ShouldBe(60);
+        settings.RootElement.GetProperty("ForwardedHeaders").GetProperty("KnownProxies").GetArrayLength().ShouldBe(0);
+        settings.RootElement.GetProperty("ForwardedHeaders").GetProperty("KnownNetworks").GetArrayLength().ShouldBe(0);
+
+        appFactory.ShouldContain("public AppFactory KeepRateLimits()");
+        appFactory.ShouldContain("services.PostConfigure<RateLimitingOptions>(options => options.PermitLimit = int.MaxValue);");
+        appFactory.ShouldContain("public static HttpClient CreateClientFrom(this WebApplicationFactory<Program> app, IPAddress remoteAddress)");
+
+        var section = sheet.Split("## Responses of the middleware\n")[1].Split("\n## ")[0];
+        foreach (var expected in new[]
+        {
+            "The limit of requests by address is global, the counterpart of the `FallbackPolicy`",
+            "A module, the next one generated included, is covered without a line on its group.",
+            "`RequireRateLimiting`",
+            "`DisableRateLimiting()` takes an endpoint out of the global limit too",
+            "`app.UseForwardedHeadersOfKnownProxies()` runs first in `Program.cs`, before the rate limiter",
+            "never clear `KnownProxies` and `KnownIPNetworks` without naming one",
+            "applied by `app.UseCors()` in `Program.cs`, after `app.UseExceptionHandler()` and before `app.UseRateLimiter()`",
+            "The solution generates no policy.",
+            "`new AppFactory(database).KeepRateLimits()`",
+            "`app.CreateClientFrom(address)`",
+        })
+            section.ShouldContain(expected);
+        addSlice.ShouldContain("## Limits of requests of a module or an endpoint");
+        addSlice.ShouldContain("`.RequireRateLimiting(<name>)`");
+        agents.ShouldContain(line => line.StartsWith("| `src/MyApp/Shared/Http/` | ", StringComparison.Ordinal)
+            && line.Contains("The limit of requests by address on the whole API (section `RateLimiting` of `src/MyApp/appsettings.json`)")
+            && line.Contains("where CORS goes"));
+        agents.ShouldContain(line => line.Contains("Behind a proxy, name it in `ForwardedHeaders:KnownProxies`"));
+        agents.ShouldContain(line => line.Contains("`KeepRateLimits()`") && line.Contains("`app.CreateClientFrom(address)`"));
+        MarkdownLines(agents).ShouldBeLessThan(150);
+        gettingStarted.ShouldContain("100 requests per address and per minute, set in the section `RateLimiting` of `src/Rooms/appsettings.json`");
+        gettingStarted.ShouldContain("Name the proxy in `ForwardedHeaders:KnownProxies`, or the network of the platform in `ForwardedHeaders:KnownNetworks`");
     }
 
     // Keeps the lines dotnet new keeps for the given --no-sample value: AGENTS.md branches only on NoSample, without nesting.
