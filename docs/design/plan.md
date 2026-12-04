@@ -48,6 +48,7 @@ Aucun composant HardSlice n'est requis au runtime de l'application générée.
 | Templates d'éléments | Ils créent les fichiers de leur élément et affichent les enregistrements à ajouter, que la skill ajoute. Le code généré compile sans diagnostic HS, ses tests et la vérification échouent tant qu'un marqueur `TODO(hardslice):` reste (31/10/2026) |
 | Événements de domaine | Publiés à leurs gestionnaires dans la transaction de la commande. Un gestionnaire vit dans une slice de réaction, agit par `AppDbContext`, sans `IMediator` ni effet externe. Pas d'outbox (31/10/2026) |
 | Vérification des hooks | `check` complet reste le seul verdict. `--build` après édition. Le hook de fin lance `check` s'il tient en 60 s, sinon un mode réduit aux slices touchées, selon la mesure de PB-045 (31/10/2026). Mesuré par PB-045 : `check` tient les 60 s, le hook de fin le lance, `--affected` n'est pas livré |
+| Bases de données | PostgreSQL seul jusqu'à v1.0, qui ajoute SQL Server comme choix à la génération. Les bases documentaires (Cosmos DB d'abord, puis MongoDB) viennent après v1.0, sous deux conditions : un outbox qui sort les réactions aux événements de la transaction de la commande, et une demande d'un projet réel. Elles prendraient la forme d'un second template de solution, pas d'une option de `hardslice-api` (04/12/2026) |
 | HS000 | Suppressions écrites dans le code source seulement. Les réglages globaux sont protégés par les hooks et la CI, puis repris en v0.5 avec la baseline (31/10/2026) |
 
 Les choix fonctionnels de la spécification restent engagés. Contraintes transverses retenues : niveaux d'analyse, baseline par occurrence, contrôle des faux positifs, budgets de performance et versions CLI/analyseurs identiques.
@@ -168,6 +169,16 @@ Le benchmark statistique, la baseline complète, le runner isolé, le catalogue 
 - fournir la documentation complète et versionnée,
 - tester les parcours greenfield et adoption de bout en bout,
 - fournir CI GitHub Actions et Azure Pipelines, politique de compatibilité, sécurité et contribution.
+- proposer le choix de la base à la génération, PostgreSQL ou SQL Server, avec les mêmes garanties sur les deux : non-chevauchement des réservations sous concurrence, jeton de concurrence de chaque agrégat (`xmin` sous PostgreSQL, `rowversion` sous SQL Server), migrations vérifiées,
+- proposer l'orchestration Aspire en option.
+
+### Après v1.0 : bases documentaires
+
+Un agrégat est une frontière de cohérence, comme un document : un agrégat sauvé en un document, avec son ETag pour la concurrence optimiste, respecte les règles telles qu'elles sont. Mais le template tient aujourd'hui ses garanties de la transaction relationnelle : les réactions aux événements de domaine tournent dans la transaction de la commande, le non-chevauchement repose sur une contrainte de la base, les requêtes projettent avec jointures et `GroupBy`, et `MigrationsTests` vérifie le modèle. Une base documentaire demande donc une autre architecture, pas un autre fournisseur EF Core.
+
+- **Prérequis** : un outbox, avec des réactions asynchrones et idempotentes. Il comble aussi sous PostgreSQL la limite des effets externes qu'un rollback doit annuler, et se planifie comme un livrable à part.
+- **Condition** : une demande d'un projet réel, remontée comme les frictions d'Ottawa vs Gatineau.
+- **Forme** : un second template de solution, Cosmos DB d'abord (fournisseur EF Core maintenu par Microsoft, public .NET sur Azure), puis MongoDB. Son exemple remodélise l'invariant de chevauchement dans un seul agrégat, le planning d'une salle, et ses requêtes lisent des modèles de lecture alimentés par les événements.
 
 ## 6. Traçabilité avec la spécification
 
