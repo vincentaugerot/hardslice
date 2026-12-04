@@ -165,3 +165,24 @@ Ask your agent to read `AGENTS.md`: it says where a use case goes, how to add a 
 - [Rules](rules.md): what each rule checks, the analysis modes and the known limits of each rule.
 
 The integration tests of a generated solution have two helpers for the hard cases. `app.HoldBeforeCommit<TCommand>()` of `AppFactory` holds a command after its handler and before its commit, for the test of the 409 of two commands that change the same aggregate. `PostgresDatabase.CreateIsolatedAsync()` gives a test a migrated database of its own, for a job over every row that matches a rule. `AddSingletonBuiltAtStart` builds a service when the application starts, such as reference data read from files, and stops the start on invalid data, under `AppFactory` too, where `app.StartFailure<TException>()` returns the exception that stopped it.
+
+## Deploying
+
+The solution builds its own image, from its root:
+
+```text
+docker build --tag rooms .
+docker run --rm --env PORT=8080 --publish 127.0.0.1:8080:8080 rooms
+curl http://127.0.0.1:8080/health
+```
+
+The `Dockerfile` publishes `src/Rooms` in Release with the analyzers of HardSlice on, so a violation fails the image as it fails the check, and `.dockerignore` keeps out the tests, the documentation and the files of the agents. The runtime is the image of ASP.NET Core, with the time zones that `TimeZoneInfo` reads and ICU, under a user without privileges. The container listens on the port of the `PORT` variable, 8080 without it, the port that a hosting platform gives, and reads its connection string in `ConnectionStrings__Database`. Give the host `GET /health` as the health check of the deployment: it answers `Healthy` once the API has started, never reads the database, and stays out of the OpenAPI document.
+
+The API never migrates its database. Apply the migrations of production from a clone of the commit to deploy, before you deploy the API that needs them:
+
+```text
+dotnet tool restore
+dotnet ef database update --project src/Rooms --connection '<connection string of production>'
+```
+
+`docs/deploying.md` of the solution lists the variables of the host, the proxy to name in `ForwardedHeaders` and the order of a migration that removes what the running version still reads. The application owns that file, the `Dockerfile` and `.dockerignore`: `dotnet hardslice upgrade` merges a later template into them in three ways.

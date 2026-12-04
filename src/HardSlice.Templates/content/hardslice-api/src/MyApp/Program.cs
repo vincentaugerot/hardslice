@@ -20,6 +20,8 @@ builder.Services.AddExceptionHandler<DomainExceptionHandler>();
 // the limit reads the address of the client behind a proxy (Shared/Http, docs/rules/HS015.md).
 builder.Services.AddRateLimitingPerAddress();
 builder.Services.AddForwardedHeadersOfKnownProxies();
+// GET /health, which the host of the image calls before it routes traffic to a deployment (docs/deploying.md).
+builder.Services.AddHealthCheckOfTheApi();
 builder.Services.AddPersistence(builder.Configuration);
 builder.Services.AddMediator();
 builder.Services.AddPipelineBehaviors();
@@ -35,6 +37,7 @@ app.UseExceptionHandler();
 // The default CORS policy of the application, once it has one in Shared/Http, is applied here by app.UseCors(): before the rate limiter,
 // so that its 429, like every other response to an allowed origin, carries the CORS headers that a page reads.
 app.UseRateLimiter();
+app.MapHealthCheckOfTheApi();
 #if (!NoSample)
 app.MapBookingsModule();
 #endif

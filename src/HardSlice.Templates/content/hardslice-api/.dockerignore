@@ -1,0 +1,19 @@
+# What the image of the API never reads (Dockerfile): the build publishes src/MyApp, from the files at the root that its build reads.
+**/bin/
+**/obj/
+**/TestResults/
+**/appsettings.Development.json
+.git/
+.hardslice/
+.claude/
+.agents/
+.codex/
+.github/
+.githooks/
+.config/
+.vs/
+.idea/
+*.user
+docs/
+scripts/
+tests/
