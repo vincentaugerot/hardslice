@@ -161,3 +161,5 @@ Ask your agent to read `AGENTS.md`: it says where a use case goes, how to add a 
 - [Item templates](item-templates.md): the `dotnet new` commands that generate a module, an aggregate, a command, a query or a domain event, which the skills call.
 - [Agent loop](agent-loop.md): what each supported agent reads, its hooks, the protected files and the skills.
 - [Rules](rules.md): what each rule checks, the analysis modes and the known limits of each rule.
+
+The integration tests of a generated solution have two helpers for the hard cases. `app.HoldBeforeCommit<TCommand>()` of `AppFactory` holds a command after its handler and before its commit, for the test of the 409 of two commands that change the same aggregate. `PostgresDatabase.CreateIsolatedAsync()` gives a test a migrated database of its own, for a job over every row that matches a rule. `AddSingletonBuiltAtStart` builds a service when the application starts, such as reference data read from files, and stops the start on invalid data, under `AppFactory` too, where `app.StartFailure<TException>()` returns the exception that stopped it.

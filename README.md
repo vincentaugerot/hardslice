@@ -1,23 +1,39 @@
 # HardSlice
 
-Vertical slices, kept clean by the build.
+**Your coding agent keeps your architecture, because the build fails when it doesn't.**
 
 [![CI](https://github.com/vincentaugerot/hardslice/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vincentaugerot/hardslice/actions/workflows/ci.yml)
+[![NuGet](https://img.shields.io/nuget/vpre/HardSlice.Templates?label=NuGet)](https://www.nuget.org/packages/HardSlice.Templates)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-HardSlice is a .NET kit that makes AI coding agents (and humans) respect a vertical slice architecture with a rich domain. The rules are not advice in a prompt: a violation fails `dotnet build` or `dotnet test`, with a one-line diagnostic that names the offending symbol, the expected fix, the skill that fixes it and a rule sheet. An agent reads it and repairs the architecture instead of working around it:
+HardSlice is a .NET kit for APIs in vertical slices around a rich domain, made for teams that let AI coding agents write the code. Its architecture rules are not advice in a prompt: a violation fails `dotnet build` or `dotnet test`, and the error tells the agent how to repair it.
+
+Works with Claude Code, Codex and GitHub Copilot CLI. Adds nothing to the runtime of your application.
+
+## The problem
+
+Give an agent a feature and it delivers the feature. The architecture is another story: a handler that calls the handler of another slice, an endpoint that queries the database itself, an entity with public setters, `DateTime.UtcNow` in the domain. Each shortcut passes the tests, and the codebase drifts one pull request at a time.
+
+Instructions in `AGENTS.md` or `CLAUDE.md` help until the context grows long or the shortcut looks tempting. Code review catches the drift late, if at all, once agents write most of the code.
+
+## How HardSlice stops it
+
+The rules run as Roslyn analyzers and architecture tests, so breaking one breaks the build. Each error is written for the agent that has to fix it: it names the offending symbol, the expected fix, the skill that applies it and the sheet of the rule.
 
 ```text
 HS016: 'CancelBookingHandler' in slice 'Bookings/CancelBooking' uses 'ConfirmBookingHandler' from slice 'Bookings/ConfirmBooking'. Slices never reference each other. Fix: move the shared rule into a domain aggregate, raise a domain event, or use the public contract of module 'Bookings'. Skill: extract-to-domain. Doc: 'docs/rules/HS016.md'.
 ```
 
-HardSlice adds nothing to the runtime of your application: its analyzers run at build time only, and its architecture tests live in your test projects.
+The agent reads it and repairs the design instead of working around it. Around the rules, a generated solution sets up the whole loop:
 
-## Status
+1. **Templates.** The agent generates each module, aggregate, command or query with `dotnet new`, already in its place, with tests that fail until the business logic is written.
+2. **Feedback after each edit.** A hook hands the agent the build errors of the files it just changed.
+3. **No way around the rules.** The hook refuses an edit of the files that set the rules: analyzer settings, architecture tests, hooks. A suppression needs a written justification.
+4. **No early hand-back.** The agent keeps working while the check fails at the end of its turn.
 
-**Preview.** The latest preview on NuGet.org is `0.3.0-preview.3`. To try the code of `main` before the next one, [build the packages locally](CONTRIBUTING.md#try-a-local-build-of-the-packages). The three packages, `HardSlice.Templates`, `HardSlice.Analyzers` and `HardSlice.Tool`, share one version. A preview may change its rules, its template and its commands from one preview to the next, but a generated solution keeps the template and the versions it was generated with. The [changelog](CHANGELOG.md) says what each version brings.
+A pre-commit hook and a GitHub Actions workflow run the same check, so a human gets the same guarantee as the agent.
 
-## Getting started
+## Try it in five minutes
 
 You need the .NET 10 SDK, a Docker-compatible container runtime for the integration tests, and Bash or PowerShell 7.
 
@@ -28,23 +44,39 @@ cd Rooms
 bash scripts/check.sh     # or: pwsh scripts/check.ps1
 ```
 
-The check builds the solution and runs its unit, architecture and integration tests. It exits 0 when everything passes. `Rooms` holds a `Bookings` sample module (`--no-sample` leaves it out). Then ask your agent to read `AGENTS.md` and give it a feature: it generates each element with a template, completes it, and is not done until the check passes. For example, the command slice it would generate to extend a booking:
+The check builds the solution and runs its unit, architecture and integration tests around a `Bookings` sample module (`--no-sample` leaves it out). It exits 0. Now open your agent in `Rooms` and give it a feature:
 
 ```text
-dotnet new hardslice-command --project src/Rooms/Rooms.csproj --module Bookings --name ExtendBooking --route extensions
+Read AGENTS.md, then let a guest extend a confirmed booking by a number of nights.
 ```
 
-`--route` and `--method` choose the endpoint of a slice, `--parameters` names the fields of a command, such as `ServiceDate:DateOnly`, or `none` makes it without parameters, `--endpoint none`, `--every` and `--daily-at` a system command that only the application sends, once, at regular intervals or every day at a local time, with `--retry` after a failed cycle and `--at-start` once at start too, whose handler reads the cycle that sent it from `RecurringCycleContext`, `hardslice-condition` the condition that decides before each cycle whether such a command is sent, `hardslice-query --result filtered --parameters From:DateOnly,To:DateOnly` a list that filters of the query string or of the route select, `--result summary` one DTO computed on what they select and `--response <Dto> --not-found` a command, both answering `null` with 404, `--result computed` one DTO and `--result computed-many` a list of DTOs computed from the services of the module, without stored aggregate, `hardslice-value-object --fields Amount:decimal,Currency:string` a value object with its values and the tests of its rules, a list with `<Type>[]` and a type of another module with `<Module>.<Type>`, and `--require <policy>` an endpoint protected by an authorization policy, with the test of its 401. In the integration tests, `app.HoldBeforeCommit<TCommand>()` holds a command before its commit, for the test of the 409 of two commands that change the same aggregate, and `PostgresDatabase.CreateIsolatedAsync()` gives a test a migrated database of its own, for a job over every row that matches a rule. `AddSingletonBuiltAtStart` builds a service when the application starts, such as reference data read from files, and stops the start on invalid data, under `AppFactory` too, where `app.StartFailure<TException>()` returns the exception that stopped it. [Getting started](docs/getting-started.md) has every step in detail, how to run the API against PostgreSQL, and what the check does. [Item templates](docs/item-templates.md) covers the eight element templates.
+The agent generates the slice with a template, completes it, and is not done until the check passes. To see the guard rails, ask it for a shortcut, such as having `CancelBooking` call the handler of `ConfirmBooking`, and watch the build refuse it.
+
+[Getting started](docs/getting-started.md) has every step in detail, how to run the API against PostgreSQL, and how to generate into an existing repository. [Item templates](docs/item-templates.md) lists the eight element templates and their options.
+
+## Built with HardSlice: Ottawa vs Gatineau
+
+[Ottawa vs Gatineau](https://ottawavsgatineau.com) compares what a household keeps each year on either side of the river, Ontario or Quebec: taxes and contributions, childcare, benefits, rent or property tax, transport, each figure with its source. It is a real public application, written largely by Claude Code and Codex, task after task, on the published HardSlice packages: 8 modules and about 1,900 tests. Its [source is on GitHub](https://github.com/vincentaugerot/ottawavsgatineau).
+
+Every time HardSlice got in the way, the agent wrote it down in a [friction log](https://github.com/vincentaugerot/ottawavsgatineau/blob/main/docs/hardslice-friction.md): 69 entries so far, 45 of them already closed by a HardSlice ticket. That log drives the next preview.
+
+## Evidence
+
+- [Agent fix demonstrations](demos/agent-fix/README.md): for each blocking rule, a solution that breaks it fails with exactly the diagnostic of that rule, the reference fix passes, and every known workaround (a suppression, a lowered severity, a changed test) is rejected. Claude Code fixed four of them, guided only by the diagnostic and its rule sheet. CI replays them on every push.
+- [Add-feature demonstration](demos/add-feature/README.md): Claude Code, Codex and Copilot CLI each delivered the same business request (a module, two aggregates, a command, a query and a domain event with its reaction) through the templates, with the check green and no protected file changed, as a verifier proves from their recorded traces.
+- [Analyzer cost](docs/performance/analyzers.md): on a solution of 21 modules, the analyzers add about 0.2 s to an incremental build after an edit.
+
+These are demonstrations, not a benchmark: each agent ran once. A public benchmark of agents with and without HardSlice is the next milestone.
 
 ## What you get
 
 | Part | What it does |
 |---|---|
 | `hardslice-api` solution template | An ASP.NET Core API in vertical slices around a separate domain project, with PostgreSQL, EF Core, a small in-house mediator and FluentValidation, its unit, integration and architecture tests, and the `Bookings` sample or none. |
-| Eight item templates | `hardslice-module`, `hardslice-aggregate`, `hardslice-entity`, `hardslice-value-object`, `hardslice-command`, `hardslice-query`, `hardslice-event` and `hardslice-condition` generate an element in its place with its tests, which fail until the element is completed. |
+| Eight item templates | A module, an aggregate, a child entity, a value object, a command, a query, a domain event and the condition of a scheduled command, each generated in its place with its tests. |
 | `HardSlice.Analyzers` | Roslyn analyzers that report the rules at build time and in the IDE. |
 | Architecture tests | The rules that span projects, modules and test folders, in every generated solution. |
-| `dotnet hardslice` | A local tool pinned to the version of the analyzers: `check` runs the whole verification and gives a `Fix:` to each error on a HardSlice file, `explain` prints the sheet of a rule, `hook` runs the hooks of the agents, `protected` lists the protected files, `upgrade` brings a solution to the template of its version, and merges in three ways the files of the application from the generation that the solution records in `.hardslice/generation/`. |
+| `dotnet hardslice` | A local tool: `check` runs the whole verification, `explain` prints the sheet of a rule, `hook` runs the hooks of the agents, `protected` lists the protected files, `upgrade` brings a solution to a newer version of the template. |
 | Agent kit | `AGENTS.md` and the instruction file of each agent, six skills, the hooks of Claude Code, Codex and Copilot CLI, a pre-commit hook and a GitHub Actions workflow. |
 
 ## Supported agents
@@ -54,11 +86,16 @@ dotnet new hardslice-command --project src/Rooms/Rooms.csproj --module Bookings 
 | Claude Code | `.claude/CLAUDE.md`, which imports `AGENTS.md` | native: the hooks of `.claude/settings.json` |
 | Codex | `AGENTS.md` | native: the hooks of `.codex/hooks.json`, once approved in `/hooks` |
 | GitHub Copilot CLI | `AGENTS.md`, `.github/copilot-instructions.md` and `GEMINI.md` | native: the hooks of `.github/hooks/hardslice.json` |
-| Gemini CLI | `GEMINI.md`, which imports `AGENTS.md` | fallback |
+| Gemini CLI | `GEMINI.md`, which imports `AGENTS.md` | fallback: the agent follows `AGENTS.md`, which tells it to run the check before it finishes |
 
-A native adapter refuses an edit of the files that set the rules, hands the build errors back to the agent after each edit (the errors of the edited files in full, a count of the others), and keeps it working while the check fails at the end of its turn. A failure that only a maintainer can fix, a protected HardSlice file that is missing or holds another version, is handed to the agent once, and it then hands back saying what a maintainer must do. With the fallback, the agent follows `AGENTS.md`, which tells it to run the check before it finishes. Codex skips the hooks of a project until a human approves each one in `/hooks`. [Agent loop](docs/agent-loop.md) details the hooks, the protected files and the skills.
+[Agent loop](docs/agent-loop.md) details the hooks, the protected files and the skills.
 
 ## Rules
+
+Twenty-two rules keep the slices apart, the domain pure and the handlers honest. Each generated solution carries their sheets in `docs/rules/`, and `dotnet hardslice explain <rule>` prints them. [Rules](docs/rules.md) explains the analysis modes and the known limits of each rule.
+
+<details>
+<summary>The twenty-two rules</summary>
 
 | Rule | Checks | Reported by |
 |---|---|---|
@@ -85,17 +122,11 @@ A native adapter refuses an edit of the files that set the rules, hands the buil
 | [HS901](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS901.md) | A type has one role: never both an entity and a domain event, a command and a query, or an entity and a request. | Analyzer at build time |
 | [HS902](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS902.md) | Every domain type EF Core maps as an entity implements `IEntity` or `IAggregateRoot`. | Analyzer at build time |
 
-Each generated solution carries these sheets in `docs/rules/`, and `dotnet hardslice explain <rule>` prints them. The MSBuild property `HardSliceAnalysisMode` (`Minimum`, `Recommended` or `All`, the one a generated solution sets) chooses which analyzer rules are on. [Rules](docs/rules.md) has the matrix of the modes and the known limits of each rule.
+</details>
 
-## Evidence
+## Status and limitations
 
-- [Agent fix demonstrations](demos/agent-fix/README.md): for each blocking rule, a solution that breaks it fails with exactly the diagnostic of that rule, the reference fix passes, and every known workaround is rejected. Claude Code fixed four of them, guided by the diagnostic and its rule sheet. CI replays them on every push.
-- [Add-feature demonstration](demos/add-feature/README.md): Claude Code, Codex and Copilot CLI each delivered one business request (a module, two aggregates, a command, a query and a domain event with its reaction) through the templates, the check green and no protected file changed, as a verifier proves from their recorded traces.
-- [Analyzer cost](docs/performance/analyzers.md): on a solution of 21 modules, the analyzers add about 0.2 s to an incremental build after an edit, and the checks of the hooks hold their budgets of 10 s after an edit and 60 s before an agent hands back.
-
-These are demonstrations, not a benchmark: each agent ran once. A benchmark with and without HardSlice is the next milestone.
-
-## Known limitations
+**Preview.** The latest preview on NuGet.org is `0.3.0-preview.3`. A preview may change its rules, its templates and its commands from one preview to the next, but a generated solution keeps the versions it was generated with, and `dotnet hardslice upgrade` moves it to a newer one. The three packages, `HardSlice.Templates`, `HardSlice.Analyzers` and `HardSlice.Tool`, share one version. The [changelog](CHANGELOG.md) says what each version brings. To try the code of `main` before the next preview, [build the packages locally](CONTRIBUTING.md#try-a-local-build-of-the-packages).
 
 - Only solutions generated by `hardslice-api` are supported. Adding HardSlice to an existing solution is planned for v0.5.
 - PostgreSQL is the only database. SQL Server and Aspire are planned for v1.0.
@@ -117,6 +148,8 @@ The limits of each rule, of the item templates and of the agent loop are in [Rul
 The [delivery plan](docs/design/plan.md), in French, details each version.
 
 ## Contributing, security and license
+
+Feedback from a real project is what shapes each preview: open an issue when HardSlice gets in your way, the way Ottawa vs Gatineau does.
 
 - [Contributing](CONTRIBUTING.md): build, test, conventions, and how to try a local build of the packages.
 - [Security](SECURITY.md): how to report a way around the protections in private.
