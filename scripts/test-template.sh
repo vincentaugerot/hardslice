@@ -5596,7 +5596,9 @@ probe_value_object_template() {
     "a field of an unknown type|field 'Count' of --fields has the type 'float'|--fields|Count:float" \
     "a field given twice|--fields names 'Count' twice, in any case|--fields|Count:int,COUNT:long" \
     "a field named as the value object|--fields names a field '$name', the name of the value object|--fields|$name:int" \
-    "a field named as a member of every record|--fields names a field 'ToString', a member that every record already has|--fields|ToString:string"; do
+    "a field named as a member of every record|--fields names a field 'ToString', a member that every record already has|--fields|ToString:string" \
+    "a field of a type of the domain without file|field 'Rate' of --fields has a type of the domain whose file src/$app_name.Domain/$module/MissingRate.cs does not exist|--fields|Count:int,Rate:MissingRate" \
+    "a field of a type of another module without file|field 'Ceiling' of --fields has a type of the domain whose file src/$app_name.Domain/Taxation/Money.cs does not exist|--fields|Ceiling:Taxation.Money?"; do
     IFS='|' read -r -a fields <<< "$refusal"
     # The valid value of each option that the refusal does not give, and none for --name in the run without name.
     arguments=(--project "$project")
@@ -5763,49 +5765,79 @@ CODE
 # object <name>, which it holds as a type of the domain: their parameters, properties and the rule of a required string, its test,
 # and a valid value of each base type. The valid value of the field of a type of the domain is a TODO(hardslice): marker, so that
 # only the tests of <name>Terms fail until the reference completion gives it one.
+# PB-132: the value object <name>, which has its tests, is refused when missing, and the enumeration <name>Kind, written by hand
+# beside it as add-aggregate says, is refused when it does not define the value, required or optional, each with its test.
 probe_value_object_fields() {
   local module="$1"
   local held="$2"
   local name="${held}Terms"
+  local kind="${held}Kind"
   local project="src/$app_name/$app_name.csproj"
   local source="src/$app_name.Domain/$module/$name.cs"
   local tests="tests/$app_name.Tests/Domain/$module/${name}Tests.cs"
+  local enumeration="src/$app_name.Domain/$module/$kind.cs"
   local value_object_output
   local expected
   local check_output
   local status
 
+  echo "==> Writing the enumeration $kind of module $module by hand, as add-aggregate says"
+  cat > "$app/$enumeration" <<CODE
+namespace $app_name.Domain.$module;
+
+public enum $kind
+{
+    Daily = 1,
+    Weekly = 2,
+}
+CODE
+
   echo "==> Generating the value object $name of module $module with --fields in $app_name"
   if ! value_object_output="$(new_item hardslice-value-object --project "$project" --module "$module" --name "$name" \
-    --fields "Label:string,Note:string?,Count:int,Since:DateOnly,Event:Guid,Rate:$held")"; then
+    --fields "Label:string,Note:string?,Count:int,Since:DateOnly,Event:Guid,Rate:$held,Kind:$kind,Period:$kind?")"; then
     printf '%s\n' "$value_object_output" >&2
     echo "error: dotnet new hardslice-value-object --fields failed on the value object $name of module $module in $app_name." >&2
     exit 1
   fi
-  for expected in "$source|    public $name(string label, string? note, int count, DateOnly since, Guid @event, $held rate)" \
+  for expected in "$source|    public $name(string label, string? note, int count, DateOnly since, Guid @event, $held rate, $kind kind, $kind? period)" \
     "$source|        if (string.IsNullOrWhiteSpace(label))" \
     "$source|            throw new DomainException(\"Label cannot be blank.\");" \
+    "$source|        if (rate is null)" \
+    "$source|            throw new DomainException(\"Rate cannot be missing.\");" \
+    "$source|        if (!Enum.IsDefined(kind))" \
+    "$source|            throw new DomainException(\"Kind cannot be a value that $kind does not define.\");" \
+    "$source|        if (period.HasValue && !Enum.IsDefined(period.Value))" \
+    "$source|            throw new DomainException(\"Period cannot be a value that $kind does not define.\");" \
     "$source|        Event = @event;" \
     "$source|    public string? Note { get; }" \
     "$source|    public $held Rate { get; }" \
+    "$source|    public $kind? Period { get; }" \
     "$tests|    public void Refuses_a_blank_Label()" \
-    "$tests|        Should.Throw<DomainException>(() => Create(\" \", ValidNote, ValidCount, ValidSince, ValidEvent, ValidRate));" \
+    "$tests|        Should.Throw<DomainException>(() => Create(\" \", ValidNote, ValidCount, ValidSince, ValidEvent, ValidRate, ValidKind, ValidPeriod));" \
+    "$tests|    public void Refuses_a_missing_Rate()" \
+    "$tests|        Should.Throw<DomainException>(() => Create(ValidLabel, ValidNote, ValidCount, ValidSince, ValidEvent, null!, ValidKind, ValidPeriod));" \
+    "$tests|    public void Refuses_an_undefined_Kind()" \
+    "$tests|        Should.Throw<DomainException>(() => Create(ValidLabel, ValidNote, ValidCount, ValidSince, ValidEvent, ValidRate, ($kind)(-1), ValidPeriod));" \
+    "$tests|    public void Refuses_an_undefined_Period()" \
+    "$tests|        Should.Throw<DomainException>(() => Create(ValidLabel, ValidNote, ValidCount, ValidSince, ValidEvent, ValidRate, ValidKind, ($kind)(-1)));" \
     "$tests|        value.Rate.ShouldBe(ValidRate);" \
     "$tests|    private static DateOnly ValidSince => new DateOnly(2026, 11, 24);" \
-    "$tests|        throw new NotImplementedException(\"TODO(hardslice): return a valid $held for Rate.\");"; do
+    "$tests|        throw new NotImplementedException(\"TODO(hardslice): return a valid $held for Rate.\");" \
+    "$tests|        throw new NotImplementedException(\"TODO(hardslice): return a valid $kind for Kind.\");" \
+    "$tests|        throw new NotImplementedException(\"TODO(hardslice): return a valid $kind for Period.\");"; do
     if ! grep -Fxq -- "${expected#*|}" "$app/${expected%%|*}"; then
       cat "$app/${expected%%|*}" >&2
       echo "error: dotnet new hardslice-value-object --fields did not write the line '${expected#*|}' in ${expected%%|*}." >&2
       exit 1
     fi
   done
-  if grep -q 'Refuses_a_blank_Note\|Refuses_a_.*_Count\|Refuses_a_.*_Rate' "$app/$tests"; then
+  if grep -q 'Refuses_a_blank_Note\|Refuses_a.*_Count\|Refuses_a.*_Since\|Refuses_a.*_Event' "$app/$tests"; then
     cat "$app/$tests" >&2
     echo "error: dotnet new hardslice-value-object --fields wrote a refusal test for a field without generated rule in $tests." >&2
     exit 1
   fi
 
-  echo "==> Checking that the check of $app_name fails on the tests of $name alone, which wait for a valid $held"
+  echo "==> Checking that the check of $app_name fails on the tests of $name alone, which wait for a valid $held and $kind"
   status=0
   check_output="$(run_check check.sh 2>&1)" || status=$?
   check_output="$(strip_ansi <<< "$check_output")"
@@ -5817,16 +5849,18 @@ probe_value_object_fields() {
     exit 1
   fi
 
-  echo "==> Completing the value object $name: a valid $held, and no rule beyond the generated one"
+  echo "==> Completing the value object $name: a valid $held and $kind, and no rule beyond the generated ones"
   sed -i '/TODO(hardslice): add the rules of the values/,+1d' "$app/$source"
-  perl -0pi -e "s/=>\n        throw new NotImplementedException\(\"TODO\(hardslice\): return a valid $held for Rate\.\"\);/=> new $held(3, 4);/" "$app/$tests"
+  perl -0pi -e "s/=>\n        throw new NotImplementedException\(\"TODO\(hardslice\): return a valid $held for Rate\.\"\);/=> new $held(3, 4);/;
+    s/=>\n        throw new NotImplementedException\(\"TODO\(hardslice\): return a valid $kind for Kind\.\"\);/=> $kind.Daily;/;
+    s/=>\n        throw new NotImplementedException\(\"TODO\(hardslice\): return a valid $kind for Period\.\"\);/=> $kind.Weekly;/" "$app/$tests"
   if grep -rl 'TODO(hardslice):' "$app/src" "$app/tests" --include='*.cs'; then
     echo "error: the reference completion of the value object $module/$name leaves TODO(hardslice): markers." >&2
     exit 1
   fi
   bash "$app/scripts/check.sh"
 
-  rm "${app:?}/${source:?}" "${app:?}/${tests:?}"
+  rm "${app:?}/${source:?}" "${app:?}/${tests:?}" "${app:?}/${enumeration:?}"
 }
 
 # PB-121: --fields writes a list of a base type and of a type of the domain, and a type of the domain of another module, alone and
@@ -5908,12 +5942,14 @@ probe_value_object_lists() {
     "$source|    public bool Equals($name? other) =>" \
     "$source|        && Rates.SequenceEqual(other.Rates)" \
     "$source|        && Equals(Rate, other.Rate)" \
+    "$source|            throw new DomainException(\"Rate cannot be missing.\");" \
     "$source|        && Steps.SequenceEqual(other.Steps);" \
     "$source|        foreach (var item in Steps)" \
     "$tests|    public void Refuses_a_missing_Counts()" \
     "$tests|    public void Refuses_a_missing_value_in_Rates()" \
     "$tests|        Should.Throw<DomainException>(() => Create(ValidLabels, ValidCounts, [default!], ValidRate, ValidSteps));" \
     "$tests|        Should.Throw<DomainException>(() => Create(ValidLabels, ValidCounts, ValidRates, ValidRate, null!));" \
+    "$tests|        Should.Throw<DomainException>(() => Create(ValidLabels, ValidCounts, ValidRates, null!, ValidSteps));" \
     "$tests|    private static string[] ValidLabels => [\"value\"];" \
     "$tests|    private static int[] ValidCounts => [1];" \
     "$tests|        throw new NotImplementedException(\"TODO(hardslice): return a valid list of $held for Rates.\");" \

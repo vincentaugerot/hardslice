@@ -2363,7 +2363,7 @@ public sealed class TemplatePackageTests
         symbols.GetProperty("Module").GetProperty("replaces").GetString().ShouldBe("ModuleName");
         symbols.GetProperty("Accepted").GetProperty("value").GetString()
             .ShouldBe("(AppIsKnown && NameIsGiven && NameIsPascalCase && ModuleIsPascalCase && ModuleExists && NameIsFree && !NameExists"
-                + " && FieldsAreWellFormed && FieldTypesAreKnown && !FieldsHaveDuplicate && !FieldIsTheType && !FieldIsRecordMember)");
+                + " && FieldsAreWellFormed && FieldTypesAreKnown && !FieldsHaveDuplicate && !FieldIsTheType && !FieldIsRecordMember && !FieldIsUndecided)");
         symbols.GetProperty("Fields").GetProperty("datatype").GetString().ShouldBe("text");
         var host = File.ReadAllText(Path.Combine(root, ".template.config", "dotnetcli.host.json"));
         host.ShouldContain("\"Fields\": {\n      \"longName\": \"fields\"");
@@ -2580,6 +2580,93 @@ public sealed class TemplatePackageTests
         addAggregate.ShouldContain("names it with its module in `--fields`, such as `Ceiling:Taxation.Money`, and its file and its tests take `using MyApp.Domain.Taxation;`.");
     }
 
+    // PB-132: the template reads the files of the domain to tell what each field of a type of the domain is. A type with its tests,
+    // a value object, an aggregate or an entity, is refused with DomainException when it is required and missing. An identifier,
+    // <Name>Id beside <Name>, is never missing. Any other type is an enumeration, refused when it does not define the value, even
+    // optional, with Enum.IsDefined. Each refusal has its test, null! or an undefined value cast from -1. A type of another module is
+    // read in the domain of that module, and lists, base types and an optional type with its tests have no rule of their own.
+    [Fact]
+    public void Value_object_item_template_refuses_a_missing_type_of_the_domain_and_a_value_that_an_enumeration_does_not_define()
+    {
+        using var config = JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(ValueObjectTemplateRoot(FindRepositoryRoot()), ".template.config", "template.json")));
+        var symbols = config.RootElement.GetProperty("symbols");
+        var fields = new Dictionary<string, string>
+        {
+            ["Fields"] = "Ceiling:Taxation.Money,City:City,Label:string,Workplace:Comparison.Workplace?,Room:RoomId,Home:Room,Floor:Taxation.Money?,Tiers:Money[],Event:Guid",
+            ["Module"] = "Housing",
+            ["DomainFiles"] = "/app/src/A.Domain/Housing/City.cs;/app/src/A.Domain/Housing/Room.cs;/app/src/A.Domain/Housing/RoomId.cs;"
+                + "/app/tests/A.Tests/Domain/Housing/RoomTests.cs;C:\\app\\src\\A.Domain\\Taxation\\Money.cs;C:\\app\\tests\\A.Tests\\Domain\\Taxation\\MoneyTests.cs;"
+                + "/app/src/A.Domain/Comparison/Workplace.cs",
+        };
+
+        Evaluated(symbols, "FieldKinds", fields).ShouldBe(
+            "Ceiling:Money:R,City:City:E,Label:string:B,Workplace:Workplace?:F,Room:RoomId:B,Home:Room:R,Floor:Money?:B,Tiers:Money[]:B,Event:Guid:B");
+        Evaluated(symbols, "FieldIsUndecided", fields).ShouldBe("false");
+        Evaluated(symbols, "FieldRules", fields).ShouldBe(
+            "        if (ceiling is null)\n            throw new DomainException(\"Ceiling cannot be missing.\");\n"
+            + "        if (!Enum.IsDefined(city))\n            throw new DomainException(\"City cannot be a value that City does not define.\");\n"
+            + "        if (string.IsNullOrWhiteSpace(label))\n            throw new DomainException(\"Label cannot be blank.\");\n"
+            + "        if (workplace.HasValue && !Enum.IsDefined(workplace.Value))\n"
+            + "            throw new DomainException(\"Workplace cannot be a value that Workplace does not define.\");\n"
+            + "        if (home is null)\n            throw new DomainException(\"Home cannot be missing.\");\n"
+            + "        if (tiers is null)\n            throw new DomainException(\"Tiers cannot be missing.\");\n"
+            + "        if (tiers.Contains(default!))\n            throw new DomainException(\"Tiers cannot hold a missing value.\");\n");
+        var others = "ValidLabel, ValidWorkplace, ValidRoom, ValidHome, ValidFloor, ValidTiers, ValidEvent";
+        var tests = Evaluated(symbols, "FieldRefusalTests", fields);
+        tests.ShouldStartWith(
+            "    [Fact]\n    public void Refuses_a_missing_Ceiling()\n    {\n"
+            + $"        Should.Throw<DomainException>(() => Create(null!, ValidCity, {others}));\n    }}\n\n"
+            + "    [Fact]\n    public void Refuses_an_undefined_City()\n    {\n"
+            + $"        Should.Throw<DomainException>(() => Create(ValidCeiling, (City)(-1), {others}));\n    }}\n\n");
+        tests.ShouldContain("    public void Refuses_an_undefined_Workplace()\n    {\n"
+            + "        Should.Throw<DomainException>(() => Create(ValidCeiling, ValidCity, ValidLabel, (Workplace)(-1), ValidRoom, ValidHome, ValidFloor, ValidTiers, ValidEvent));\n");
+        tests.ShouldContain("    public void Refuses_a_missing_Home()\n");
+        foreach (var name in new[] { "Room", "Floor", "Event" })
+            tests.ShouldNotContain($"_{name}()");
+        // The valid value of an enumeration stays the marker that the test completes.
+        Evaluated(symbols, "FieldSamples", fields).ShouldContain(
+            "    private static City ValidCity =>\n        throw new NotImplementedException(\"TODO(hardslice): return a valid City for City.\");\n");
+        // Without --fields, Value:decimal takes no rule.
+        Evaluated(symbols, "FieldRules", new Dictionary<string, string> { ["Fields"] = "Value:decimal" }).ShouldBe("");
+    }
+
+    // PB-132: a field of a type of the domain whose file does not exist, in the module of the value object or in another, is refused
+    // with the code 105, with the name of the field and the file that the template looked for. A list of it is not.
+    [Theory]
+    [InlineData("Count:int,Rate:DeliveryRate", "true", "Rate", "Reliability/DeliveryRate")]
+    [InlineData("Ceiling:Taxation.Money?,Count:int", "true", "Ceiling", "Taxation/Money")]
+    [InlineData("Level:Level,Kind:Taxation.Kind", "true", "Kind", "Taxation/Kind")]
+    [InlineData("Rates:DeliveryRate[],Count:int,Since:DateOnly?", "false", "", "")]
+    [InlineData("Level:Level,Id:TripId,Trip:Trip", "false", "", "")]
+    public void Value_object_item_template_refuses_a_type_of_the_domain_whose_file_does_not_exist(string list, string undecided, string field, string file)
+    {
+        using var config = JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(ValueObjectTemplateRoot(FindRepositoryRoot()), ".template.config", "template.json")));
+        var symbols = config.RootElement.GetProperty("symbols");
+        var inputs = new Dictionary<string, string>
+        {
+            ["Fields"] = list,
+            ["Module"] = "Reliability",
+            ["DomainFiles"] = "/app/src/A.Domain/Reliability/Level.cs;/app/src/A.Domain/Reliability/Trip.cs;/app/src/A.Domain/Reliability/TripId.cs;"
+                + "/app/tests/A.Tests/Domain/Reliability/TripTests.cs;/app/src/A.Domain/Schedule/Kind.cs;/app/tests/A.Tests/Domain/Taxation/MoneyTests.cs",
+        };
+
+        Evaluated(symbols, "FieldIsUndecided", inputs).ShouldBe(undecided);
+        if (undecided == "true")
+        {
+            Evaluated(symbols, "UndecidedFieldName", inputs).ShouldBe(field);
+            Evaluated(symbols, "UndecidedFieldFile", inputs).ShouldBe(file);
+        }
+        symbols.GetProperty("UndecidedFieldName").GetProperty("fileRename").GetString().ShouldBe("UndecidedFieldName");
+        symbols.GetProperty("UndecidedFieldFile").GetProperty("fileRename").GetString().ShouldBe("UndecidedFieldFile");
+        var refusal = config.RootElement.GetProperty("postActions").EnumerateArray()
+            .Single(action => action.GetProperty("id").GetString() == "refuseUndecidedField");
+        refusal.GetProperty("condition").GetString().ShouldBe("(FieldsAreWellFormed && FieldTypesAreKnown && FieldIsUndecided)");
+        refusal.GetProperty("manualInstructions")[0].GetProperty("text").GetString().ShouldStartWith(
+            "error: field 'UndecidedFieldName' of --fields has a type of the domain whose file src/MyApp.Domain/UndecidedFieldFile.cs does not exist.");
+    }
+
     // PB-121: the refusal of an unknown type names the field and its type, and says the form of a list and of a type of another module.
     [Theory]
     [InlineData("Count:int,Tiers:CreditRateTier[]?", "Tiers", "CreditRateTier[]?")]
@@ -2612,7 +2699,7 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(13);
+        refusals.Length.ShouldBe(14);
         refusals.Length.ShouldBe(postActions.Length - 1);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
@@ -2667,8 +2754,8 @@ public sealed class TemplatePackageTests
         MarkdownLines(agents).ShouldBeLessThan(150);
         addAggregate.ShouldContain("\n## Value objects\n");
         addAggregate.ShouldContain("dotnet new hardslice-value-object --project src/MyApp/MyApp.csproj --module <Module> --name <Name> --fields <Name>:<Type>[,<Name>:<Type>...]\n");
-        // PB-114: the rules that the types do not say, an enum checked with Enum.IsDefined, and the equality of a list.
-        addAggregate.ShouldContain("a value of an enum that it does not define (`Enum.IsDefined`)");
+        // PB-114: the rules that the types do not say and the equality of a list. PB-132: an enum checked with Enum.IsDefined by the template.
+        addAggregate.ShouldContain("a field of an enumeration, optional or not, when it holds a value that the enumeration does not define (`Enum.IsDefined`)");
         addAggregate.ShouldContain("Citations.SequenceEqual(other.Citations)");
     }
 
