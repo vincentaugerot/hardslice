@@ -31,7 +31,7 @@
     "Fields": {
       "type": "parameter",
       "datatype": "text",
-      "description": "The values of the value object, as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, or a type of the domain in PascalCase, such as another value object or an enum, followed by ? when the value is optional, such as Level:InterpretationLevel,Justification:string,Note:string?. A type followed by [] is a list of it, such as Tiers:CreditRateTier[], without ? after it: an empty list says the absence. A type of the domain of another module is prefixed with that module, such as Ceiling:Taxation.Money, which writes its using. Each one is a parameter of the constructor and a property without setter. A required string cannot be blank, a list cannot be missing nor hold a missing value, each refused with its test, and the compiler already refuses a null for a required field. Value:decimal by default."
+      "description": "The values of the value object, as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, or a type of the domain in PascalCase, such as another value object or an enum, followed by ? when the value is optional, such as Level:InterpretationLevel,Justification:string,Note:string?. A type followed by [] is a list of it, such as Tiers:CreditRateTier[], without ? after it: an empty list says the absence. A type of the domain of another module is prefixed with that module, such as Ceiling:Taxation.Money, which writes its using. Each one is a parameter of the constructor and a property without setter. A required string cannot be blank, a list cannot be missing nor hold a missing value, a required type of the domain with its tests, such as a value object, cannot be missing, and an enumeration of the domain, a type without tests other than an identifier, cannot hold a value that it does not define, even optional, each refused with its test: the file of each type of the domain must exist. Value:decimal by default."
     },
     "AppName": {
       "type": "bind",
@@ -240,7 +240,7 @@
     },
     "Accepted": {
       "type": "computed",
-      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && ModuleIsPascalCase && ModuleExists && NameIsFree && !NameExists && FieldsAreWellFormed && FieldTypesAreKnown && !FieldsHaveDuplicate && !FieldIsTheType && !FieldIsRecordMember)"
+      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && ModuleIsPascalCase && ModuleExists && NameIsFree && !NameExists && FieldsAreWellFormed && FieldTypesAreKnown && !FieldsHaveDuplicate && !FieldIsTheType && !FieldIsRecordMember && !FieldIsUndecided)"
     },
     "DefaultFields": {
       "type": "generated",
@@ -401,6 +401,153 @@
           {
             "regex": "(?<=:)[A-Z][A-Za-z0-9]*\\.",
             "replacement": ""
+          }
+        ]
+      }
+    },
+    "FieldKindsProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "Module"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "FieldsList"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "DomainFilesOrEmpty"
+          }
+        ]
+      }
+    },
+    "FieldKindsQualified": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldKindsProbe",
+        "steps": [
+          {
+            "regex": "(?<=^([A-Za-z0-9]+)\\|(?:[^|,]*,)*[A-Za-z0-9]+:)(?!(?:Guid|DateOnly|TimeOnly|DateTimeOffset)[?\\[,|])(?=[A-Z][A-Za-z0-9]*[?\\[,|])",
+            "replacement": "$1."
+          },
+          {
+            "regex": "(?<=^[^|]*\\|(?:[^|,]*,)*)([A-Za-z0-9]+):((?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??|[^,|]*\\[\\])(?=[,|])",
+            "replacement": "$1:$2:B"
+          },
+          {
+            "regex": "(?<=^[^|]*\\|(?:[^|,]*,)*)([A-Za-z0-9]+):([A-Za-z0-9]+)\\.([A-Za-z0-9]+)(?=[,|])(?=[^|]*\\|(?:.*;)?[^;]*\\.Tests[/\\\\]Domain[/\\\\]\\2[/\\\\]\\3Tests\\.cs(?:;|$))(?=[^|]*\\|(?:.*;)?[^;]*\\.Domain[/\\\\]\\2[/\\\\]\\3\\.cs(?:;|$))",
+            "replacement": "$1:$2.$3:R"
+          },
+          {
+            "regex": "(?<=^[^|]*\\|(?:[^|,]*,)*)([A-Za-z0-9]+):([A-Za-z0-9]+)\\.([A-Za-z0-9]+)\\?(?=[,|])(?=[^|]*\\|(?:.*;)?[^;]*\\.Tests[/\\\\]Domain[/\\\\]\\2[/\\\\]\\3Tests\\.cs(?:;|$))(?=[^|]*\\|(?:.*;)?[^;]*\\.Domain[/\\\\]\\2[/\\\\]\\3\\.cs(?:;|$))",
+            "replacement": "$1:$2.$3?:B"
+          },
+          {
+            "regex": "(?<=^[^|]*\\|(?:[^|,]*,)*)([A-Za-z0-9]+):([A-Za-z0-9]+)\\.([A-Za-z0-9]+)Id(\\??)(?=[,|])(?=[^|]*\\|(?:.*;)?[^;]*\\.Domain[/\\\\]\\2[/\\\\]\\3Id\\.cs(?:;|$))(?=[^|]*\\|(?:.*;)?[^;]*\\.Domain[/\\\\]\\2[/\\\\]\\3\\.cs(?:;|$))",
+            "replacement": "$1:$2.$3Id$4:B"
+          },
+          {
+            "regex": "(?<=^[^|]*\\|(?:[^|,]*,)*)([A-Za-z0-9]+):([A-Za-z0-9]+)\\.([A-Za-z0-9]+)(?=[,|])(?=[^|]*\\|(?:.*;)?[^;]*\\.Domain[/\\\\]\\2[/\\\\]\\3\\.cs(?:;|$))",
+            "replacement": "$1:$2.$3:E"
+          },
+          {
+            "regex": "(?<=^[^|]*\\|(?:[^|,]*,)*)([A-Za-z0-9]+):([A-Za-z0-9]+)\\.([A-Za-z0-9]+)\\?(?=[,|])(?=[^|]*\\|(?:.*;)?[^;]*\\.Domain[/\\\\]\\2[/\\\\]\\3\\.cs(?:;|$))",
+            "replacement": "$1:$2.$3?:F"
+          },
+          {
+            "regex": "(?<=^[^|]*\\|(?:[^|,]*,)*)([A-Za-z0-9]+):((?:[A-Za-z0-9]+\\.)?[A-Za-z0-9]+\\??)(?=[,|])",
+            "replacement": "$1:$2:U"
+          },
+          {
+            "regex": "^[^|]*\\|",
+            "replacement": ""
+          },
+          {
+            "regex": "\\|.*$",
+            "replacement": ""
+          }
+        ]
+      }
+    },
+    "FieldKinds": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldKindsQualified",
+        "steps": [
+          {
+            "regex": "(?<=:)[A-Z][A-Za-z0-9]*\\.",
+            "replacement": ""
+          }
+        ]
+      }
+    },
+    "FieldIsUndecided": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FieldKinds",
+        "pattern": ":U(?:,|$)"
+      }
+    },
+    "UndecidedFieldName": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldKindsQualified",
+        "steps": [
+          {
+            "regex": "^(?:[^,]*,)*?([A-Za-z0-9]+):[^,]*:U(?:,.*)?$",
+            "replacement": "$1"
+          }
+        ]
+      },
+      "fileRename": "UndecidedFieldName"
+    },
+    "UndecidedFieldFile": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldKindsQualified",
+        "steps": [
+          {
+            "regex": "^(?:[^,]*,)*?[A-Za-z0-9]+:([A-Za-z0-9]+)\\.([A-Za-z0-9]+)\\??:U(?:,.*)?$",
+            "replacement": "$1/$2"
+          }
+        ]
+      },
+      "fileRename": "UndecidedFieldFile"
+    },
+    "FieldRulesProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "FieldKinds"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "FieldsTriples"
           }
         ]
       }
@@ -747,26 +894,46 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "FieldsTriples",
+        "source": "FieldRulesProbe",
         "steps": [
+          {
+            "regex": "(?<=\\|(?:[^,]*,)*)([^:,|]+):([^:,|]+):([^:,|]+)(?=,|$)(?<=^(?:[^|]*,)?\\3:[^:,|]*:([A-Z])(?:,[^|]*)?\\|.*)",
+            "replacement": "$1:$2:$3:$4"
+          },
+          {
+            "regex": "^[^|]*\\|",
+            "replacement": ""
+          },
           {
             "regex": ",",
             "replacement": "\u001e"
           },
           {
-            "regex": "(?<=^|\u001e)([^:\u001e]+):(?!(?:bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\[\\])[A-Za-z0-9]+\\[\\]:([^:\u001e]+)(?=\u001e|$)",
+            "regex": "(?<=^|\u001e)([^:\u001e]+):(?!(?:bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\[\\])[A-Za-z0-9]+\\[\\]:([^:\u001e]+):[A-Z](?=\u001e|$)",
             "replacement": "        if ($1 is null)\n            throw new DomainException(\"$2 cannot be missing.\");\n        if ($1.Contains(default!))\n            throw new DomainException(\"$2 cannot hold a missing value.\");\n"
           },
           {
-            "regex": "(?<=^|\u001e)([^:\u001e]+):[A-Za-z0-9]+\\??\\[\\]:([^:\u001e]+)(?=\u001e|$)",
+            "regex": "(?<=^|\u001e)([^:\u001e]+):[A-Za-z0-9]+\\??\\[\\]:([^:\u001e]+):[A-Z](?=\u001e|$)",
             "replacement": "        if ($1 is null)\n            throw new DomainException(\"$2 cannot be missing.\");\n"
           },
           {
-            "regex": "(?<=^|\u001e)([^:\u001e]+):string:([^:\u001e]+)(?=\u001e|$)",
+            "regex": "(?<=^|\u001e)([^:\u001e]+):string:([^:\u001e]+):[A-Z](?=\u001e|$)",
             "replacement": "        if (string.IsNullOrWhiteSpace($1))\n            throw new DomainException(\"$2 cannot be blank.\");\n"
           },
           {
-            "regex": "(?<=^|\u001e)[^:\u001e\\n]+:[^:\u001e\\n]+:[^:\u001e\\n]+(?=\u001e|$)",
+            "regex": "(?<=^|\u001e)([^:\u001e]+):[A-Za-z0-9]+:([^:\u001e]+):R(?=\u001e|$)",
+            "replacement": "        if ($1 is null)\n            throw new DomainException(\"$2 cannot be missing.\");\n"
+          },
+          {
+            "regex": "(?<=^|\u001e)([^:\u001e]+):([A-Za-z0-9]+):([^:\u001e]+):E(?=\u001e|$)",
+            "replacement": "        if (!Enum.IsDefined($1))\n            throw new DomainException(\"$3 cannot be a value that $2 does not define.\");\n"
+          },
+          {
+            "regex": "(?<=^|\u001e)([^:\u001e]+):([A-Za-z0-9]+)\\?:([^:\u001e]+):F(?=\u001e|$)",
+            "replacement": "        if ($1.HasValue && !Enum.IsDefined($1.Value))\n            throw new DomainException(\"$3 cannot be a value that $2 does not define.\");\n"
+          },
+          {
+            "regex": "(?<=^|\u001e)[^:\u001e\\n]+:[^:\u001e\\n]+:[^:\u001e\\n]+:[A-Z](?=\u001e|$)",
             "replacement": ""
           },
           {
@@ -983,7 +1150,7 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "FieldsNormal",
+        "source": "FieldKinds",
         "steps": [
           {
             "regex": "(?<=^(.*))([^,]+)(?=(.*)$)",
@@ -998,7 +1165,7 @@
             "replacement": ""
           },
           {
-            "regex": "(?<=^|\u001d)[^\u001d]*\u0002[A-Za-z0-9]+:(?!string\u0003|[^\u0003]*\\[\\]\u0003)[^\u0003]*\u0003[^\u001d]*(?:\u001d|$)",
+            "regex": "(?<=^|\u001d)[^\u001d]*\u0002[A-Za-z0-9]+:(?!string:|[^\u0003]*\\[\\]:|[^\u0003]*:[REF]\u0003)[^\u0003]*\u0003[^\u001d]*(?:\u001d|$)",
             "replacement": ""
           },
           {
@@ -1010,20 +1177,28 @@
             "replacement": "\u0002$2\u0003$1\u0004"
           },
           {
-            "regex": "(?<=[\u0003,\u0004])([A-Za-z0-9]+):[A-Za-z0-9]+\\??(?:\\[\\])?",
+            "regex": "(?<=[\u0003,\u0004])([A-Za-z0-9]+):[A-Za-z0-9]+\\??(?:\\[\\])?:[A-Z]",
             "replacement": "Valid$1"
           },
           {
-            "regex": "\u0002([A-Za-z0-9]+):string\u0003([^\u0004\u001d]*)\u0004([^\u001d]*)",
+            "regex": "\u0002([A-Za-z0-9]+):string:[A-Z]\u0003([^\u0004\u001d]*)\u0004([^\u001d]*)",
             "replacement": "    [Fact]\n    public void Refuses_a_blank_$1()\n    {\n        Should.Throw<DomainException>(() => Create($2\" \"$3));\n    }\n\n"
           },
           {
-            "regex": "\u0002([A-Za-z0-9]+):(?!(?:bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\[\\])[A-Za-z0-9]+\\[\\]\u0003([^\u0004\u001d]*)\u0004([^\u001d]*)",
+            "regex": "\u0002([A-Za-z0-9]+):(?!(?:bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\[\\])[A-Za-z0-9]+\\[\\]:[A-Z]\u0003([^\u0004\u001d]*)\u0004([^\u001d]*)",
             "replacement": "    [Fact]\n    public void Refuses_a_missing_$1()\n    {\n        Should.Throw<DomainException>(() => Create($2null!$3));\n    }\n\n    [Fact]\n    public void Refuses_a_missing_value_in_$1()\n    {\n        Should.Throw<DomainException>(() => Create($2[default!]$3));\n    }\n\n"
           },
           {
-            "regex": "\u0002([A-Za-z0-9]+):[A-Za-z0-9]+\\??\\[\\]\u0003([^\u0004\u001d]*)\u0004([^\u001d]*)",
+            "regex": "\u0002([A-Za-z0-9]+):[A-Za-z0-9]+\\??\\[\\]:[A-Z]\u0003([^\u0004\u001d]*)\u0004([^\u001d]*)",
             "replacement": "    [Fact]\n    public void Refuses_a_missing_$1()\n    {\n        Should.Throw<DomainException>(() => Create($2null!$3));\n    }\n\n"
+          },
+          {
+            "regex": "\u0002([A-Za-z0-9]+):[A-Za-z0-9]+:R\u0003([^\u0004\u001d]*)\u0004([^\u001d]*)",
+            "replacement": "    [Fact]\n    public void Refuses_a_missing_$1()\n    {\n        Should.Throw<DomainException>(() => Create($2null!$3));\n    }\n\n"
+          },
+          {
+            "regex": "\u0002([A-Za-z0-9]+):([A-Za-z0-9]+)\\??:[EF]\u0003([^\u0004\u001d]*)\u0004([^\u001d]*)",
+            "replacement": "    [Fact]\n    public void Refuses_an_undefined_$1()\n    {\n        Should.Throw<DomainException>(() => Create($3($2)(-1)$4));\n    }\n\n"
           },
           {
             "regex": ",",
@@ -1294,6 +1469,25 @@
       "manualInstructions": [
         {
           "text": "error: --fields names a field 'RecordMemberField', a member that every record already has, such as Equals or ToString: its property would hide it. Choose another name. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseUndecidedField",
+      "condition": "(FieldsAreWellFormed && FieldTypesAreKnown && FieldIsUndecided)",
+      "description": "Refuses a field of a type of the domain whose file does not exist.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-value-object.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: field 'UndecidedFieldName' of --fields has a type of the domain whose file src/MyApp.Domain/UndecidedFieldFile.cs does not exist. hardslice-value-object reads the domain to know what to refuse: a type with its tests, such as a value object, when it is missing, an enumeration, a type without tests other than an identifier, when it does not define the value. Write the type first, an enumeration by hand as the skill add-aggregate says or a value object with dotnet new hardslice-value-object, or correct its name or its module. Nothing was created."
         }
       ],
       "continueOnError": false
