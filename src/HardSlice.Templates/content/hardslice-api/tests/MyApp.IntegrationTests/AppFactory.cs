@@ -20,7 +20,8 @@ namespace MyApp.IntegrationTests;
 // test. It keeps what Development changes for the tests: every service registration is validated when the host starts, and a request
 // that cannot be read is thrown to the exception handlers. No hosted service that the application registers starts, those of its
 // packages included, unless the test keeps it with KeepHostedService, and each one it removes is logged before the host starts.
-// ASP.NET Core registers its own after them: they always run.
+// ASP.NET Core registers its own after them: they always run, as does the publisher of the health checks that AddHealthChecks registers
+// in Shared/Http, which publishes nothing until the application registers an IHealthCheckPublisher.
 // An endpoint that requires an authorization policy is called with app.CreateAuthorizedClient(policy), from AuthorizedClients.
 // The test of data that the application refuses when it starts reads why with app.StartFailure<TException>().
 // The limit of requests by address of Shared/Http is lifted, so that no test meets a 429 it did not ask for, unless the test keeps it
@@ -141,6 +142,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         var hostedServices = services
             .Where(service => service.ServiceType == typeof(IHostedService) && !service.IsKeyedService)
             .Select(service => (Descriptor: service, Type: ImplementationOf(service)))
+            .Where(service => service.Type.FullName != HealthCheckPublisherHostedService)
             .ToList();
 
         var unknown = _keptHostedServices.Except(hostedServices.Select(service => service.Type)).Select(Describe).ToList();
@@ -182,6 +184,10 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     // ASP.NET Core registers this hosted service of its own once more after the test services: the server always runs, so its
     // removal is not logged.
     private const string AspNetCoreHostedService = "Microsoft.AspNetCore.Hosting.GenericWebHostService";
+
+    // The publisher of the health checks, internal to ASP.NET Core, which a test could not keep by its type: it always runs, without a
+    // line, and publishes only to the IHealthCheckPublisher of the application.
+    private const string HealthCheckPublisherHostedService = "Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckPublisherHostedService";
 
     private sealed record RemovedHostedServices(IReadOnlyList<Type> Types);
 

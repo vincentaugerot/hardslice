@@ -3823,8 +3823,9 @@ public sealed class TemplatePackageTests
         sheet.ShouldContain("An authentication scheme that protects the endpoints of several modules, its options, its policy and the extension that registers them go in `Http`");
         Directory.GetFiles(Path.Combine(shared, "Http")).Select(Path.GetFileName).Order()
             .ShouldBe([
-                "BadRequestExceptionHandler.cs", "DomainExceptionHandler.cs", "ExplicitOffsetJsonConverter.cs",
-                "ForwardedHeadersServiceCollectionExtensions.cs", "RateLimitingServiceCollectionExtensions.cs", "ValidationExceptionHandler.cs"]);
+                "ApiHealthCheckServiceCollectionExtensions.cs", "BadRequestExceptionHandler.cs", "DomainExceptionHandler.cs",
+                "ExplicitOffsetJsonConverter.cs", "ForwardedHeadersServiceCollectionExtensions.cs", "RateLimitingServiceCollectionExtensions.cs",
+                "ValidationExceptionHandler.cs"]);
         Directory.GetFiles(Path.Combine(shared, "Behaviors")).Select(File.ReadAllText)
             .ShouldAllBe(text => !text.Contains("IExceptionHandler") && !text.Contains("JsonConverter<"), "Behaviors holds an answer of the HTTP pipeline.");
     }
@@ -3923,6 +3924,81 @@ public sealed class TemplatePackageTests
         MarkdownLines(agents).ShouldBeLessThan(150);
         gettingStarted.ShouldContain("100 requests per address and per minute, set in the section `RateLimiting` of `src/Rooms/appsettings.json`");
         gettingStarted.ShouldContain("Name the proxy in `ForwardedHeaders:KnownProxies`, or the network of the platform in `ForwardedHeaders:KnownNetworks`");
+    }
+
+    // PB-130: a generated solution goes to production. Its Dockerfile and .dockerignore, files of the application in both variants,
+    // publish the web project in Release from the whole solution, the analyzers on, run it on the runtime of ASP.NET Core, with its
+    // time zones and ICU, under its user without privileges, on the port of PORT. Shared/Http maps the health check GET /health, open
+    // and out of the description of the API, with its integration tests. docs/deploying.md of the solution, which AGENTS.md names,
+    // applies the migrations of production with dotnet ef database update --connection before the deployment, and the getting started
+    // has a section Deploying.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Generated_solution_builds_its_image_answers_its_health_check_and_migrates_production_before_it_deploys(bool noSample)
+    {
+        var repository = FindRepositoryRoot();
+        var template = TemplateRoot(repository);
+        var dockerfile = File.ReadAllText(Path.Combine(template, "Dockerfile"));
+        var dockerignore = File.ReadAllLines(Path.Combine(template, ".dockerignore"));
+        var program = File.ReadAllText(Path.Combine(template, "src", "MyApp", "Program.cs"));
+        var healthCheck = File.ReadAllText(Path.Combine(template, "src", "MyApp", "Shared", "Http", "ApiHealthCheckServiceCollectionExtensions.cs"));
+        var healthCheckTests = File.ReadAllText(
+            Path.Combine(template, "tests", "MyApp.IntegrationTests", "Shared", "Http", "ApiHealthCheckTests.cs"));
+        var deploying = File.ReadAllText(Path.Combine(template, "docs", "deploying.md"));
+        var sheet = File.ReadAllText(Path.Combine(template, "docs", "rules", "HS015.md"));
+        var gettingStarted = File.ReadAllText(Path.Combine(repository, "docs", "getting-started.md"));
+        var agents = AgentGuidance(File.ReadAllLines(Path.Combine(template, "AGENTS.md")), noSample);
+        using var templateConfig = JsonDocument.Parse(File.ReadAllText(Path.Combine(template, ".template.config", "template.json")));
+
+        // Files of the application, recorded in .hardslice/generation/ for the three-way upgrade, never protected nor left out by --no-sample.
+        var generationExcludes = templateConfig.RootElement.GetProperty("sources")[1].GetProperty("exclude").EnumerateArray()
+            .Select(exclude => exclude.GetString()).ToArray();
+        foreach (var file in new[] { "Dockerfile", ".dockerignore", "docs/deploying.md" })
+        {
+            generationExcludes.ShouldNotContain(file);
+            ProtectedFilesParagraph(agents).ShouldNotContain(file);
+        }
+
+        dockerfile.ShouldContain("FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build");
+        dockerfile.ShouldContain("RUN dotnet publish src/MyApp/MyApp.csproj --configuration Release --output /app");
+        dockerfile.ShouldContain("FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime");
+        dockerfile.ShouldContain("USER $APP_UID");
+        dockerfile.ShouldContain("ENTRYPOINT [\"/bin/sh\", \"-c\", \"ASPNETCORE_HTTP_PORTS=\\\"${PORT:-8080}\\\" exec dotnet MyApp.dll\"]");
+        dockerfile.ShouldNotContain("InvariantGlobalization true");
+        dockerfile.ShouldNotContain("RunAnalyzers");
+        dockerignore.ShouldContain("tests/");
+        dockerignore.ShouldContain(".hardslice/");
+        dockerignore.ShouldContain("**/appsettings.Development.json");
+        foreach (var readByTheBuild in new[] { "global.json", "nuget.config", "Directory.Build.props", "Directory.Build.targets", "Directory.HardSlice.props",
+            "Directory.Packages.props", "hardslice.json", ".editorconfig", "src/" })
+            dockerignore.ShouldNotContain(readByTheBuild);
+
+        program.ShouldContain("builder.Services.AddHealthCheckOfTheApi();");
+        program.IndexOf("app.UseRateLimiter();", StringComparison.Ordinal)
+            .ShouldBeLessThan(program.IndexOf("app.MapHealthCheckOfTheApi();", StringComparison.Ordinal));
+        healthCheck.ShouldContain("public const string HealthPath = \"/health\";");
+        healthCheck.ShouldContain(".AllowAnonymous()");
+        healthCheck.ShouldContain(".ExcludeFromDescription()");
+        healthCheck.ShouldNotContain("AddDbContextCheck");
+        healthCheckTests.ShouldContain("Answers_healthy_without_a_reachable_database");
+        healthCheckTests.ShouldContain("Stays_open_to_every_caller_and_out_of_the_description_of_the_API");
+        healthCheckTests.ShouldContain("Keeps_the_publisher_of_the_health_checks_that_AddHealthChecks_registers");
+        File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "AppFactory.cs"))
+            .ShouldContain(".Where(service => service.Type.FullName != HealthCheckPublisherHostedService)");
+
+        deploying.ShouldContain("dotnet ef database update --project src/MyApp --connection '<connection string of production>'");
+        deploying.ShouldContain("1. Apply the migrations of the commit to deploy.");
+        deploying.ShouldContain("never turn on `InvariantGlobalization`");
+        deploying.ShouldContain("| `PORT` | The port on which the API listens, 8080 without it. |");
+        deploying.ShouldNotContain("Booking", Case.Insensitive);
+        sheet.ShouldContain("The health check `GET /health`");
+        agents.ShouldContain(line => line.Contains("the image that `Dockerfile` builds, with `.dockerignore`, on the port of `PORT`: `docs/deploying.md` says"));
+        agents.ShouldContain(line => line.StartsWith("| `src/MyApp/Shared/Http/` | ", StringComparison.Ordinal) && line.Contains("`GET /health`"));
+        agents.ShouldContain(line => line.Contains("In production, apply them before you deploy the API that needs them, as `docs/deploying.md` says."));
+        MarkdownLines(agents).ShouldBeLessThan(150);
+        gettingStarted.ShouldContain("\n## Deploying\n");
+        gettingStarted.ShouldContain("dotnet ef database update --project src/Rooms --connection '<connection string of production>'");
     }
 
     // Keeps the lines dotnet new keeps for the given --no-sample value: AGENTS.md branches only on NoSample, without nesting.

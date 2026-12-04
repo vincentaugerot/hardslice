@@ -72,7 +72,7 @@ These are demonstrations, not a benchmark: each agent ran once. A public benchma
 
 | Part | What it does |
 |---|---|
-| `hardslice-api` solution template | An ASP.NET Core API in vertical slices around a separate domain project, with PostgreSQL, EF Core, a small in-house mediator and FluentValidation, its unit, integration and architecture tests, and the `Bookings` sample or none. |
+| `hardslice-api` solution template | An ASP.NET Core API in vertical slices around a separate domain project, with PostgreSQL, EF Core, a small in-house mediator and FluentValidation, its unit, integration and architecture tests, a `Dockerfile` and a health check for production, and the `Bookings` sample or none. |
 | Eight item templates | A module, an aggregate, a child entity, a value object, a command, a query, a domain event and the condition of a scheduled command, each generated in its place with its tests. |
 | `HardSlice.Analyzers` | Roslyn analyzers that report the rules at build time and in the IDE. |
 | Architecture tests | The rules that span projects, modules and test folders, in every generated solution. |

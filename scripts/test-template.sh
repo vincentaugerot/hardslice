@@ -127,12 +127,16 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/hardslice-template.XXXXXX")"
 postgres_container=""
 api_pid=""
+image_container=""
+image_network=""
+image_tag=""
 
 cleanup() {
   if [[ -n "$api_pid" ]]; then
     kill -TERM -- "-$api_pid" 2> /dev/null || true
     wait "$api_pid" 2> /dev/null || true
   fi
+  remove_image_probe
   if [[ -n "$postgres_container" ]]; then
     docker rm --force "$postgres_container" > /dev/null 2>&1 || true
   fi
@@ -347,6 +351,132 @@ run_documented_path() {
   echo "    $body"
 }
 
+# The container, the network and the image of probe_container_image, removed at its end or when the scenario stops.
+remove_image_probe() {
+  if [[ -n "$image_container" ]]; then
+    docker rm --force "$image_container" > /dev/null 2>&1 || true
+    image_container=""
+  fi
+  if [[ -n "$image_network" ]]; then
+    docker network rm --force "$image_network" > /dev/null 2>&1 || true
+    image_network=""
+  fi
+  if [[ -n "$image_tag" ]]; then
+    docker image rm --force "$image_tag" "$image_tag-violation" > /dev/null 2>&1 || true
+    image_tag=""
+  fi
+}
+
+# PB-130: the image of a solution that run_documented_path has migrated, as its docs/deploying.md describes it. docker build . from a
+# copy of the solution, which alone takes a nuget.config and the HardSlice.Analyzers of the local feed, since the image restores from
+# its build context only. The runtime has the time zones and ICU, runs under a user without privileges, and listens on the port of
+# PORT. The migrations of production are applied first with dotnet ef database update --connection, to a database of their own in the
+# PostgreSQL of the scenario, which the container reaches on a network of the probe: GET /health answers Healthy, then, with the
+# sample, a booking is confirmed. Last, a violation of HS010 fails docker build: the image builds with the analyzers, as the check.
+# Without docker, it says so and builds nothing.
+probe_container_image() {
+  local app="$1"
+  local app_name="$2"
+  local with_sample="$3"
+  local lower context database connection_string api_url="" status
+  local build_log="$work/$app_name-image.log"
+  local booking='{"roomId":"3f2b8c1e-0d4a-4b6e-9a7f-1c2d3e4f5a6b","start":"2026-12-01T09:00:00Z","end":"2026-12-01T10:00:00Z"}'
+
+  if ! command -v docker > /dev/null || ! docker info > /dev/null 2>&1; then
+    echo "==> docker is not available: the image of $app_name is not built"
+    return 0
+  fi
+  lower="$(printf '%s' "$app_name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
+  context="$work/$app_name-image"
+  image_tag="hardslice-probe/$lower:$hardslice_version"
+  image_tag="${image_tag,,}"
+
+  echo "==> Building the image of $app_name with its Dockerfile, the HardSlice packages from the local feed"
+  for file in Dockerfile .dockerignore; do
+    if [[ ! -f "$app/$file" ]]; then
+      echo "error: $app_name has no $file at its root." >&2
+      exit 1
+    fi
+  done
+  mkdir -p "$context/.hardslice-feed"
+  (cd "$app" && tar -c --exclude=bin --exclude=obj --exclude=TestResults .) | tar -x -C "$context"
+  cp "$work/feed/HardSlice.Analyzers.$hardslice_version.nupkg" "$context/.hardslice-feed/"
+  cat > "$context/nuget.config" <<'CONFIG'
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="hardslice-local" value=".hardslice-feed" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="hardslice-local">
+      <package pattern="HardSlice.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+CONFIG
+  if ! docker build --tag "$image_tag" "$context" > "$build_log" 2>&1; then
+    cat "$build_log" >&2
+    echo "error: docker build of $app_name failed." >&2
+    exit 1
+  fi
+  if ! docker run --rm --entrypoint /bin/sh "$image_tag" -c \
+    "test \"\$(id -u)\" != 0 && test -f /usr/share/zoneinfo/America/Toronto && ls /usr/lib/*-linux-gnu/libicuuc.so.* > /dev/null && test -f /app/$app_name.dll && ! grep -q InvariantGlobalization /app/$app_name.runtimeconfig.json"; then
+    echo "error: the image of $app_name runs as root, lacks the time zones, ICU or $app_name.dll, or turns on InvariantGlobalization." >&2
+    exit 1
+  fi
+
+  database="${lower//-/_}_production"
+  connection_string="Host=127.0.0.1;Port=$postgres_port;Database=$database;Username=postgres;Password=postgres"
+  echo "==> Applying the migrations of production of $app_name before its deployment, as its docs/deploying.md documents it"
+  (cd "$app" && dotnet ef database update --project "src/$app_name" --connection "$connection_string")
+
+  echo "==> Running the image of $app_name on the port of PORT, on its database of production"
+  image_network="hardslice-probe-$lower-$$"
+  docker network create "$image_network" > /dev/null
+  docker network connect --alias postgres "$image_network" "$postgres_container"
+  image_container="$(docker run --detach --network "$image_network" --env PORT=5000 --publish 127.0.0.1::5000 \
+    --env "ConnectionStrings__Database=Host=postgres;Port=5432;Database=$database;Username=postgres;Password=postgres" "$image_tag")"
+  for _ in $(seq 60); do
+    api_url="http://127.0.0.1:$(docker port "$image_container" 5000/tcp 2> /dev/null | head -n 1 | sed 's/.*://')"
+    [[ "$(curl --silent "$api_url/health" 2> /dev/null || true)" != Healthy ]] || break
+    api_url=""
+    if [[ "$(docker inspect --format '{{.State.Running}}' "$image_container")" != true ]]; then
+      break
+    fi
+    sleep 1
+  done
+  if [[ -z "$api_url" ]]; then
+    docker logs "$image_container" >&2 || true
+    echo "error: the image of $app_name did not answer Healthy on GET /health at the port of PORT within 60 seconds." >&2
+    exit 1
+  fi
+  if [[ "$with_sample" == true ]]; then
+    status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "$api_url/bookings" -H "Content-Type: application/json" -d "$booking")"
+    if [[ "$status" != 201 ]]; then
+      docker logs "$image_container" >&2 || true
+      echo "error: the image of $app_name answered $status instead of 201 to the booking of docs/getting-started.md." >&2
+      exit 1
+    fi
+  fi
+  docker network disconnect --force "$image_network" "$postgres_container" > /dev/null 2>&1 || true
+
+  echo "==> Checking that a violation of HS010 fails docker build of $app_name"
+  printf 'namespace %s.Domain;\n\npublic static class ProbeClock\n{\n    public static DateTime Now() => DateTime.UtcNow;\n}\n' "$app_name" > "$context/src/$app_name.Domain/ProbeClock.cs"
+  if docker build --tag "$image_tag-violation" "$context" > "$build_log" 2>&1 || ! grep -q "error HS010: 'ProbeClock.Now'" "$build_log"; then
+    tail -n 40 "$build_log" >&2
+    echo "error: docker build of $app_name did not fail on HS010: the image does not build with the analyzers of HardSlice." >&2
+    exit 1
+  fi
+  remove_image_probe
+  rm -rf "${context:?}"
+  echo "    docker build . of $app_name: Healthy on the port of PORT, on its migrated database of production, refused on HS010"
+}
+
 # Group sample: the solution as generated, its check scripts, its tools and the getting started path.
 group_sample_checks() {
 # The check scripts are run from another directory: they must locate the solution themselves.
@@ -437,6 +567,7 @@ echo "==> Validating the CI workflow of $app_name with actionlint"
 "$repo_root/scripts/generated-workflow.sh" lint "$app"
 
 run_documented_path "$app" "$app_name" true
+probe_container_image "$app" "$app_name" true
 
 # The check scripts above ran these tests: make sure the generated solution still contains them, and no mediation library.
 echo "==> Checking that commands go through the generated solution's own mediator, validation and transaction, and queries read without tracking"
@@ -478,7 +609,7 @@ echo "==> Checking that commands go through the generated solution's own mediato
     "Features.Bookings.CancelBooking.CancelBookingTests.Rejects_an_empty_booking_id_with_a_validation_problem" \
     "Features.Bookings.GetBooking.GetBookingTests.Reads_a_confirmed_booking_at_the_location_returned_by_its_creation" \
     "Features.Bookings.GetBooking.GetBookingTests.Reads_a_booking_without_tracking_any_entity"; do
-    if ! printf '%s\n' "$listed_tests" | grep -Fq ".$test"; then
+    if ! grep -Fq ".$test" <<< "$listed_tests"; then
       echo "error: the generated solution has no test $test." >&2
       exit 1
     fi
@@ -494,7 +625,7 @@ if check_output="$(DOCKER_HOST="$unreachable_runtime" bash "$app/scripts/check.s
   echo "error: scripts/check.sh passed without a reachable container runtime." >&2
   exit 1
 fi
-if ! printf '%s\n' "$check_output" | grep -Fq "$container_prerequisite"; then
+if ! grep -Fq "$container_prerequisite" <<< "$check_output"; then
   printf '%s\n' "$check_output" >&2
   echo "error: scripts/check.sh failed without naming the container runtime prerequisite." >&2
   exit 1
@@ -504,7 +635,7 @@ if check_output="$(DOCKER_HOST="$unreachable_runtime" pwsh -NoProfile -File "$ap
   echo "error: scripts/check.ps1 passed without a reachable container runtime." >&2
   exit 1
 fi
-if ! printf '%s\n' "$check_output" | grep -Fq "$container_prerequisite"; then
+if ! grep -Fq "$container_prerequisite" <<< "$check_output"; then
   printf '%s\n' "$check_output" >&2
   echo "error: scripts/check.ps1 failed without naming the container runtime prerequisite." >&2
   exit 1
@@ -642,12 +773,12 @@ if check_output="$(
   echo "error: the architecture tests passed despite a cross-slice reference in the compiled assembly." >&2
   exit 1
 fi
-if ! printf '%s\n' "$check_output" | grep -Fq "HS016: 'Hs016Probe' in slice 'Bookings/CancelBooking' uses 'ConfirmBookingHandler' from slice 'Bookings/ConfirmBooking'."; then
+if ! grep -Fq "HS016: 'Hs016Probe' in slice 'Bookings/CancelBooking' uses 'ConfirmBookingHandler' from slice 'Bookings/ConfirmBooking'." <<< "$check_output"; then
   printf '%s\n' "$check_output" >&2
   echo "error: the architecture tests failed without reporting the cross-slice reference as HS016." >&2
   exit 1
 fi
-if ! printf '%s\n' "$check_output" | grep -Fq "HS016: 'Hs016CatchProbe' in slice 'Bookings/CancelBooking' uses 'Hs016ProbeException'"; then
+if ! grep -Fq "HS016: 'Hs016CatchProbe' in slice 'Bookings/CancelBooking' uses 'Hs016ProbeException'" <<< "$check_output"; then
   printf '%s\n' "$check_output" >&2
   echo "error: the architecture tests missed the catch-only cross-slice reference." >&2
   exit 1
@@ -960,7 +1091,7 @@ if check_output="$(
   echo "error: HS014 accepted Debug-only tests in Release." >&2
   exit 1
 fi
-if ! printf '%s\n' "$check_output" | grep -Fq "HS014: command handler 'ArchiveBookingHandler'"; then
+if ! grep -Fq "HS014: command handler 'ArchiveBookingHandler'" <<< "$check_output"; then
   printf '%s\n' "$check_output" >&2
   echo "error: the Release probe failed without the expected HS014 diagnostic." >&2
   exit 1
@@ -6532,9 +6663,9 @@ mv "$work/hardslice.json.backup" "$app/hardslice.json"
 # The package targets give the compiler the global config of the mode that Directory.Build.props sets.
 echo "==> Checking that $app_name compiles with the global config of the All analysis mode"
 evaluation="$(cd "$app" && dotnet msbuild "src/$app_name/$app_name.csproj" -getProperty:HardSliceAnalysisMode -getItem:EditorConfigFiles)"
-if ! printf '%s\n' "$evaluation" | grep -Fq '"HardSliceAnalysisMode": "All"' ||
-  ! printf '%s\n' "$evaluation" | grep -Fq 'HardSlice.All.globalconfig' ||
-  printf '%s\n' "$evaluation" | grep -Eq 'HardSlice[.](Minimum|Recommended)[.]globalconfig'; then
+if ! grep -Fq '"HardSliceAnalysisMode": "All"' <<< "$evaluation" ||
+  ! grep -Fq 'HardSlice.All.globalconfig' <<< "$evaluation" ||
+  grep -Eq 'HardSlice[.](Minimum|Recommended)[.]globalconfig' <<< "$evaluation"; then
   printf '%s\n' "$evaluation" >&2
   echo "error: $app_name does not compile with the global config of the All analysis mode alone." >&2
   exit 1
@@ -6553,7 +6684,7 @@ for script in check.sh check.ps1; do
     echo "error: scripts/$script passed with an unknown HardSliceAnalysisMode." >&2
     exit 1
   fi
-  if ! printf '%s\n' "$check_output" | grep -Fq "$unknown_mode"; then
+  if ! grep -Fq "$unknown_mode" <<< "$check_output"; then
     printf '%s\n' "$check_output" >&2
     echo "error: scripts/$script failed on an unknown HardSliceAnalysisMode without listing the modes." >&2
     exit 1
@@ -6582,14 +6713,14 @@ probe_hardslice_files() {
       echo "error: scripts/$script passed with another HardSlice.Analyzers version." >&2
       exit 1
     fi
-    if printf '%s\n' "$check_output" | grep -Fq "==> Building"; then
+    if grep -Fq "==> Building" <<< "$check_output"; then
       printf '%s\n' "$check_output" >&2
       echo "error: scripts/$script did not stop before the build on another HardSlice.Analyzers version." >&2
       exit 1
     fi
     for expected in "$version_mismatch" "Fix: a maintainer, since Directory.HardSlice.props and .config/dotnet-tools.json are protected, sets the 'hardslice.tool' entry of .config/dotnet-tools.json back to 0.0.1" \
       "brings the solution to $hardslice_version with $upgrade. $doc"; do
-      if ! printf '%s\n' "$check_output" | grep -Fq -- "$expected"; then
+      if ! grep -Fq -- "$expected" <<< "$check_output"; then
         printf '%s\n' "$check_output" >&2
         echo "error: scripts/$script failed on another HardSlice.Analyzers version without '$expected'." >&2
         exit 1
@@ -6739,6 +6870,7 @@ echo "==> Checking that the model of $blank_name needs no migration, with the pi
 )
 
 run_documented_path "$blank" "$blank_name" false
+probe_container_image "$blank" "$blank_name" false
 
 echo "==> Checking that each test project of $blank_name runs tests of the foundation"
 (
@@ -6763,7 +6895,7 @@ echo "==> Checking that each test project of $blank_name runs tests of the found
     project="${expected%%:*}"
     test="${expected#*:}"
     listed_tests="$(dotnet test --project "tests/$project/$project.csproj" --no-build --list-tests)"
-    if ! printf '%s\n' "$listed_tests" | grep -Fq ".$test"; then
+    if ! grep -Fq ".$test" <<< "$listed_tests"; then
       echo "error: $project has no test $test." >&2
       exit 1
     fi
@@ -6816,7 +6948,7 @@ if check_output="$(
   echo "error: the architecture tests of $app_name passed despite a cross-slice reference in the compiled assembly." >&2
   exit 1
 fi
-if ! printf '%s\n' "$check_output" | grep -Fq "HS016: 'CancelOrderRules' in slice 'Orders/CancelOrder' uses 'PlaceOrderRules' from slice 'Orders/PlaceOrder'."; then
+if ! grep -Fq "HS016: 'CancelOrderRules' in slice 'Orders/CancelOrder' uses 'PlaceOrderRules' from slice 'Orders/PlaceOrder'." <<< "$check_output"; then
   printf '%s\n' "$check_output" >&2
   echo "error: the architecture tests of $app_name failed without reporting the cross-slice reference as HS016." >&2
   exit 1
@@ -7095,7 +7227,7 @@ EOF
     echo "error: the architecture tests of $name passed despite a cross-slice reference in the compiled assembly." >&2
     exit 1
   fi
-  if ! printf '%s\n' "$check_output" | grep -Fq "HS016: 'Hs016Probe' in slice '$module/Hs016Probe' uses '${command}Handler' from slice '$module/$command'."; then
+  if ! grep -Fq "HS016: 'Hs016Probe' in slice '$module/Hs016Probe' uses '${command}Handler' from slice '$module/$command'." <<< "$check_output"; then
     printf '%s\n' "$check_output" >&2
     echo "error: the architecture tests of $name failed without reporting the cross-slice reference as HS016." >&2
     exit 1
