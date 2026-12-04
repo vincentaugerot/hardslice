@@ -152,6 +152,8 @@ The first request answers `201 Created`, the second `200 OK` with the booking. T
 
 With `--no-sample`, the same commands create an empty database and start an API without endpoints yet.
 
+Every request passes the limit of requests by address of `src/Rooms/Shared/Http/`, on the whole API: 100 requests per address and per minute, set in the section `RateLimiting` of `src/Rooms/appsettings.json`, then `429 Too Many Requests` with `Retry-After` until the window ends. A module added later is covered without a line of its own. Behind a proxy, such as a load balancer or the edge of a hosting platform, every request comes from the address of the proxy, and all clients would share one window. Name the proxy in `ForwardedHeaders:KnownProxies`, or the network of the platform in `ForwardedHeaders:KnownNetworks`: the API then reads the address of the client in `X-Forwarded-For` from those proxies only, and trusts no proxy by default. The integration tests lift the limit, except those that keep it with `KeepRateLimits()`. `docs/rules/HS015.md` of the solution says where a stricter limit and CORS go.
+
 When you are done, stop the API with Ctrl+C and remove the database with `docker rm --force rooms-postgres`.
 
 ## 5. Change it
