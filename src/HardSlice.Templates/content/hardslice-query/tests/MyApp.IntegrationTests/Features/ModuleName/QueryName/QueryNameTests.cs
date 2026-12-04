@@ -187,6 +187,8 @@ public sealed class QueryNameTests(PostgresDatabase database)
         var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(TestContext.Current.CancellationToken);
         problem.ShouldNotBeNull();
         problem.Errors.Keys.ShouldBe([parameter-keys]);
+        // Each message names its filter as the query string writes it, such as 'year' must not be empty.
+        problem.Errors.ShouldAllBe(error => error.Value.All(message => message.Contains($"'{error.Key}'")));
     }
 #endif
 #if (HasBindingRouteFilters)

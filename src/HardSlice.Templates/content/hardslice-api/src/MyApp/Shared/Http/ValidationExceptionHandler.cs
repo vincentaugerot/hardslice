@@ -12,10 +12,10 @@ internal sealed class ValidationExceptionHandler(IProblemDetailsService problemD
         if (exception is not ValidationException validation)
             return false;
 
-        // Fields named as the client writes them in JSON.
+        // Fields named as the client writes them, each member of the path of an element of a list too, such as children[1].age.
         var naming = json.Value.SerializerOptions.PropertyNamingPolicy;
         var errors = validation.Errors
-            .GroupBy(failure => naming?.ConvertName(failure.PropertyName) ?? failure.PropertyName)
+            .GroupBy(failure => ValidationFieldNames.OfPath(failure.PropertyName, naming))
             .ToDictionary(group => group.Key, group => group.Select(failure => failure.ErrorMessage).ToArray());
 
         httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;

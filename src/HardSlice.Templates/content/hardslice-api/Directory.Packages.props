@@ -15,6 +15,11 @@
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
   </ItemGroup>
 
+  <ItemGroup Label="Http">
+    <!-- MIT. The OpenAPI document of the API, at the version of ASP.NET Core (Shared/Http/ApiDocumentServiceCollectionExtensions.cs). -->
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
+  </ItemGroup>
+
   <ItemGroup Label="Validation">
     <PackageVersion Include="FluentValidation" Version="12.2.0" />
   </ItemGroup>

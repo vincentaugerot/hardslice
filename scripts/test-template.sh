@@ -4314,7 +4314,8 @@ probe_slice_routes() {
     "tests/$app_name.IntegrationTests/Features/$module/$name/${name}Tests.cs|    private const string Route = ${module}Module.Route + \"/versions\";" \
     "tests/$app_name.IntegrationTests/Features/$module/$name/${name}Tests.cs|        var response = await app.CreateClient().PutAsJsonAsync(Route, command, TestContext.Current.CancellationToken);" \
     "src/$app_name/Features/$module/$delete_name/$delete_name.cs|        group.MapDelete(\"/$delete_route/{id:guid}\", async (Guid id, IMediator mediator, CancellationToken cancellationToken) =>" \
-    "src/$app_name/Features/$module/$delete_name/$delete_name.cs|            TypedResults.Ok(await mediator.Send(new ${delete_name}Command(id), cancellationToken)));" \
+    "src/$app_name/Features/$module/$delete_name/$delete_name.cs|                TypedResults.Ok(await mediator.Send(new ${delete_name}Command(id), cancellationToken)))" \
+    "src/$app_name/Features/$module/$delete_name/$delete_name.cs|            .ProducesValidationProblem();" \
     "tests/$app_name.IntegrationTests/Features/$module/$delete_name/${delete_name}Tests.cs|    private const string Route = ${module}Module.Route + \"/$delete_route\";" \
     "tests/$app_name.IntegrationTests/Features/$module/$delete_name/${delete_name}Tests.cs|        var response = await app.CreateClient().DeleteAsync(\$\"{Route}/{command.Id}\", TestContext.Current.CancellationToken);" \
     "tests/$app_name.IntegrationTests/Features/$module/$delete_name/${delete_name}Tests.cs|        var response = await app.CreateClient().DeleteAsync(\$\"{Route}/{Guid.Empty}\", TestContext.Current.CancellationToken);" \
@@ -4582,7 +4583,8 @@ probe_not_found_results() {
     "$command_slice|public sealed record ${command_dto}(Guid Id);" \
     "$command_slice|internal sealed class ${command_name}Handler : IRequestHandler<${command_name}Command, ${command_dto}?>" \
     "$command_slice|        group.MapPost(\"/$(kebab_case "$command_name")\", async Task<Results<Ok<${command_dto}>, NotFound>> (${command_name}Command command, IMediator mediator, CancellationToken cancellationToken) =>" \
-    "$command_slice|            await mediator.Send(command, cancellationToken) is { } response ? TypedResults.Ok(response) : TypedResults.NotFound());" \
+    "$command_slice|                await mediator.Send(command, cancellationToken) is { } response ? TypedResults.Ok(response) : TypedResults.NotFound())" \
+    "$command_slice|            .ProducesValidationProblem();" \
     "$command_test|    public async Task Returns_404_when_its_aggregate_does_not_exist()" \
     "$command_test|        await using var isolated = await database.CreateIsolatedAsync();" \
     "$command_test|        var command = new ${command_name}Command(new DateOnly(2026, 11, 4));" \
@@ -4597,6 +4599,7 @@ probe_not_found_results() {
     "$query_slice|            .GroupBy(aggregate => 1)" \
     "$query_slice|            .Select(group => new ${query_dto_name}(group.Count()))" \
     "$query_slice|        group.MapGet(\"/figures\", async Task<Results<Ok<${query_dto_name}>, NotFound>> ([AsParameters] ${query_name}Query query, IMediator mediator, CancellationToken cancellationToken) =>" \
+    "$query_slice|            .ProducesValidationProblem();" \
     "$query_test|    private const string QueryString = \"?from=2026-11-04&to=2026-11-04\";" \
     "$query_test|    public async Task Computes_its_dto_on_the_stored_aggregates_that_its_filters_select()" \
     "$query_test|    public async Task Returns_404_when_its_filters_select_no_aggregate()" \
@@ -4784,7 +4787,8 @@ probe_computed_query() {
     "$slice|public sealed record ${dto}(decimal Value);" \
     "$slice|internal sealed class ${name}Handler : IRequestHandler<${name}Query, ${dto}>" \
     "$slice|        group.MapGet(\"/computed-figures\", async ([AsParameters] ${name}Query query, IMediator mediator, CancellationToken cancellationToken) =>" \
-    "$slice|            TypedResults.Ok(await mediator.Send(query, cancellationToken)));" \
+    "$slice|                TypedResults.Ok(await mediator.Send(query, cancellationToken)))" \
+    "$slice|            .ProducesValidationProblem();" \
     "$test|    public async Task Computes_its_dto_from_its_filters()" \
     "$test|        problem.Errors.Keys.ShouldBe([\"year\"]);" \
     "$parameterless_slice|public sealed record ${parameterless_name}Query : IQuery<${parameterless_dto}>;" \
@@ -4794,7 +4798,8 @@ probe_computed_query() {
     "$list_slice|public sealed record ${list_dto}(decimal Value);" \
     "$list_slice|internal sealed class ${list_name}Handler : IRequestHandler<${list_name}Query, IReadOnlyList<${list_dto}>>" \
     "$list_slice|        group.MapGet(\"/computed-sources\", async ([AsParameters] ${list_name}Query query, IMediator mediator, CancellationToken cancellationToken) =>" \
-    "$list_slice|            TypedResults.Ok(await mediator.Send(query, cancellationToken)));" \
+    "$list_slice|                TypedResults.Ok(await mediator.Send(query, cancellationToken)))" \
+    "$list_slice|            .ProducesValidationProblem();" \
     "$list_test|    public async Task Computes_its_dtos_from_its_filters()" \
     "$list_test|        var dtos = await response.Content.ReadFromJsonAsync<${list_dto}[]>(TestContext.Current.CancellationToken);" \
     "$list_test|        problem.Errors.Keys.ShouldBe([\"year\"]);" \
@@ -4809,6 +4814,11 @@ probe_computed_query() {
       exit 1
     fi
   done
+  # PB-131: a query without filters has no validator, so its endpoint declares no 400.
+  if grep -n "ProducesValidationProblem" "$parameterless_slice" "$parameterless_list_slice"; then
+    echo "error: a computed query of $app_name without filters declares the 400 of a validator that it does not have." >&2
+    exit 1
+  fi
   # The aggregate as a whole word: the module and the names of the slices hold it.
   if grep -nE "AppDbContext|StoreAggregate|Microsoft\.EntityFrameworkCore|\b$aggregate\b" "$slice" "$test" "$parameterless_slice" "$parameterless_test" \
     "$list_slice" "$list_test" "$parameterless_list_slice" "$parameterless_list_test"; then
@@ -4971,9 +4981,10 @@ probe_protected_endpoints() {
   fi
   echo "    ${failures//$'\n'/, }: $missing_client"
 
-  # The client of the policy, added to AppFactory as the application does: the header that the key scheme reads.
+  # The client of the policy, added to AppFactory as the application does: the header that the key scheme reads. AppFactory already
+  # imports Shared.Http since PB-129: the using is added only when it is missing, as for Program.cs.
   echo "==> Checking that, with the client of ProbeKey in AppFactory, $app_name fails the check on the TODO(hardslice): tests of the protected slices only"
-  if ! { printf 'using %s.Shared.Http;\n' "$app_name"; awk '
+  if ! { grep -Fxq "using $app_name.Shared.Http;" "$work/app-factory.backup" || printf 'using %s.Shared.Http;\n' "$app_name"; awk '
       /^    internal static readonly Dictionary<string, Action<HttpClient>> AuthorizedClients = / { declared = 1 }
       { print }
       declared && /^    \{$/ && !added { print "        [ProbeKeyAuthentication.Policy] = client => client.DefaultRequestHeaders.Add(\"X-Probe-Key\", \"probe\"),"; added = 1 }

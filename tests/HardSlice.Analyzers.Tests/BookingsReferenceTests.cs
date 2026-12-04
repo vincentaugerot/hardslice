@@ -35,7 +35,7 @@ public sealed class BookingsReferenceTests
     ];
 
     // Packages of the Bookings reference, restored for this test project at the template's versions.
-    private static readonly string[] PackageAssemblyPrefixes = ["Microsoft.EntityFrameworkCore", "Npgsql", "FluentValidation"];
+    private static readonly string[] PackageAssemblyPrefixes = ["Microsoft.EntityFrameworkCore", "Npgsql", "FluentValidation", "Microsoft.AspNetCore.OpenApi", "Microsoft.OpenApi"];
 
     [Fact]
     public async Task Reports_no_HS016_on_the_Bookings_reference()
