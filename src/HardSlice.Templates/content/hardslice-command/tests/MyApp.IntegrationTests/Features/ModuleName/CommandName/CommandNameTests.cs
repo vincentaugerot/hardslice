@@ -298,6 +298,8 @@ public sealed class CommandNameTests(PostgresDatabase database)
 #else
         problem.Errors.Keys.ShouldBe(["id"]);
 #endif
+        // Each message names its field as the client writes it, such as 'id' must not be empty.
+        problem.Errors.ShouldAllBe(error => error.Value.All(message => message.Contains($"'{error.Key}'")));
     }
 #if (DtoOrNotFound)
 

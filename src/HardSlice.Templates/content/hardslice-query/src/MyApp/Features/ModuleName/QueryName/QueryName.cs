@@ -156,6 +156,10 @@ internal static class QueryNameEndpoint
 #elif (ResultTakesFilters)
     // [AsParameters] binds each parameter of the query from the query string, such as ?query-string-example.
 #endif
+#if (ResultTakesFilters)
+    // QueryNameValidator answers 400 before the handler, through the pipeline: ProducesValidationProblem() declares it in the OpenAPI
+    // document, since the delegate never returns it.
+#endif
 #if (RequireIsGiven)
     // The policy AuthorizationPolicyName answers 401 or 403 before the delegate runs: those responses are not in its signature (HS015),
     // and an integration test asserts the 401.
@@ -168,10 +172,12 @@ internal static class QueryNameEndpoint
 #elif (RequireIsGiven && ResultIsSummary)
         group.MapGet("/query-route", async Task<Results<Ok<ResultDtoName>, NotFound>> ([AsParameters] QueryNameQuery query, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(query, cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound())
+            .ProducesValidationProblem()
             .RequireAuthorization("AuthorizationPolicyName");
 #elif (RequireIsGiven && EndpointTakesQuery)
         group.MapGet("/query-route", async ([AsParameters] QueryNameQuery query, IMediator mediator, CancellationToken cancellationToken) =>
                 TypedResults.Ok(await mediator.Send(query, cancellationToken)))
+            .ProducesValidationProblem()
             .RequireAuthorization("AuthorizationPolicyName");
 #elif (RequireIsGiven)
         group.MapGet("/query-route", async (IMediator mediator, CancellationToken cancellationToken) =>
@@ -182,10 +188,12 @@ internal static class QueryNameEndpoint
             await mediator.Send(new QueryNameQuery(id), cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound());
 #elif (ResultIsSummary)
         group.MapGet("/query-route", async Task<Results<Ok<ResultDtoName>, NotFound>> ([AsParameters] QueryNameQuery query, IMediator mediator, CancellationToken cancellationToken) =>
-            await mediator.Send(query, cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound());
+                await mediator.Send(query, cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound())
+            .ProducesValidationProblem();
 #elif (EndpointTakesQuery)
         group.MapGet("/query-route", async ([AsParameters] QueryNameQuery query, IMediator mediator, CancellationToken cancellationToken) =>
-            TypedResults.Ok(await mediator.Send(query, cancellationToken)));
+                TypedResults.Ok(await mediator.Send(query, cancellationToken)))
+            .ProducesValidationProblem();
 #else
         group.MapGet("/query-route", async (IMediator mediator, CancellationToken cancellationToken) =>
             TypedResults.Ok(await mediator.Send(new QueryNameQuery(), cancellationToken)));

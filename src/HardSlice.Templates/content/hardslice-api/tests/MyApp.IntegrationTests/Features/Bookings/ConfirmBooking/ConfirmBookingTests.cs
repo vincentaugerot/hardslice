@@ -142,7 +142,10 @@ public sealed class ConfirmBookingTests(PostgresDatabase database)
         // Valid for the domain: only validation keeps this booking of an empty room from being stored.
         var response = await ConfirmAsync(app.CreateClient(), Guid.Empty, Start, Start.AddHours(1));
 
-        (await ValidationErrorsAsync(response)).Keys.ShouldBe(["roomId"]);
+        var errors = await ValidationErrorsAsync(response);
+        errors.Keys.ShouldBe(["roomId"]);
+        // Named in its message as the client writes it in the body, never 'Room Id'.
+        errors["roomId"].ShouldBe(["'roomId' must not be empty."]);
         (await StoredCountAsync(Guid.Empty)).ShouldBe(0);
     }
 

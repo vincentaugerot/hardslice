@@ -30,7 +30,10 @@ public sealed class ExceptionHandlersTests
     [Fact]
     public async Task Answers_a_validation_error_with_400_and_the_failures_by_field_as_the_client_names_it()
     {
-        var invalid = new ValidationException([new ValidationFailure("RoomId", "'Room Id' must not be empty."), new ValidationFailure("RoomId", "'Room Id' is unknown.")]);
+        var invalid = new ValidationException([
+            new ValidationFailure("RoomId", "'roomId' must not be empty."),
+            new ValidationFailure("RoomId", "'roomId' is unknown."),
+            new ValidationFailure("Guests[1].Name", "'name' must not be empty.")]);
 
         var (handled, status, problem) = await Handle(
             services => new ValidationExceptionHandler(services.GetRequiredService<IProblemDetailsService>(), services.GetRequiredService<IOptions<JsonOptions>>()),
@@ -39,7 +42,9 @@ public sealed class ExceptionHandlersTests
         handled.ShouldBeTrue();
         status.ShouldBe(StatusCodes.Status400BadRequest);
         problem.GetProperty("errors").GetProperty("roomId").EnumerateArray().Select(error => error.GetString())
-            .ShouldBe(["'Room Id' must not be empty.", "'Room Id' is unknown."]);
+            .ShouldBe(["'roomId' must not be empty.", "'roomId' is unknown."]);
+        problem.GetProperty("errors").GetProperty("guests[1].name").EnumerateArray().Select(error => error.GetString())
+            .ShouldBe(["'name' must not be empty."]);
     }
 
     [Fact]

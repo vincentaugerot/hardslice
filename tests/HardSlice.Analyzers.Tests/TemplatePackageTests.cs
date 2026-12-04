@@ -3823,9 +3823,9 @@ public sealed class TemplatePackageTests
         sheet.ShouldContain("An authentication scheme that protects the endpoints of several modules, its options, its policy and the extension that registers them go in `Http`");
         Directory.GetFiles(Path.Combine(shared, "Http")).Select(Path.GetFileName).Order()
             .ShouldBe([
-                "ApiHealthCheckServiceCollectionExtensions.cs", "BadRequestExceptionHandler.cs", "DomainExceptionHandler.cs",
-                "ExplicitOffsetJsonConverter.cs", "ForwardedHeadersServiceCollectionExtensions.cs", "RateLimitingServiceCollectionExtensions.cs",
-                "ValidationExceptionHandler.cs"]);
+                "ApiDocumentServiceCollectionExtensions.cs", "ApiHealthCheckServiceCollectionExtensions.cs", "BadRequestExceptionHandler.cs",
+                "DomainExceptionHandler.cs", "ExplicitOffsetJsonConverter.cs", "ForwardedHeadersServiceCollectionExtensions.cs",
+                "RateLimitingServiceCollectionExtensions.cs", "ValidationExceptionHandler.cs", "ValidationFieldNames.cs"]);
         Directory.GetFiles(Path.Combine(shared, "Behaviors")).Select(File.ReadAllText)
             .ShouldAllBe(text => !text.Contains("IExceptionHandler") && !text.Contains("JsonConverter<"), "Behaviors holds an answer of the HTTP pipeline.");
     }
@@ -3999,6 +3999,94 @@ public sealed class TemplatePackageTests
         MarkdownLines(agents).ShouldBeLessThan(150);
         gettingStarted.ShouldContain("\n## Deploying\n");
         gettingStarted.ShouldContain("dotnet ef database update --project src/Rooms --connection '<connection string of production>'");
+    }
+
+    // PB-131: a generated solution serves an OpenAPI document that says what the API reads and writes. Shared/Http registers it with
+    // Microsoft.AspNetCore.OpenApi, a package of the application at the version of ASP.NET Core, and three transformers: a parameter
+    // bound by [AsParameters] named in camelCase, each number typed without string, a field that JSON omits when it is null left optional.
+    // The endpoint of a request that has a validator declares its 400 with ProducesValidationProblem(), in the sample and in what
+    // hardslice-command and hardslice-query generate, and the 400 names each field in camelCase, in its key and in its message.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Generated_solution_serves_its_OpenAPI_document_and_names_the_fields_of_its_400_as_the_client_writes_them(bool noSample)
+    {
+        var repository = FindRepositoryRoot();
+        var template = TemplateRoot(repository);
+        var app = Path.Combine(template, "src", "MyApp");
+        var program = File.ReadAllText(Path.Combine(app, "Program.cs"));
+        var document = File.ReadAllText(Path.Combine(app, "Shared", "Http", "ApiDocumentServiceCollectionExtensions.cs"));
+        var fieldNames = File.ReadAllText(Path.Combine(app, "Shared", "Http", "ValidationFieldNames.cs"));
+        var handler = File.ReadAllText(Path.Combine(app, "Shared", "Http", "ValidationExceptionHandler.cs"));
+        var documentTests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "Shared", "Http", "ApiDocumentTests.cs"));
+        var transformerTests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.Tests", "Shared", "Http", "ApiDocumentServiceCollectionExtensionsTests.cs"));
+        var fieldNameTests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.Tests", "Shared", "Http", "ValidationFieldNamesTests.cs"));
+        var sheet = File.ReadAllText(Path.Combine(template, "docs", "rules", "HS015.md"));
+        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var agents = AgentGuidance(File.ReadAllLines(Path.Combine(template, "AGENTS.md")), noSample);
+
+        // The package of the application, at the version that the repository compiles the reference against.
+        var version = Regex.Match(File.ReadAllText(Path.Combine(repository, "Directory.Packages.props")),
+            "<PackageVersion Include=\"Microsoft.AspNetCore.OpenApi\" Version=\"([^\"]+)\" />").Groups[1].Value;
+        version.ShouldNotBeEmpty();
+        File.ReadAllText(Path.Combine(template, "Directory.Packages.props"))
+            .ShouldContain($"<PackageVersion Include=\"Microsoft.AspNetCore.OpenApi\" Version=\"{version}\" />");
+        File.ReadAllText(Path.Combine(app, "MyApp.csproj")).ShouldContain("<PackageReference Include=\"Microsoft.AspNetCore.OpenApi\" />");
+
+        program.ShouldContain("builder.Services.AddApiDocument();");
+        program.IndexOf("app.UseRateLimiter();", StringComparison.Ordinal)
+            .ShouldBeLessThan(program.IndexOf("app.MapApiDocument();", StringComparison.Ordinal));
+        program.ShouldNotContain("IsDevelopment");
+        document.ShouldContain("public const string DocumentPath = \"/openapi/v1.json\";");
+        document.ShouldContain("endpoints.MapOpenApi(DocumentPath)");
+        document.ShouldContain("NameQueryParametersInCamelCase(operation);");
+        document.ShouldContain("TypeNumbersAsNumbers(schema);");
+        document.ShouldContain("LeaveOutOfRequiredWhatJsonOmits(schema, context.JsonTypeInfo);");
+        document.ShouldNotContain("JsonNumberHandling.Strict");
+        fieldNames.ShouldContain("[ModuleInitializer]");
+        fieldNames.ShouldContain("ValidatorOptions.Global.DisplayNameResolver");
+        handler.ShouldContain("ValidationFieldNames.OfPath(failure.PropertyName, naming)");
+        foreach (var test in new[] { "Describes_every_endpoint_of_the_modules", "Names_each_parameter_of_the_query_string_in_camel_case",
+            "Types_each_number_of_a_request_and_of_a_response_as_a_number", "Leaves_optional_a_field_that_a_response_omits_when_it_is_null" })
+            documentTests.ShouldContain($"public async Task {test}()");
+        documentTests.ShouldContain("#if (!NoSample)");
+        transformerTests.ShouldContain("Types_a_number_without_string_and_keeps_null_and_the_other_types");
+        fieldNameTests.ShouldContain("ShouldBe(\"children[1].age\")");
+        fieldNameTests.ShouldContain("ShouldBe(\"'secondTransitTeleworkDays' must not be empty.\")");
+
+        // The sample declares the 400 of its two commands, never that of GetBooking, which has no validator.
+        var features = Path.Combine(app, "Features", "Bookings");
+        File.ReadAllText(Path.Combine(features, "ConfirmBooking", "ConfirmBooking.cs")).ShouldContain("            .ProducesValidationProblem();");
+        File.ReadAllText(Path.Combine(features, "CancelBooking", "CancelBooking.cs")).ShouldContain("            .ProducesValidationProblem();");
+        File.ReadAllText(Path.Combine(features, "GetBooking", "GetBooking.cs")).ShouldNotContain("ProducesValidationProblem");
+        File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "Features", "Bookings", "ConfirmBooking", "ConfirmBookingTests.cs"))
+            .ShouldContain("errors[\"roomId\"].ShouldBe([\"'roomId' must not be empty.\"]);");
+
+        // Every endpoint branch of an item template whose request has a validator, and those alone, chain ProducesValidationProblem().
+        foreach (var (root, name, withValidator, withoutValidator) in new[]
+            {
+                (CommandTemplateRoot(repository), "CommandName", 12, 2),
+                (QueryTemplateRoot(repository), "QueryName", 4, 4)
+            })
+        {
+            var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", name, $"{name}.cs"));
+            var endpoint = slice[slice.IndexOf($"internal static class {name}Endpoint", StringComparison.Ordinal)..];
+            var branches = Regex.Split(endpoint, "\n#(?:if|elif|else)[^\n]*\n").Skip(1).Where(branch => branch.Contains("group.Map")).ToArray();
+            branches.Count(branch => branch.Contains(".ProducesValidationProblem()")).ShouldBe(withValidator);
+            branches.Count(branch => !branch.Contains(".ProducesValidationProblem()")).ShouldBe(withoutValidator);
+            Regex.Matches(slice, "\n            \\.ProducesValidationProblem\\(\\)[;\n]").Count.ShouldBe(withValidator);
+            endpoint.ShouldContain($"    // {name}Validator answers 400 before the handler, through the pipeline: ProducesValidationProblem() declares it in the OpenAPI");
+            File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", name, $"{name}Tests.cs"))
+                .ShouldContain("problem.Errors.ShouldAllBe(error => error.Value.All(message => message.Contains($\"'{error.Key}'\")));");
+        }
+
+        sheet.ShouldContain("`.ProducesValidationProblem()` on the endpoint of a request that has a validator declares it in the OpenAPI document");
+        sheet.ShouldContain("such as `year` or `children[1].age`, in its key and in its message");
+        addSlice.ShouldContain("\n## The OpenAPI document\n");
+        addSlice.ShouldContain("Keep the `.ProducesValidationProblem()` that the template chains on the endpoint of a request that has a validator");
+        agents.ShouldContain(line => line.StartsWith("| `src/MyApp/Shared/Http/` | ", StringComparison.Ordinal) && line.Contains("`GET /openapi/v1.json`"));
+        agents.ShouldContain(line => line.Contains("naming the fields as the client writes them, such as `year`, before the handler runs, and the endpoint declares it with `.ProducesValidationProblem()`"));
+        MarkdownLines(agents).ShouldBeLessThan(150);
     }
 
     // Keeps the lines dotnet new keeps for the given --no-sample value: AGENTS.md branches only on NoSample, without nesting.
