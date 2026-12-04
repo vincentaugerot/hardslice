@@ -5267,6 +5267,288 @@ Statut : fait le 26/11/2026. Version, lignes d'installation, liens des README à
 scripts/verify-published.sh 0.3.0-preview.3 <dossier> --clean
 ```
 
+### Arbitrage validé le 04/12/2026, après les phases 3 à 5 d'Ottawa vs Gatineau
+
+Ottawa vs Gatineau est passé à `0.3.0-preview.3` le 26/11/2026 (sa tâche 3.H), puis a mené ses phases 3 à 5, jusqu'à la préparation de son déploiement (5.14). Son journal `ottawavsgatineau/docs/hardslice-friction.md` compte 19 entrées de plus depuis l'arbitrage 30, du 26/11 au 30/11/2026, toutes ouvertes. Validé par le mainteneur le 04/12/2026 : toute la recommandation, pour une `0.3.0-preview.4` publiée avant l'annonce publique de HardSlice. Chaque entrée est tranchée : un ticket la ferme, ou le point 8 dit pourquoi elle attend.
+
+31. **Contenu de `0.3.0-preview.4` (PB-129 à PB-138).**
+    1. La protection HTTP (entrées de 4.3 et 5.14). Pour l'autorisation, `HS015.md` donne une `FallbackPolicy` qui refuse un endpoint oublié. Pour la limite de débit, rien : Ottawa écrit la politique sur le groupe de chacun de ses sept modules, et un module généré par `hardslice-module` est ouvert. Derrière un proxy, la limite par adresse lit `RemoteIpAddress`, l'adresse du proxy, et tous les visiteurs partagent une fenêtre. Rien ne dit où s'applique CORS. Option A : la consigne seule. Option B : le code dans `Shared/Http` de la solution générée, réglé par la configuration. Décision : B, une limite globale par adresse (`GlobalLimiter`, le pendant de la `FallbackPolicy`), les en-têtes transférés lus avant elle depuis les seuls proxys que la configuration nomme, jamais toutes les adresses par défaut, la place de CORS, et une aide d'`AppFactory` qui donne son adresse distante à une requête (PB-129).
+    2. Le déploiement (entrée de 5.14). Rien dans la solution générée ne mène en production : pas d'image, pas de health check, pas de migration de production. Ottawa a cherché seul ce que lit son build (`Directory.*.props`, `hardslice.json`, `.editorconfig`, les analyseurs en Release) et ce qu'il faut au runtime (les fuseaux horaires de `TimeZoneInfo`, ICU, le port de l'hôte). Décision : un `Dockerfile` et son `.dockerignore` dans `hardslice-api`, un health check dans `Shared/Http` hors du document OpenAPI, et la consigne du déploiement, dont la migration de production appliquée avant le déploiement de l'API qui en a besoin (PB-130).
+    3. Le contrat HTTP (entrées de 4.3 et 4.4). Le document OpenAPI dit trois choses que l'API ne fait pas : les paramètres liés par `[AsParameters]` gardent le nom PascalCase de la propriété, chaque nombre est typé `["integer", "string"]` à cause des défauts JSON du web, et le 400 de validation manque. Le 400 généré nomme lui aussi la propriété (`Year`) plutôt que le paramètre (`year`). Décision : le document OpenAPI enregistré par la solution générée avec ses corrections, `ProducesValidationProblem()` généré avec chaque validateur, et le 400 au nom du paramètre (PB-131).
+    4. `hardslice-value-object` (entrées de 3.H, 3.6 et 3.9). Un champ requis d'un type du domaine passe `null` alors qu'une liste est refusée, et une énumération n'est pas vérifiée par `Enum.IsDefined` alors qu'`add-aggregate` le demande. Décision : les deux refus générés avec leurs tests (PB-132). Les valeurs valides des tests d'objets valeur qui se composent sont réécrites autour d'une classe d'échantillons de la fonctionnalité. Décision : `--samples <Classe>`, dont chaque `Valid<Champ>` d'un type du domaine appelle la méthode (PB-133).
+    5. L'outil et `hardslice-module` (entrées de 3.H et 3.14). `dotnet hardslice upgrade` refuse un fichier non suivi qu'aucun outil de la solution n'écrit. Le refus reste, parce que `git clean` défait la mise à niveau et effacerait ce fichier, mais il nomme les fichiers et donne la commande `git stash push --include-untracked` et sa reprise. Le contrat généré par `hardslice-module` commence par une ligne vide. Décision : les deux (PB-134). L'option `--built-at-start` de `hardslice-module` va en section 9 : l'enregistrement tient en une ligne qu'`add-module` donne.
+    6. La consigne du domaine (entrées de 3.5, 3.6 et 4.2). La troisième forme de PB-126 dit où vont les paramètres d'un module, pas les valeurs qui viennent avec eux (les citations de chaque valeur). Les tarifs à périodes d'effet dans l'année n'ont pas de forme. Qu'un module lise la classe des codes du contrat d'un autre n'est pas dit. Décision : la consigne dans `add-aggregate` et `add-module` (PB-135).
+    7. La consigne des slices (entrées de 3.6, 4.2, 4.4, 4.8, 4.11, 5.2 et 5.20). `--route` est relatif au groupe du module, et `--route /` sert le groupe lui-même, ce que ni `AGENTS.md` ni `add-slice` ne disent. Ensuite : faire évoluer la réponse d'une slice publiée sans changer ce qu'elle servait, une forme de réponse partagée par deux slices d'un module, une création sous une clé unique qui ne révèle pas le doublon, deux groupes de filtres exclusifs et une règle partagée par deux champs, le lien vers la requête d'une slice, et le test qui lit plusieurs slices. Décision : la consigne dans `AGENTS.md`, `add-slice`, `add-module` et `HS018.md` (PB-136). Vont en section 9 : une forme d'instantané des réponses dans `AppFactory`, une méthode `ToQueryString()` générée sur la requête, une option qui ajoute un champ au DTO d'une slice.
+    8. Restent en section 9, sans entrée nouvelle qui les appuie : PostgreSQL facultatif pour une application qui calcule (attend un second cas réel), la boîte d'envoi d'un effet externe, les vérifications hors .NET dans `check` (`extraChecks`), les ressources embarquées hors du projet web que le hook ne surveille pas, et la comparaison d'une slice à la forme de son template (`--dry-run`).
+    9. PB-137 revalide les paquets et essaie la mise à niveau sur un clone jetable d'Ottawa. PB-138 publie, l'étiquette n'étant posée qu'après l'accord du mainteneur.
+
+Critères communs à PB-129 à PB-138, comme pour PB-121 à PB-128 :
+
+- Une ligne de `CHANGELOG.md` par ticket qui change ce que les paquets livrent, sous `0.3.0-preview.4`, avec le `git grep` des fichiers déjà générés qu'un ticket change dans un template d'élément (PB-112). Un fichier de l'application de `hardslice-api` changé par un ticket arrive dans une solution existante par la fusion en trois voies de `dotnet hardslice upgrade` : la ligne le dit.
+- `AGENTS.md` généré sous 150 lignes telles qu'affichées, dans les deux variantes. Ce qui n'y tient pas va dans un skill ou une fiche de `docs/`, qu'`AGENTS.md` nomme.
+- Vérification : `dotnet build --no-restore`, `dotnet test --no-build` et les groupes `--only` de la zone en local, commits sur `main` en local, poussés en une fois sur `ci/<ticket>` sans attendre la CI (PB-111). PB-137 lit chaque CI dans l'ordre, corrige le premier rouge, attend la sienne et pousse `main`.
+- Le statut de chaque ticket nomme les entrées d'Ottawa qu'il ferme et le contournement qu'Ottawa peut retirer.
+
+### PB-129 : Protéger l'API générée derrière un proxy : limite de débit globale, en-têtes transférés et CORS
+
+Statut : à faire. Fermera les entrées « HS015, a rate limiting policy on the group of each module, without a fallback that covers a module that forgets it » (4.3) et, pour les en-têtes transférés et la limite par adresse, « no skill nor template to deploy a generated solution » (5.14) de `ottawavsgatineau/docs/hardslice-friction.md` (arbitrage 31, point 1).
+
+**Résultat observable**
+
+Une solution générée par `hardslice-api` limite les requêtes par adresse sur toute l'API, sans rien écrire sur le groupe d'un module : un module généré ensuite est couvert sans une ligne de plus. Les limites se lisent dans une section de configuration, et `AppFactory` les lève par défaut dans les tests d'intégration, sauf dans le test qui les vérifie. L'adresse de la limite est celle du client, lue dans les en-têtes transférés des seuls proxys que la configuration nomme. `HS015.md` donne la limite globale comme le pendant de la `FallbackPolicy` et dit où s'applique CORS.
+
+**Constat**
+
+Ottawa, 4.3 : la politique écrite sur le groupe de chacun de ses sept modules, ceux sans endpoint compris. 5.14 : derrière le proxy de Railway, la limite par adresse aurait partagé une seule fenêtre entre tous les visiteurs, et rien ne disait où placer `UseForwardedHeaders`.
+
+**Périmètre**
+
+- `Shared/Http` de `hardslice-api`, dans les deux variantes : l'enregistrement de la limite globale (`GlobalLimiter` partitionné par adresse distante, réponse 429), et celui des en-têtes transférés (`ForwardedHeadersOptions` dont les proxys et réseaux connus viennent de la configuration, vides par défaut, jamais `KnownNetworks.Clear()` sans réseau nommé), appliqués dans `Program.cs` dans cet ordre : en-têtes transférés, puis limite. Sections de configuration dans `appsettings.json`, nommées par le ticket.
+- `AppFactory` : les limites levées par défaut, une manière de les garder pour un test, et une aide qui donne son adresse distante à une requête (pour tester la partition par adresse).
+- CORS : la politique par défaut, appliquée par `app.UseCors()` dans `Program.cs` quand l'application en a une, et sa place dans `HS015.md`, sans politique générée.
+- `HS015.md`, `HS017.md` si les fichiers de `Shared/Http` changent ce qu'il autorise, `add-slice` (une politique propre à un module ou à un endpoint), `AGENTS.md` sans dépasser 150 lignes, `docs/getting-started.md`.
+- Tests du template : le 429 au-delà de la limite, deux adresses qui ne partagent pas leur fenêtre, l'adresse lue dans `X-Forwarded-For` d'un proxy connu et ignorée d'un proxy inconnu.
+
+**Cas vérifiés**
+
+- Les tests d'intégration du template et `TemplatePackageTests`, rouges avant le ticket.
+- Les groupes `sample` et `blank` : la solution générée passe son check avec la limite active en production et levée dans ses tests.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank
+```
+
+### PB-130 : Mener une solution générée en production : image, health check et migration
+
+Statut : à faire. Fermera l'entrée « no skill nor template to deploy a generated solution: its image, the forwarded headers, the health check and the production migration by hand » (5.14) de `ottawavsgatineau/docs/hardslice-friction.md` (arbitrage 31, point 2), avec PB-129 pour les en-têtes transférés.
+
+**Résultat observable**
+
+Une solution générée par `hardslice-api` a un `Dockerfile` et un `.dockerignore` à sa racine : `docker build .` produit l'image de l'API, dont le build lit les fichiers de HardSlice qu'il lui faut et dont le runtime a les fuseaux horaires et ICU, et écoute sur le port que donne la variable `PORT` quand elle existe. L'API répond à un health check dans `Shared/Http`, absent du document OpenAPI de PB-131. Une consigne dit comment appliquer la migration de production avant de déployer l'API qui en a besoin.
+
+**Constat**
+
+Ottawa, 5.14 : le `Dockerfile`, le health check et la migration écrits à la main, après avoir cherché ce que le build et le runtime lisent, et le health check qui a heurté deux conventions de la solution (le nom de son extension et sa place).
+
+**Périmètre**
+
+- `Dockerfile` et `.dockerignore` de `hardslice-api`, dans les deux variantes : build en Release avec les analyseurs, image runtime avec `tzdata` et ICU (`InvariantGlobalization` jamais activé), port de l'hôte. Fichiers de l'application, pas des fichiers protégés.
+- Health check dans `Shared/Http`, sur une route que le ticket fixe, qui ne dépend pas de la base sauf choix contraire écrit dans la consigne, et son test d'intégration.
+- La migration de production : la forme choisie par le ticket (bundle de migrations EF Core ou commande avant le démarrage), jamais appliquée par l'API à son démarrage, dans la consigne.
+- La consigne du déploiement dans un skill ou une fiche que `AGENTS.md` nomme, sans dépasser 150 lignes, et `docs/getting-started.md` (une section « Deploying »).
+- La sonde du template construit l'image quand `docker` est là, et le dit sinon, sans échouer.
+
+**Cas vérifiés**
+
+- `TemplatePackageTests` : le `Dockerfile` et le `.dockerignore` livrés dans les deux variantes, le health check et son test.
+- Les groupes `sample` et `blank` : la solution générée construit son image et passe son check.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank
+```
+
+### PB-131 : Publier un document OpenAPI fidèle à l'API, et nommer le 400 comme le paramètre
+
+Statut : à faire. Fermera les entrées « no skill nor template for the OpenAPI document, which comes out of `[AsParameters]` and the web JSON defaults with three faults » (4.3) et, pour le nom du 400, « hardslice-query --result computed-many, a second slice that serves citations repeats the DTOs of the first, and the generated 400 names the property rather than the parameter » (4.4) de `ottawavsgatineau/docs/hardslice-friction.md` (arbitrage 31, point 3).
+
+**Résultat observable**
+
+Une solution générée sert son document OpenAPI. Les paramètres d'une requête liée par `[AsParameters]` y portent le nom que la chaîne de requête et les erreurs écrivent (`year`), chaque nombre y est typé sans `string`, et l'endpoint d'une requête qui a un validateur y déclare son 400 (`ProducesValidationProblem()`), généré avec le validateur par `hardslice-command` et `hardslice-query`. Le 400 nomme le champ fautif en camelCase, comme le paramètre ou la propriété JSON qu'il lie.
+
+**Constat**
+
+Ottawa, 4.3 : le site génère ses types TypeScript du document, qui disait trois choses que l'API ne fait pas, corrigées par des transformateurs écrits à la main. 4.4 : le 400 généré nommait `Year` alors que l'API et sa documentation écrivent `year`.
+
+**Périmètre**
+
+- `hardslice-api`, dans les deux variantes : `Microsoft.AspNetCore.OpenApi` et l'enregistrement du document dans `Shared/Http`, avec les corrections des noms et des nombres (transformateurs, ou réglage JSON si le ticket montre qu'il ne change pas la liaison), le document servi en développement au moins, et le test d'intégration qui lit le document.
+- `hardslice-command` et `hardslice-query` : `ProducesValidationProblem()` sur l'endpoint d'une requête qui a un validateur, et ce que `HS015.md` en dit.
+- Le nom du 400 : le pipeline de validation ou `ValidationExceptionHandler` écrit le nom en camelCase, le chemin d'un élément compris (`children[1].age`), et les tests du template.
+- `add-slice`, `add-module`, `docs/item-templates.md`, `docs/getting-started.md`.
+
+**Cas vérifiés**
+
+- `TemplatePackageTests` et les tests d'intégration du template, rouges avant le ticket : le document, ses noms, ses nombres, le 400 déclaré, le nom du 400.
+- Les groupes `sample`, `blank`, `sample-items` et `blank-items`.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank,sample-items,blank-items
+```
+
+### PB-132 : Refuser dans un objet valeur généré un champ du domaine manquant et une énumération non définie
+
+Statut : à faire. Fermera les entrées « hardslice-value-object, a required field of a domain type is not refused when missing, unlike a list » (3.H) et « hardslice-value-object, a field of an enumeration of the domain is not refused when it is not defined » (3.6) de `ottawavsgatineau/docs/hardslice-friction.md` (arbitrage 31, point 4).
+
+**Résultat observable**
+
+`hardslice-value-object --fields Ceiling:Taxation.Money,City:City` écrit le refus d'un `Ceiling` `null` par une `DomainException`, comme pour une liste, et celui d'une `City` que l'énumération ne définit pas (`Enum.IsDefined`), chacun avec son test (`null!`, une valeur hors de l'énumération). Un champ `?` n'a pas le refus de l'absence.
+
+**Constat**
+
+Ottawa, 3.H : les quatre montants requis de `CanadaChildBenefit` acceptaient `null`, refusé ensuite par chaque règle écrite à la main. 3.6 : les quatre refus `Enum.IsDefined` des objets valeur de `Housing` et `Comparison` écrits à la main avec leurs tests.
+
+**Périmètre**
+
+- Le template distingue une énumération d'un autre type du domaine : par une forme de `--fields` que le ticket fixe, ou par ce qu'il sait déjà du module, avec son refus en 105 quand il ne peut pas décider. Une énumération d'un autre module suit `<Module>.<Type>` (PB-121).
+- Les tests générés, le marqueur `TODO(hardslice):` de la valeur valide d'une énumération inchangé.
+- `add-aggregate` (« Enumerations of the domain » renvoie au template), `docs/item-templates.md`, `TemplatePackageTests`, la sonde `probe_value_object_template`.
+
+**Cas vérifiés**
+
+- La sonde, dans `sample-items` et `blank-items` : un champ requis d'un type du domaine et une énumération, leurs refus et leurs tests, le build sans diagnostic HardSlice, le check qui échoue sur les seuls marqueurs, puis passe après la complétion de référence.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-items,blank-items
+```
+
+### PB-133 : Tirer les valeurs valides des tests d'un objet valeur d'une classe d'échantillons
+
+Statut : à faire. Fermera l'entrée « hardslice-value-object, the generated tests of value objects that compose others are rewritten around a shared sample » (3.9) de `ottawavsgatineau/docs/hardslice-friction.md` (arbitrage 31, point 4).
+
+**Résultat observable**
+
+`hardslice-value-object --fields Index:PriceIndex,Spending:CategorySpending --samples SalesTaxSamples` écrit des tests dont chaque `Valid<Champ>` d'un type du domaine appelle la méthode de `SalesTaxSamples` qui rend ce type (`SalesTaxSamples.PriceIndex()`), et imprime la méthode à ajouter à la classe quand elle manque, ou crée la classe dans le dossier de tests de la fonctionnalité si elle n'existe pas. Sans `--samples`, rien ne change.
+
+**Constat**
+
+Ottawa, 3.9 : les 13 objets valeur des taxes de vente se composent, leurs valeurs valides doivent s'accorder pour que les règles entre eux passent, et chaque test généré a été réécrit autour d'une classe d'échantillons partagée.
+
+**Périmètre**
+
+- `--samples <Classe>` sur `hardslice-value-object` : nom PascalCase refusé sinon (105), place de la classe fixée par le ticket et dite dans `add-aggregate`, méthode nommée d'après le type.
+- La valeur valide d'un type de base reste celle d'aujourd'hui, avec son marqueur quand la règle du domaine n'est pas connue.
+- `add-aggregate`, `docs/item-templates.md`, `TemplatePackageTests`, la sonde `probe_value_object_template`.
+
+**Cas vérifiés**
+
+- La sonde, dans `sample-items` et `blank-items` : deux objets valeur générés avec la même classe, la classe créée puis complétée, le build sans diagnostic HardSlice, le check qui passe après la complétion de référence.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-items,blank-items
+```
+
+### PB-134 : Dire comment mettre de côté un fichier non suivi avant la mise à niveau, et générer un contrat de module sans ligne vide
+
+Statut : à faire. Fermera les entrées « dotnet hardslice upgrade refuses an untracked file that no tool of the solution writes » (3.H) et « hardslice-module, the generated contract starts with a blank line » (3.14) de `ottawavsgatineau/docs/hardslice-friction.md` (arbitrage 31, point 5).
+
+**Résultat observable**
+
+Quand `dotnet hardslice upgrade` refuse un arbre qui tient des fichiers non suivis, son message les nomme et donne `git stash push --include-untracked -- <chemins>` à lancer avant, puis `git stash pop` après le commit de la mise à niveau, et dit pourquoi le refus reste (`git clean` défait la mise à niveau). Le contrat généré par `hardslice-module` commence par sa première ligne de code.
+
+**Constat**
+
+Ottawa, 3.H : le dossier `.hallmark/` d'un outil de design, mis de côté à la main par `git stash push -u`. 3.14 : un script ancré sur le début du fichier a raté la ligne vide, et le build a échoué en CS1061.
+
+**Périmètre**
+
+- `UpgradeCommand` et ses tests, `docs/getting-started.md` (« Upgrading a generated solution »).
+- `hardslice-module` dans les deux variantes, et un test qui vérifie qu'aucun fichier généré par un template d'élément ne commence par une ligne vide.
+
+**Cas vérifiés**
+
+- `UpgradeCommandTests` : le message nomme les fichiers non suivis et donne les deux commandes.
+- Les groupes `upgrade`, `sample-items` et `blank-items`.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only upgrade,sample-items,blank-items
+```
+
+### PB-135 : Dire où vont les valeurs qui accompagnent les paramètres d'un module, les périodes d'effet, et les codes lus par un autre module
+
+Statut : à faire. Fermera pour la consigne les entrées « add-aggregate, the third form of a domain service says where the parameters of a module go, not the values that come with them » (3.5), « hardslice-value-object, tariffs with periods of effect: the list comes out of `--fields`, the rules of the sequence are written by hand » (3.6) et, pour la classe des codes, « hardslice-query --result computed, a dwelling of four optional parameters added by hand, its codes in the contract of another module » (3.6) de `ottawavsgatineau/docs/hardslice-friction.md` (arbitrage 31, point 6).
+
+**Résultat observable**
+
+`add-aggregate`, dans la troisième forme : les valeurs qu'un module donne à côté de ses paramètres, quand le service qui compose en a besoin (les citations de chaque valeur), vont dans un objet valeur du module qui compose, un par module composé, qui tient ses paramètres et ces valeurs, et un en-tête de constructeur écrit un paramètre par ligne au-delà d'une largeur. Puis une sous-section sur les valeurs qui changent à une date dans l'année : une période d'effet tenue par chaque élément d'une liste, les règles de la suite sur la liste (chaque période commence le mois qui suit la précédente), la couverture de l'année vérifiée par qui connaît l'année. `add-module` : un autre module peut lire la classe des codes du contrat d'un module (HS012 le permet), pour valider et traduire un paramètre qui nomme un code de ce module.
+
+**Constat**
+
+Ottawa, 3.5 : 19 listes de valeurs citées lues à côté des objets valeur de paramètres, sans forme. 3.6 : `EffectivePeriod` et ses règles de suite écrites seules, et les codes de `Housing` lus par `Comparison` sans que la consigne le dise.
+
+**Périmètre**
+
+- `add-aggregate` et `add-module` des deux kits (`.claude/` et `.agents/`), leurs descriptions sous 1024 caractères, `AGENTS.md` sans ligne de plus, `TemplatePackageTests` dans les deux variantes.
+- Aucun template de plus.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank
+```
+
+### PB-136 : Dire la route d'une slice à la racine de son module, et faire évoluer les slices publiées
+
+Statut : à faire. Fermera pour la consigne les entrées « hardslice-command, `--route` of a command at the root of its module » (4.11), « add-slice, a creation under a unique key that must not reveal the duplicate » (4.11), « add-slice, a field added to the DTO of a computed list » (4.8), pour la réponse, « hardslice-query --result computed, a dwelling of four optional parameters added by hand » (3.6), pour la forme partagée, « hardslice-query --result computed-many, a second slice that serves citations repeats the DTOs of the first » (4.4), « add-slice and add-module, the contract of a module writes the query string of a slice of its own » (4.2), « HS018 and AppFactory, a contract test of the responses of every slice » (5.2) et « hardslice-query --result computed, two modes of a household exclusive of each other » (5.20) de `ottawavsgatineau/docs/hardslice-friction.md` (arbitrage 31, point 7).
+
+**Résultat observable**
+
+`AGENTS.md` et `add-slice` disent que `--route` est relatif au groupe du module, et que `--route /` sert le groupe lui-même (`POST /waitlist` dans le module `Waitlist`). `add-slice` dit aussi :
+
+- changer la réponse d'une slice publiée : un champ ajouté est facultatif et omis quand il est absent (`[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]`), une partie ajoutée de même, le document OpenAPI régénéré pour ses clients, et un test qui garde les réponses d'avant.
+- une forme de réponse que deux slices d'un module servent : répétée dans chaque slice, comme HS016 l'implique.
+- une création sous une clé unique dont le doublon répond comme une création, sans révéler qu'il existe : le verrou pris sur la valeur unique (`pg_advisory_xact_lock` sur son hachage), jamais sur une constante, et son test de concurrence.
+- deux groupes de filtres facultatifs exclusifs : le 400 sous les champs du groupe donné en second, la règle aussi dans le domaine, et une règle partagée par deux champs écrite une fois sur une `Expression`.
+- le lien vers la requête d'une slice construit par le contrat de son module : une méthode à côté de la classe des codes, et le test qui le fait passer par le validateur de la slice.
+
+`HS018.md` et `add-slice` disent où va un test qui lit les réponses de plusieurs slices : découpé par slice, dans le dossier de chacune.
+
+**Constat**
+
+Ottawa, phases 3 à 5 : chacun de ces cas tranché seul, sans consigne, puis noté dans le journal, et `POST /waitlist/waitlist` généré par un `--route waitlist` que la consigne semblait demander.
+
+**Périmètre**
+
+- `AGENTS.md` sans dépasser 150 lignes, `add-slice` et `add-module` des deux kits, leurs descriptions sous 1024 caractères, `HS018.md`, la description de `--route` dans `hardslice-command` et `hardslice-query` si elle ne le dit pas, `TemplatePackageTests` dans les deux variantes.
+- Aucun template de plus : l'instantané des réponses dans `AppFactory`, `ToQueryString()` généré et l'ajout d'un champ au DTO d'une slice vont en section 9.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank
+```
+
+### PB-137 : Revalider les paquets après PB-129 à PB-136, pour la mise à niveau d'Ottawa vs Gatineau
+
+Statut : à faire. Comme PB-127 : README racine, de l'outil, des analyseurs et du paquet de templates à jour des tickets, paquets reconstruits par `scripts/pack-local.sh`, `scripts/verify-published.sh` sur eux, CI de chaque branche `ci/pb-129` à `ci/pb-136` lue dans l'ordre, le premier rouge corrigé dans un commit qui finit par son ticket, puis la CI de `ci/pb-137` verte sur chaque groupe et `main` poussé. Essai de `dotnet hardslice upgrade` sur un clone jetable d'Ottawa (jamais le dépôt lui-même), avec un home, un `DOTNET_CLI_HOME`, un `NUGET_PACKAGES` et un `nuget.config` à lui. Le statut donne la procédure de sa mise à niveau, les conflits vus (les fichiers de `Shared/Http`, `Program.cs` et `appsettings.json` qu'Ottawa a déjà écrits pour la limite, les en-têtes, OpenAPI et le health check), et les contournements qu'il peut retirer d'après PB-129 à PB-136.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+CI de ci/pb-137, chaque groupe vert
+scripts/verify-published.sh <version du pack> <dossier> --source artifacts/packages
+```
+
+### PB-138 : Publier `0.3.0-preview.4`
+
+Statut : à faire. Comme PB-128 : `Directory.Build.props` à `0.3.0-preview.4`, les lignes d'installation des README, les liens des README à l'étiquette `v0.3.0-preview.4`, le paragraphe « Status and limitations » du README, l'exemple de version locale de `CONTRIBUTING.md` et la section datée de `CHANGELOG.md` dans un seul commit, sa CI verte. Le README racine retire des limites ce que la préversion livre. L'étiquette annotée `v0.3.0-preview.4`, l'approbation de l'environnement `nuget`, `verify` et la release GitHub n'ont lieu qu'après l'accord du mainteneur. Ottawa se met ensuite à niveau sur les paquets publiés.
+
+**Acceptation**
+
+```text
+scripts/verify-published.sh 0.3.0-preview.4 <dossier> --clean
+```
+
 ## 8. Incréments suivants
 
 | Incrément | Résultat produit | Contenu principal | Acceptation globale |
@@ -5315,5 +5597,9 @@ scripts/verify-published.sh 0.3.0-preview.3 <dossier> --clean
 | Type énumération et type liste dans `--parameters` des templates de slice, vus par Ottawa vs Gatineau | à arbitrer sur un second cas réel (arbitrage 30) : la chaîne vérifiée contre ses codes donne le 400 qui nomme le champ, documentée par PB-126 |
 | Option qui ajoute un champ à un objet valeur existant, vue par Ottawa vs Gatineau | à arbitrer (arbitrage 30) : la marche à suivre est documentée par PB-126 |
 | Comparaison d'une slice existante à la forme de son template (`--dry-run`), vue par Ottawa vs Gatineau | à arbitrer (arbitrage 30) : régénérer en déplaçant la slice marche, comme pour `CompareHouseholds` |
+| Option `--built-at-start <Service>` de `hardslice-module`, qui écrit l'enregistrement d'un service construit au démarrage et ses tests, vue par Ottawa (3.14) | à arbitrer sur un second cas : écarté par l'arbitrage 31, l'enregistrement tient en une ligne qu'`add-module` donne |
+| Instantané des réponses d'une slice dans `AppFactory` (horloge fixée, limites levées, dossier des instantanés, variable qui les régénère), vu par Ottawa (5.2) | à arbitrer sur un second cas (arbitrage 31) |
+| Méthode `ToQueryString()` générée sur la requête d'une slice, vue par Ottawa (4.2) | à arbitrer sur un second cas : la consigne de PB-136 suffit d'ici là (arbitrage 31) |
+| Option qui ajoute un champ au DTO d'une slice existante, vue par Ottawa (4.8) | à arbitrer avec l'option qui ajoute un champ à un objet valeur (arbitrage 31) |
 
 La recherche utilisateur et la mécanique du benchmark ne sont pas des prérequis aux incréments 1 et 2.
