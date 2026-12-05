@@ -123,6 +123,14 @@ The upgrade generates in a template hive of its own, so the item templates that 
 
 The only change it accepts in the git tree is the one of `.config/dotnet-tools.json` by the update of the tool, so that `git diff` then shows its own changes alone, and `git checkout` and `git clean` undo them. Its last line counts each list. It exits with `0` when no conflict and no file is left to merge, the merged files listed to review, `3` when conflicts are left to resolve or files are listed to merge or to review, `1` when it fails, before writing anything unless its output says otherwise, and `2` on a wrong command line. Then run `dotnet hardslice check`: it passes, or stops on what is left to merge. The upgrade writes protected files: an agent runs it only when its task asks for it, from a git tree without changes, resolves its conflicts in the files of the application alone, never edits a protected file by hand, and commits the result alone, in a commit that lists every protected file it changed, for a maintainer to review. Its pull request needs the label `hardslice-approved`, which only a maintainer adds.
 
+The upgrade refuses a file that git does not track as well, since `git clean` would delete it with the files that the upgrade adds. To keep such a file out of git, such as the folder of another tool at the root of the repository, put it aside before the upgrade, and bring it back once the upgrade is merged, checked and committed. The refusal names the files and gives both commands, to run from the root of the solution:
+
+```text
+git stash push --include-untracked -- <paths>
+dotnet hardslice upgrade
+git stash pop
+```
+
 ## 4. Run the API
 
 Start PostgreSQL with the credentials of `src/Rooms/appsettings.Development.json`, reachable from this machine only, wait until it accepts connections, apply the migrations, then start the API in Development:

@@ -475,24 +475,65 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
             return false;
 
         var folder = repository.Output.Trim();
-        var changes = status.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-            .Where(record => record.Length > 3)
-            .Select(record => record[3..])
-            .Select(path => path.StartsWith(folder, StringComparison.Ordinal) ? path[folder.Length..] : path)
-            .Where(path => !AcceptedChanges.Contains(path, StringComparer.OrdinalIgnoreCase))
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal)
-            .ToArray();
+        var records = Records(status, folder);
+        var changes = records.Select(record => record.Path).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         if (changes.Length == 0)
             return true;
+
+        var stash = "";
+        if (records.Any(record => record.Untracked))
+        {
+            if (UntrackedToStash(solution, folder, records) is not { } untracked)
+                return false;
+            var them = untracked.Length == 1 && !untracked[0].EndsWith('/') ? "it" : "them";
+            stash = $"Git does not track {string.Join(", ", untracked.Take(10))}{(untracked.Length > 10 ? ", ..." : "")}: the upgrade refuses {them} too, "
+                + $"since 'git clean' undoes the files that it adds and would delete {them} with them. To keep {them} out of git, as the files of another tool, "
+                + $"put {them} aside from the root of the solution before the upgrade, then bring {them} back once the upgrade is committed: "
+                + $"'git stash push --include-untracked -- {string.Join(' ', untracked.Select(Quoted))}', then 'git stash pop'. ";
+        }
 
         error.WriteLine(
             $"error: the git tree of the solution has {changes.Length} {(changes.Length == 1 ? "change" : "changes")} not committed: "
             + $"{string.Join(", ", changes.Take(10))}{(changes.Length > 10 ? ", ..." : "")}. dotnet hardslice upgrade writes many files and starts "
             + $"from a tree without changes, so that 'git diff' shows its own alone. Fix: commit or stash them, then run the upgrade again. "
-            + $"Only {string.Join(", ", AcceptedChanges)}, which the update of the tool changes, may be left. Nothing was written.");
+            + $"Only {string.Join(", ", AcceptedChanges)}, which the update of the tool changes, may be left. {stash}Nothing was written.");
         return false;
     }
+
+    // The changes of a 'git status --porcelain=v1 -z' in the solution, relative to its root, but those the upgrade accepts.
+    private static (string Path, bool Untracked)[] Records(string status, string folder) =>
+        [.. status.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Where(record => record.Length > 3)
+            .Select(record => (Path: record[3..], Untracked: record.StartsWith("??", StringComparison.Ordinal)))
+            .Select(record => (record.Path.StartsWith(folder, StringComparison.Ordinal) ? record.Path[folder.Length..] : record.Path, record.Untracked))
+            .Where(record => !AcceptedChanges.Contains(record.Item1, StringComparer.OrdinalIgnoreCase))];
+
+    // PB-134: the untracked paths to stash, a folder that git does not track at all named once rather than each of its files. A
+    // folder that holds a change the upgrade accepts is named by its files, so that the stash leaves that change in place.
+    private string[]? UntrackedToStash(Solution solution, string folder, (string Path, bool Untracked)[] records)
+    {
+        var status = Git(solution, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--", ".");
+        if (status is null)
+            return null;
+
+        var untracked = records.Where(record => record.Untracked).Select(record => record.Path).ToArray();
+        return [.. status.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Where(record => record.Length > 3 && record.StartsWith("??", StringComparison.Ordinal))
+            .Select(record => record[3..])
+            .Select(path => path.StartsWith(folder, StringComparison.Ordinal) ? path[folder.Length..] : path)
+            .SelectMany(path => !path.EndsWith('/') ? [path]
+                : AcceptedChanges.Any(accepted => accepted.StartsWith(path, StringComparison.OrdinalIgnoreCase))
+                    ? untracked.Where(file => file.StartsWith(path, StringComparison.Ordinal))
+                    : [path])
+            .Where(path => untracked.Any(file => file == path || (path.EndsWith('/') && file.StartsWith(path, StringComparison.Ordinal))))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)];
+    }
+
+    // A path as a shell reads it: between single quotes, which sh and PowerShell read alike, when it holds anything but letters,
+    // digits and . _ / -. A single quote in it is written the way of sh.
+    private static string Quoted(string path) =>
+        Regex.IsMatch(path, "^[A-Za-z0-9._/-]+$") ? path : $"'{path.Replace("'", "'\\''")}'";
 
     // The files that git tracks in the solution, relative to its root.
     private IReadOnlySet<string>? Tracked(Solution solution) =>

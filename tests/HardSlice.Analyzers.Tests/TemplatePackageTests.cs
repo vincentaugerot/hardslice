@@ -3335,6 +3335,75 @@ public sealed class TemplatePackageTests
             .ShouldBeEmpty();
     }
 
+    // PB-134: no file that an item template generates starts with a blank line, whatever the options: a script anchored on the start
+    // of a generated file, such as one that puts a using before the namespace of a contract, then finds its first line of code there.
+    // A blank line is refused while no line of code may have come before it: a line between #if and #endif counts only for its branch,
+    // and after #endif only when every branch of a chain that ends with #else wrote one.
+    [Fact]
+    public void Item_templates_generate_no_file_that_starts_with_a_blank_line()
+    {
+        var content = Path.Combine(FindRepositoryRoot(), "src", "HardSlice.Templates", "content");
+        var files = Directory.EnumerateDirectories(content)
+            .Where(template => Path.GetFileName(template) != "hardslice-api")
+            .SelectMany(template => Directory.EnumerateFiles(template, "*", SearchOption.AllDirectories))
+            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}.template.config{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .ToArray();
+
+        files.Length.ShouldBeGreaterThan(20);
+        files.Where(file => MayStartWithBlankLine(File.ReadAllLines(file)))
+            .Select(file => Path.GetRelativePath(content, file).Replace('\\', '/'))
+            .ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("namespace A;\n\nclass B;", false)]
+    [InlineData("\nnamespace A;", true)]
+    [InlineData("#if (X)\nusing B;\n#endif\n\nnamespace A;", true)]
+    [InlineData("#if (X)\nusing B;\n\n#endif\nnamespace A;", false)]
+    [InlineData("#if (X)\nusing B;\n#else\nusing C;\n#endif\n\nnamespace A;", false)]
+    [InlineData("#if (X)\nusing B;\n#elif (Y)\nusing C;\n#endif\n\nnamespace A;", true)]
+    [InlineData("#if (X)\n#if (Y)\nusing B;\n#endif\nusing C;\n#else\nusing D;\n#endif\n\nnamespace A;", false)]
+    [InlineData("#if (X)\n\nusing B;\n#endif\nnamespace A;", true)]
+    public void A_blank_line_that_may_come_first_is_found(string text, bool found) =>
+        MayStartWithBlankLine(text.Split('\n')).ShouldBe(found);
+
+    // Whether a blank line of the template may be the first line of the file that dotnet new writes.
+    private static bool MayStartWithBlankLine(IEnumerable<string> lines)
+    {
+        // Per open #if: whether code came before it, whether every branch closed so far wrote code, and whether the chain has an #else.
+        var chains = new Stack<(bool Before, bool EveryBranch, bool HasElse)>();
+        var written = false;
+        foreach (var line in lines.Select(line => line.Trim()))
+        {
+            if (line.StartsWith("#if", StringComparison.Ordinal))
+            {
+                chains.Push((written, true, false));
+            }
+            else if (line.StartsWith("#elif", StringComparison.Ordinal) || line.StartsWith("#else", StringComparison.Ordinal))
+            {
+                var chain = chains.Pop();
+                chains.Push((chain.Before, chain.EveryBranch && written, chain.HasElse || line.StartsWith("#else", StringComparison.Ordinal)));
+                written = chain.Before;
+            }
+            else if (line.StartsWith("#endif", StringComparison.Ordinal))
+            {
+                var chain = chains.Pop();
+                written = chain.Before || (chain.HasElse && chain.EveryBranch && written);
+            }
+            else if (line.Length == 0)
+            {
+                if (!written)
+                    return true;
+            }
+            else
+            {
+                written = true;
+            }
+        }
+
+        return false;
+    }
+
     // PB-073: the agent kit says that hardslice-module creates the contract alone, and that the templates of the aggregates and
     // slices create the other folders of the module: an agent never keeps an empty folder with a .gitkeep.
     [Theory]

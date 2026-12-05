@@ -154,9 +154,73 @@ public sealed class UpgradeCommandTests : IDisposable
             "error: the git tree of the solution has 2 changes not committed: src/Demo/Features/Rooms/CloseRoom/CloseRoom.cs, src/Demo/Program.cs. "
             + "dotnet hardslice upgrade writes many files and starts from a tree without changes, so that 'git diff' shows its own alone. "
             + "Fix: commit or stash them, then run the upgrade again. Only .config/dotnet-tools.json, which the update of the tool changes, may be left. "
-            + "Nothing was written." + Environment.NewLine);
+            + "Git does not track src/Demo/Features/Rooms/CloseRoom/: the upgrade refuses them too, since 'git clean' undoes the files that it adds and "
+            + "would delete them with them. To keep them out of git, as the files of another tool, put them aside from the root of the solution before "
+            + "the upgrade, then bring them back once the upgrade is committed: 'git stash push --include-untracked -- src/Demo/Features/Rooms/CloseRoom/', "
+            + "then 'git stash pop'. Nothing was written." + Environment.NewLine);
         Read(".claude/skills/add-slice/SKILL.md").ShouldBe("---\nname: add-slice\n---\nOld skill.\n");
         File.Exists(Path.Combine(_solution.Root, "docs/rules/HS020.md")).ShouldBeFalse();
+    }
+
+    // PB-134: a tree whose only change is a file that git does not track, as the folder that a design tool writes at the root of
+    // Ottawa. The refusal stays, since 'git clean' would delete the file with the upgrade it undoes, but it names the file and gives
+    // the commands that put it aside and bring it back, which this test runs as printed.
+    [Fact]
+    public void An_untracked_file_is_refused_with_the_commands_that_put_it_aside_and_bring_it_back_after_the_upgrade()
+    {
+        _solution.Write(".hallmark/salt", "salt\n");
+
+        var (exitCode, output, error) = Upgrade();
+
+        exitCode.ShouldBe(1);
+        output.ShouldBeEmpty();
+        _generator.Calls.ShouldBeEmpty();
+        error.ShouldBe(
+            "error: the git tree of the solution has 1 change not committed: .hallmark/salt. "
+            + "dotnet hardslice upgrade writes many files and starts from a tree without changes, so that 'git diff' shows its own alone. "
+            + "Fix: commit or stash them, then run the upgrade again. Only .config/dotnet-tools.json, which the update of the tool changes, may be left. "
+            + "Git does not track .hallmark/: the upgrade refuses them too, since 'git clean' undoes the files that it adds and would delete them with them. "
+            + "To keep them out of git, as the files of another tool, put them aside from the root of the solution before the upgrade, then bring them back "
+            + "once the upgrade is committed: 'git stash push --include-untracked -- .hallmark/', then 'git stash pop'. Nothing was written."
+            + Environment.NewLine);
+
+        Git([.. Identity, "stash", "push", "--include-untracked", "--", ".hallmark/"]);
+        (exitCode, _, error) = Upgrade();
+        exitCode.ShouldBe(UpgradeCommand.MergeLeft);
+        error.ShouldBeEmpty();
+        Commit();
+        Git("stash", "pop");
+
+        Read(".hallmark/salt").ShouldBe("salt\n");
+        Read("docs/rules/HS020.md").ShouldBe("# HS020\n");
+        Runner.Capture("git", ["status", "--porcelain"], _solution.Root).Output.ShouldBe("?? .hallmark/\n");
+    }
+
+    // A file of a folder that git tracks is named alone, a path that a shell would split is quoted, and a folder that holds the
+    // manifest of the tool is named by its other files, so that the stash leaves the update of the tool in place. Tracked changes
+    // are not in the command: a commit or a stash of their own takes them.
+    [Fact]
+    public void The_stash_command_names_the_untracked_files_alone_and_leaves_the_tool_manifest()
+    {
+        File.Delete(Path.Combine(_solution.Root, ".config/dotnet-tools.json"));
+        Git("rm", "--quiet", "--cached", ".config/dotnet-tools.json");
+        Commit();
+        _solution.Write(".config/dotnet-tools.json", "{ \"tools\": {} }");
+        _solution.Write(".config/editor.json", "{}");
+        _solution.Write("docs/rules/notes of the review.md", "notes\n");
+        _solution.Write("src/Demo/Program.cs", "app.Run();\n");
+
+        var (exitCode, _, error) = Upgrade();
+
+        exitCode.ShouldBe(1);
+        error.ShouldContain(
+            "Git does not track .config/editor.json, docs/rules/notes of the review.md: the upgrade refuses them too, ");
+        error.ShouldContain(
+            "'git stash push --include-untracked -- .config/editor.json 'docs/rules/notes of the review.md'', then 'git stash pop'. Nothing was written.");
+
+        Git([.. Identity, "stash", "push", "--include-untracked", "--", ".config/editor.json", "docs/rules/notes of the review.md"]);
+        Runner.Capture("git", ["status", "--porcelain"], _solution.Root).Output.ShouldBe(" M src/Demo/Program.cs\n?? .config/\n");
+        Read(".config/dotnet-tools.json").ShouldBe("{ \"tools\": {} }");
     }
 
     // The update of the tool, which comes first, changes its manifest: the generation writes it again at the same version.
@@ -695,6 +759,9 @@ public sealed class UpgradeCommandTests : IDisposable
     }
 
     private void Git(params string[] arguments) => GitIn(_solution.Root, arguments);
+
+    // The author that a commit or a stash needs, on a machine without a git identity.
+    private static readonly string[] Identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
 
     private static void GitIn(string directory, params string[] arguments)
     {

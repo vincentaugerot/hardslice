@@ -2792,6 +2792,20 @@ expect_no_placeholder() {
   fi
 }
 
+# PB-134: no C# file of the solution starts with a blank line after <step>, so that a script anchored on the start of a generated
+# file, such as one that puts a using before the namespace of a contract, finds its first line of code there.
+expect_no_leading_blank_line() {
+  local step="$1"
+  local files
+
+  files="$(cd "$app" && find src tests -name '*.cs' -not -path '*/bin/*' -not -path '*/obj/*' -exec awk 'FNR == 1 && /^[[:space:]]*$/ { print FILENAME } { nextfile }' {} +)"
+  if [[ -n "$files" ]]; then
+    printf '%s\n' "$files" >&2
+    echo "error: the C# files above of $app_name start with a blank line after $step." >&2
+    exit 1
+  fi
+}
+
 # Generates the module <name> with the remaining options, checks that it creates its contract and no other file, and leaves the
 # printed instructions in $module_output.
 generate_module() {
@@ -2814,6 +2828,7 @@ generate_module() {
     exit 1
   fi
   expect_no_placeholder "dotnet new hardslice-module --name $name"
+  expect_no_leading_blank_line "dotnet new hardslice-module --name $name"
 }
 
 # Removes the folders of the module <name>, with what the templates added to them, then the parent folders they leave empty.
@@ -7330,12 +7345,13 @@ probe_event_template Rooms RoomRenamed RoomClosed Housekeeping Room 'Room.Create
 rm -r "$app_src/Shared/Persistence/Migrations"
 
 # PB-073: the module Rooms, its aggregate, its child entities, its slices and its events leave no .gitkeep in its folders.
-echo "==> Checking that the module Rooms of $app_name and the elements generated in it leave no .gitkeep"
+echo "==> Checking that the module Rooms of $app_name and the elements generated in it leave no .gitkeep, and no C# file that starts with a blank line"
 if [[ ! -f "$app/src/$app_name.Domain/Rooms/Room.cs" ]]; then
   echo "error: the domain of the module Rooms of $app_name has no aggregate Room to check the folders of the module with." >&2
   exit 1
 fi
 expect_no_placeholder "the generation of the module Rooms, its aggregate, its entities, its slices and its events"
+expect_no_leading_blank_line "the generation of the module Rooms, its aggregate, its entities, its slices and its events"
 echo "    $(module_folders Rooms | while read -r folder; do [[ ! -d "$app/$folder" ]] || printf '%s ' "$folder"; done)hold their files alone"
 
 remove_module Rooms
@@ -7549,8 +7565,16 @@ probe_upgrade() {
     echo "error: dotnet hardslice upgrade did not refuse the change of $name with code 1 and without writing anything (code $upgrade_status)." >&2
     exit 1
   fi
-  rm "$app/notes.txt"
-  echo "    refused with code 1, nothing written"
+  # PB-134: the untracked file is named with the commands that put it aside and bring it back, run here as printed: the stash
+  # now, its pop once the upgrade is committed.
+  if [[ "$upgrade_output" != *"Git does not track notes.txt: the upgrade refuses it too, since 'git clean' undoes the files that it adds"* ||
+    "$upgrade_output" != *"'git stash push --include-untracked -- notes.txt', then 'git stash pop'. Nothing was written."* ]]; then
+    printf '%s\n' "$upgrade_output" >&2
+    echo "error: dotnet hardslice upgrade did not give the git stash that puts the untracked notes.txt of $name aside." >&2
+    exit 1
+  fi
+  app_git stash push --quiet --include-untracked -- notes.txt
+  echo "    refused with code 1, nothing written, notes.txt put aside with the git stash it gives"
 
   echo "==> Upgrading $name with dotnet hardslice upgrade"
   run_upgrade
@@ -7658,6 +7682,13 @@ probe_upgrade() {
     exit 1
   fi
   echo "    code 0, nothing rewritten, added nor listed"
+  app_git stash pop --quiet
+  if [[ "$(cat "$app/notes.txt")" != draft || "$(git -C "$app" status --porcelain)" != "?? notes.txt" ]]; then
+    echo "error: 'git stash pop' did not bring the untracked notes.txt of $name back after the upgrade was committed." >&2
+    exit 1
+  fi
+  rm "$app/notes.txt"
+  echo "    notes.txt back with 'git stash pop' once the upgrade is committed"
   rm -rf "${fresh:?}"
 }
 
