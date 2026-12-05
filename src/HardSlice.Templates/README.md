@@ -5,7 +5,7 @@
 This is a preview. It holds the `hardslice-api` solution template: an ASP.NET Core API in vertical slices around a rich domain, persisted in PostgreSQL with EF Core, with a `Bookings` sample module, or empty with `--no-sample`. The API limits the requests of each address on all its endpoints, reads the address of a client behind the proxies that its configuration names, serves its OpenAPI document at `/openapi/v1.json` and its health check at `/health`, and its `Dockerfile` builds its image for production.
 
 ```text
-dotnet new install HardSlice.Templates@0.3.0-preview.3
+dotnet new install HardSlice.Templates@0.3.0-preview.4
 dotnet new hardslice-api --name Rooms
 cd Rooms
 bash scripts/check.sh     # macOS, Linux, Git Bash
@@ -33,9 +33,9 @@ Every generated solution references [HardSlice.Analyzers](https://www.nuget.org/
 
 ## Documentation
 
-- [Getting started](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.3/docs/getting-started.md)
-- [Item templates](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.3/docs/item-templates.md)
-- [Agent loop: hooks, protected files and skills](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.3/docs/agent-loop.md)
-- [Rules](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.3/docs/rules.md)
-- [Changelog](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.3/CHANGELOG.md)
+- [Getting started](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.4/docs/getting-started.md)
+- [Item templates](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.4/docs/item-templates.md)
+- [Agent loop: hooks, protected files and skills](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.4/docs/agent-loop.md)
+- [Rules](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.4/docs/rules.md)
+- [Changelog](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.4/CHANGELOG.md)
 - [License (MIT)](https://github.com/vincentaugerot/hardslice/blob/main/LICENSE)
