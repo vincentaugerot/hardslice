@@ -22,4 +22,8 @@ FieldRefusalTests    // A valid ValueObjectName, built anew at each call from th
     private static ValueObjectName Create(FieldParameters) =>
         new(FieldArguments);
 
+#if (SamplesUsed)
+FieldValuesFromSamples}
+#else
 FieldSamples}
+#endif

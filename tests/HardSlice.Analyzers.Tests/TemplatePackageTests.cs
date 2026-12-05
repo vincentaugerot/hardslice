@@ -2363,16 +2363,22 @@ public sealed class TemplatePackageTests
         symbols.GetProperty("Module").GetProperty("replaces").GetString().ShouldBe("ModuleName");
         symbols.GetProperty("Accepted").GetProperty("value").GetString()
             .ShouldBe("(AppIsKnown && NameIsGiven && NameIsPascalCase && ModuleIsPascalCase && ModuleExists && NameIsFree && !NameExists"
-                + " && FieldsAreWellFormed && FieldTypesAreKnown && !FieldsHaveDuplicate && !FieldIsTheType && !FieldIsRecordMember && !FieldIsUndecided)");
+                + " && FieldsAreWellFormed && FieldTypesAreKnown && !FieldsHaveDuplicate && !FieldIsTheType && !FieldIsRecordMember && !FieldIsUndecided"
+                + " && SamplesIsPascalCase && !SamplesIsTaken)");
         symbols.GetProperty("Fields").GetProperty("datatype").GetString().ShouldBe("text");
         var host = File.ReadAllText(Path.Combine(root, ".template.config", "dotnetcli.host.json"));
         host.ShouldContain("\"Fields\": {\n      \"longName\": \"fields\"");
-        var modifiers = config.GetProperty("sources").EnumerateArray().ShouldHaveSingleItem().GetProperty("modifiers");
-        modifiers.EnumerateArray().ShouldHaveSingleItem().GetProperty("condition").GetString().ShouldBe("(!Accepted)");
+        host.ShouldContain("\"Samples\": {\n      \"longName\": \"samples\"");
+        var modifiers = config.GetProperty("sources").EnumerateArray().ShouldHaveSingleItem().GetProperty("modifiers").EnumerateArray().ToArray();
+        modifiers.Select(modifier => modifier.GetProperty("condition").GetString()).ShouldBe(["(!Accepted)", "(!CreatesSamples)"]);
+        // PB-133: the class of samples is created only when it does not exist, and never overwritten.
+        modifiers[1].GetProperty("exclude").EnumerateArray().ShouldHaveSingleItem().GetString().ShouldBe("**/SamplesClassName.cs");
         var targets = File.ReadAllText(Path.Combine(TemplateRoot(repositoryRoot), "Directory.Build.targets"));
         targets.ShouldContain("'$(MSBuildProjectName).Domain'");
         targets.ShouldContain("'tests', '$(MSBuildProjectName).Tests', 'Domain'");
         targets.ShouldContain("<HardSliceDomainFiles Condition=\"Exists('$(_HardSliceDomainTestsFolder)')\">$(HardSliceDomainFiles);");
+        // PB-133: every file of the domain tests, so that the class of samples of --samples is found.
+        targets.ShouldContain("GetFiles('$(_HardSliceDomainTestsFolder)', '*.cs', 'System.IO.SearchOption.AllDirectories')");
     }
 
     // PB-114: the value object is a sealed record of the domain without setter, whose constructor takes the values of --fields and
@@ -2667,6 +2673,107 @@ public sealed class TemplatePackageTests
             "error: field 'UndecidedFieldName' of --fields has a type of the domain whose file src/MyApp.Domain/UndecidedFieldFile.cs does not exist.");
     }
 
+    // PB-133: with --samples, the valid value of each field of a type of the domain calls the method of the class of samples named
+    // after its type, a list of it a list of that value, an optional one the same method, and the valid value of a base type does
+    // not change. The class holds one method per type, once, of the module or of another, behind a TODO(hardslice): marker.
+    [Fact]
+    public void Value_object_item_template_takes_the_valid_value_of_a_type_of_the_domain_from_the_class_of_samples()
+    {
+        var root = ValueObjectTemplateRoot(FindRepositoryRoot());
+        using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        var symbols = config.RootElement.GetProperty("symbols");
+        var samples = File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Domain", "ModuleName", "SamplesClassName.cs"));
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Domain", "ModuleName", "ValueObjectNameTests.cs"));
+        var inputs = new Dictionary<string, string>
+        {
+            ["Fields"] = "Index:PriceIndex,Spending:CategorySpending[],Basket:PriceIndex?,Ceiling:Taxation.Money,Steps:Taxation.Money?[],Year:int,City:City",
+            ["Samples"] = "SalesTaxSamples",
+        };
+
+        Evaluated(symbols, "SampleTypes", inputs).ShouldBe("PriceIndex,CategorySpending,Money,City");
+        Evaluated(symbols, "HasSamples", inputs).ShouldBe("true");
+        Evaluated(symbols, "HasSampleType", inputs).ShouldBe("true");
+        Evaluated(symbols, "FieldValuesFromSamples", inputs).ShouldBe(
+            "    private static PriceIndex ValidIndex => SalesTaxSamples.PriceIndex();\n"
+            + "    private static CategorySpending[] ValidSpending => [SalesTaxSamples.CategorySpending()];\n"
+            + "    private static PriceIndex? ValidBasket => SalesTaxSamples.PriceIndex();\n"
+            + "    private static Money ValidCeiling => SalesTaxSamples.Money();\n"
+            + "    private static Money?[] ValidSteps => [SalesTaxSamples.Money()];\n"
+            + "    private static int ValidYear => 1;\n"
+            + "    private static City ValidCity => SalesTaxSamples.City();\n");
+        Evaluated(symbols, "SampleMethods", inputs).ShouldBe(string.Join("\n", new[] { "PriceIndex", "CategorySpending", "Money", "City" }.Select(type =>
+            $"    public static {type} {type}() =>\n        throw new NotImplementedException(\"TODO(hardslice): return a valid {type} that agrees with the other samples.\");\n")));
+        Evaluated(symbols, "SampleSignatures", inputs).ShouldBe(
+            "public static PriceIndex PriceIndex(), public static CategorySpending CategorySpending(), public static Money Money(), public static City City()");
+        Evaluated(symbols, "SampleTypes", new Dictionary<string, string> { ["Fields"] = "A:Money,B:Money,C:MoneyRate,D:Rate,E:Money?,F:Rate[]" })
+            .ShouldBe("Money,MoneyRate,Rate");
+        // Without a field of a type of the domain, --samples changes nothing, and without --samples, nothing changes.
+        Evaluated(symbols, "HasSampleType", new Dictionary<string, string> { ["Fields"] = "Year:int,At:DateOnly?,Labels:string[]", ["Samples"] = "SalesTaxSamples" })
+            .ShouldBe("false");
+        Evaluated(symbols, "HasSamples", new Dictionary<string, string> { ["Fields"] = "Index:PriceIndex" }).ShouldBe("false");
+        foreach (var token in new[] { "FieldValuesFromSamples", "SampleMethods" })
+            symbols.GetProperty(token).GetProperty("replaces").GetString().ShouldBe(token);
+        symbols.GetProperty("SamplesClass").GetProperty("replaces").GetString().ShouldBe("SamplesClassName");
+        symbols.GetProperty("SamplesClass").GetProperty("fileRename").GetString().ShouldBe("SamplesClassName");
+        symbols.GetProperty("SampleSignatures").GetProperty("fileRename").GetString().ShouldBe("SampleSignatures");
+        symbols.GetProperty("SamplesUsed").GetProperty("value").GetString().ShouldBe("(HasSamples && HasSampleType)");
+
+        tests.ShouldEndWith("        new(FieldArguments);\n\n#if (SamplesUsed)\nFieldValuesFromSamples}\n#else\nFieldSamples}\n#endif\n");
+        samples.ShouldStartWith("using MyApp.Domain.ModuleName;\n#if (HasOtherModuleField)\nFieldUsings\n#endif\n\nnamespace MyApp.Tests.Domain.ModuleName;\n");
+        samples.ShouldEndWith("\ninternal static class SamplesClassName\n{\nSampleMethods}\n");
+        // The place of the class and the form of its samples, in add-aggregate.
+        var addAggregate = File.ReadAllText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", "add-aggregate", "SKILL.md"));
+        addAggregate.ShouldContain("\n### Value objects that compose each other\n");
+        addAggregate.ShouldContain("--fields Index:PriceIndex,Spending:CategorySpending[] --samples <Module>Samples\n");
+        addAggregate.ShouldContain("The class is `tests/MyApp.Tests/Domain/<Module>/<Module>Samples.cs`, an `internal static class` beside the tests of the domain of the module");
+        addAggregate.ShouldContain("or in the class of samples of the module with `--samples`, as [Value objects that compose each other](#value-objects-that-compose-each-other) says");
+    }
+
+    // PB-133: --samples is a class in PascalCase, never the value object, a type of the domain of its module nor a class of tests,
+    // refused with the code 105. The class exists when the domain tests of the module hold its file, read in every file of them.
+    [Theory]
+    [InlineData("", true, false, false)]
+    [InlineData("HousingSamples", true, false, true)]
+    [InlineData("OtherSamples", true, false, false)]
+    [InlineData("housing-samples", false, false, false)]
+    [InlineData("Home", true, true, false)]
+    [InlineData("City", true, true, false)]
+    [InlineData("HomeTests", true, true, false)]
+    [InlineData("CityTests", true, true, false)]
+    [InlineData("Shared", true, false, false)]
+    public void Value_object_item_template_refuses_a_class_of_samples_that_the_tests_cannot_name(string samples, bool pascalCase, bool taken, bool exists)
+    {
+        using var config = JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(ValueObjectTemplateRoot(FindRepositoryRoot()), ".template.config", "template.json")));
+        var symbols = config.RootElement.GetProperty("symbols");
+        var inputs = new Dictionary<string, string>
+        {
+            ["Module"] = "Housing",
+            ["name"] = "Home",
+            ["Samples"] = samples,
+            ["DomainFiles"] = "/app/src/A.Domain/Housing/City.cs;/app/tests/A.Tests/Domain/Housing/HousingSamples.cs;"
+                + "C:\\app\\tests\\A.Tests\\Domain\\Other\\OtherSamples.cs;/app/tests/A.Tests/Domain/Housing/Shared/Shared.cs",
+        };
+
+        Evaluated(symbols, "SamplesIsPascalCase", inputs).ShouldBe(pascalCase ? "true" : "false");
+        Evaluated(symbols, "SamplesIsTaken", inputs).ShouldBe(taken ? "true" : "false");
+        Evaluated(symbols, "SamplesExist", inputs).ShouldBe(exists ? "true" : "false");
+        var postActions = config.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
+        postActions.Single(action => action.GetProperty("id").GetString() == "refuseInvalidSamples")
+            .GetProperty("manualInstructions")[0].GetProperty("text").GetString()
+            .ShouldStartWith("error: --samples 'SamplesClassName' is not PascalCase: it names the class of the samples of the module");
+        postActions.Single(action => action.GetProperty("id").GetString() == "refuseTakenSamples")
+            .GetProperty("manualInstructions")[0].GetProperty("text").GetString()
+            .ShouldStartWith("error: --samples 'SamplesClassName' is the name of the value object, of a type of module ModuleName or of a class of tests");
+        // The completion names the class created, or the methods to add to the class that exists.
+        postActions.Single(action => action.GetProperty("id").GetString() == "completeValueObjectWithNewSamples")
+            .GetProperty("manualInstructions")[0].GetProperty("text").GetString()!
+            .ShouldContain("calls the method named after its type in SamplesClassName, created in tests/MyApp.Tests/Domain/ModuleName/SamplesClassName.cs. Replace the TODO(hardslice): marker of each of its methods");
+        postActions.Single(action => action.GetProperty("id").GetString() == "completeValueObjectWithSamples")
+            .GetProperty("manualInstructions")[0].GetProperty("text").GetString()!
+            .ShouldContain("Add to tests/MyApp.Tests/Domain/ModuleName/SamplesClassName.cs those that it lacks among SampleSignatures, each returning a valid value");
+    }
+
     // PB-121: the refusal of an unknown type names the field and its type, and says the form of a list and of a type of another module.
     [Theory]
     [InlineData("Count:int,Tiers:CreditRateTier[]?", "Tiers", "CreditRateTier[]?")]
@@ -2699,13 +2806,15 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(14);
-        refusals.Length.ShouldBe(postActions.Length - 1);
+        refusals.Length.ShouldBe(16);
+        refusals.Length.ShouldBe(postActions.Length - 3);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
-        var completion = postActions[^1];
-        completion.GetProperty("condition").GetString().ShouldBe("(Accepted)");
+        // PB-133: one of the three completions, without --samples, with the class of samples created, or with the class that exists.
+        postActions[^3..].Select(action => action.GetProperty("condition").GetString())
+            .ShouldBe(["(Accepted && !SamplesUsed)", "(CreatesSamples)", "(CompletesSamples)"]);
+        var completion = postActions[^3];
         completion.GetProperty("continueOnError").GetBoolean().ShouldBeTrue();
         var text = completion.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!;
         text.ShouldStartWith("Complete the value object ValueObjectName of module ModuleName:\n");
@@ -4310,6 +4419,7 @@ public sealed class TemplatePackageTests
         ".template.config/dotnetcli.host.json",
         ".template.config/template.json",
         "src/MyApp.Domain/ModuleName/ValueObjectName.cs",
+        "tests/MyApp.Tests/Domain/ModuleName/SamplesClassName.cs",
         "tests/MyApp.Tests/Domain/ModuleName/ValueObjectNameTests.cs"
     ];
 

@@ -5757,6 +5757,7 @@ CODE
 
   probe_value_object_fields "$module" "$name"
   probe_value_object_lists "$module" "$name"
+  probe_value_object_samples "$module" "$name"
 
   rm "${app:?}/${source:?}" "${app:?}/${tests:?}"
 }
@@ -5992,6 +5993,161 @@ probe_value_object_lists() {
   rm "${app:?}/${source:?}" "${app:?}/${tests:?}"
   remove_module "$other"
   mv "$work/Program-lists.cs.backup" "$app_src/Program.cs"
+}
+
+# PB-133: --samples takes the valid value of each field of a type of the domain from a class of samples of the module, which the
+# tests of its value objects that compose each other share. Two value objects of module <module> are generated with the same class
+# <module>Samples: <held>Span, which holds the completed value object <held> alone and in a list, creates the class with one method
+# per type of the domain, behind a TODO(hardslice): marker, and <held>Pair, which holds <held> and <held>Span, leaves the class as it
+# is and prints the methods to add to it. The valid value of a base type does not change. A class of samples that is not PascalCase
+# or that would hide a type in the tests of the module is refused with the code 105. Once the printed method is added, the build has
+# no HardSlice diagnostic, and the check passes after the reference completion of the class. Everything is removed afterwards.
+probe_value_object_samples() {
+  local module="$1"
+  local held="$2"
+  local samples="${module}Samples"
+  local span="${held}Span"
+  local pair="${held}Pair"
+  local project="src/$app_name/$app_name.csproj"
+  local samples_file="tests/$app_name.Tests/Domain/$module/$samples.cs"
+  local span_source="src/$app_name.Domain/$module/$span.cs"
+  local span_tests="tests/$app_name.Tests/Domain/$module/${span}Tests.cs"
+  local pair_source="src/$app_name.Domain/$module/$pair.cs"
+  local pair_tests="tests/$app_name.Tests/Domain/$module/${pair}Tests.cs"
+  local value_object_output
+  local refusal
+  local -a fields
+  local expected
+  local generated
+  local build_output
+
+  for generated in "$samples_file" "$span_source" "$pair_source"; do
+    if [[ -e "$app/$generated" ]]; then
+      echo "error: $app_name already holds $generated: the probe of hardslice-value-object --samples needs a free name." >&2
+      exit 1
+    fi
+  done
+
+  echo "==> Checking that dotnet new hardslice-value-object refuses a class of samples that is not PascalCase or that hides a type in the tests of module $module in $app_name"
+  for refusal in "a class of samples that is not PascalCase|--samples 'module-samples' is not PascalCase: it names the class of the samples of the module|module-samples" \
+    "a class of samples named as the value object|--samples '$span' is the name of the value object, of a type of module $module or of a class of tests|$span" \
+    "a class of samples named as a type of the module|--samples '$held' is the name of the value object, of a type of module $module or of a class of tests|$held" \
+    "a class of samples named as a class of tests|--samples '${samples}Tests' is the name of the value object, of a type of module $module or of a class of tests|${samples}Tests"; do
+    IFS='|' read -r -a fields <<< "$refusal"
+    expect_item_refused hardslice-value-object "${fields[0]}" "${fields[1]}" --project "$project" --module "$module" --name "$span" --fields "Rate:$held" --samples "${fields[2]}"
+    if [[ "$item_refused_status" != 105 ]]; then
+      echo "error: dotnet new hardslice-value-object refused ${fields[0]} with exit $item_refused_status instead of 105." >&2
+      exit 1
+    fi
+  done
+
+  echo "==> Generating the value object $span of module $module with --samples $samples, which creates the class in $app_name"
+  if ! value_object_output="$(new_item hardslice-value-object --project "$project" --module "$module" --name "$span" \
+    --fields "Label:string,Rate:$held,Rates:$held[],Since:DateOnly" --samples "$samples")"; then
+    printf '%s\n' "$value_object_output" >&2
+    echo "error: dotnet new hardslice-value-object --samples failed on the value object $span of module $module in $app_name." >&2
+    exit 1
+  fi
+  for generated in "$span_source" "$span_tests" "$samples_file"; do
+    if [[ ! -f "$app/$generated" ]]; then
+      printf '%s\n' "$value_object_output" >&2
+      echo "error: dotnet new hardslice-value-object --samples did not create $generated in $app_name." >&2
+      exit 1
+    fi
+    if grep -q 'MyApp\|ModuleName\|ValueObjectName\|SamplesClassName\|SampleMethods\|FieldValuesFromSamples\|FieldUsings\|#if\|#else\|#endif' "$app/$generated"; then
+      cat "$app/$generated" >&2
+      echo "error: $generated, generated in $app_name, keeps a placeholder or a condition of the template." >&2
+      exit 1
+    fi
+  done
+  if [[ "${value_object_output//Manual instructions: /}" != *"2. Test it in $span_tests: the valid value of each field of a type of the domain calls the method named after its type in $samples, created in $samples_file. Replace the TODO(hardslice): marker of each of its methods"* ]]; then
+    printf '%s\n' "$value_object_output" >&2
+    echo "error: dotnet new hardslice-value-object --samples did not say that it created the class $samples." >&2
+    exit 1
+  fi
+  for expected in "$span_tests|    private static string ValidLabel => \"value\";" \
+    "$span_tests|    private static $held ValidRate => $samples.$held();" \
+    "$span_tests|    private static $held[] ValidRates => [$samples.$held()];" \
+    "$span_tests|    private static DateOnly ValidSince => new DateOnly(2026, 11, 24);" \
+    "$span_tests|    public void Refuses_a_missing_Rate()" \
+    "$samples_file|using $app_name.Domain.$module;" \
+    "$samples_file|namespace $app_name.Tests.Domain.$module;" \
+    "$samples_file|internal static class $samples" \
+    "$samples_file|    public static $held $held() =>" \
+    "$samples_file|        throw new NotImplementedException(\"TODO(hardslice): return a valid $held that agrees with the other samples.\");"; do
+    if ! grep -Fxq -- "${expected#*|}" "$app/${expected%%|*}"; then
+      cat "$app/${expected%%|*}" >&2
+      echo "error: dotnet new hardslice-value-object --samples did not write the line '${expected#*|}' in ${expected%%|*}." >&2
+      exit 1
+    fi
+  done
+  if [[ "$(grep -c "^    public static " "$app/$samples_file")" != 1 ]] || grep -q 'TODO(hardslice): return a valid' "$app/$span_tests"; then
+    cat "$app/$samples_file" "$app/$span_tests" >&2
+    echo "error: $samples does not hold one method for $held alone, or the tests of $span keep a marker of a valid value." >&2
+    exit 1
+  fi
+
+  echo "==> Generating the value object $pair of module $module with the class $samples that exists in $app_name"
+  cp "$app/$samples_file" "$work/samples.cs.before"
+  if ! value_object_output="$(new_item hardslice-value-object --project "$project" --module "$module" --name "$pair" \
+    --fields "First:$held,Second:$span?,Count:int" --samples "$samples")"; then
+    printf '%s\n' "$value_object_output" >&2
+    echo "error: dotnet new hardslice-value-object --samples failed on the value object $pair of module $module in $app_name." >&2
+    exit 1
+  fi
+  if ! cmp -s "$work/samples.cs.before" "$app/$samples_file"; then
+    diff "$work/samples.cs.before" "$app/$samples_file" >&2 || true
+    echo "error: dotnet new hardslice-value-object --samples changed the class $samples that existed." >&2
+    exit 1
+  fi
+  rm "${work:?}/samples.cs.before"
+  if [[ "${value_object_output//Manual instructions: /}" != *"2. Test it in $pair_tests: the valid value of each field of a type of the domain calls the method named after its type in $samples. Add to $samples_file those that it lacks among public static $held $held(), public static $span $span(), each returning a valid value that agrees with the others"* ]]; then
+    printf '%s\n' "$value_object_output" >&2
+    echo "error: dotnet new hardslice-value-object --samples did not print the methods to add to the class $samples." >&2
+    exit 1
+  fi
+  for expected in "$pair_tests|    private static $held ValidFirst => $samples.$held();" \
+    "$pair_tests|    private static $span? ValidSecond => $samples.$span();" \
+    "$pair_tests|    private static int ValidCount => 1;"; do
+    if ! grep -Fxq -- "${expected#*|}" "$app/${expected%%|*}"; then
+      cat "$app/${expected%%|*}" >&2
+      echo "error: dotnet new hardslice-value-object --samples did not write the line '${expected#*|}' in ${expected%%|*}." >&2
+      exit 1
+    fi
+  done
+
+  echo "==> Adding the printed method $span() to $samples, and checking that $app_name builds without HardSlice diagnostic"
+  perl -0pi -e "s/\n\}\n\z/\n\n    public static $span $span() =>\n        throw new NotImplementedException(\"TODO(hardslice): return a valid $span that agrees with the other samples.\");\n}\n/" "$app/$samples_file"
+  if ! build_output="$(cd "$app" && dotnet build "$app_name.slnx" 2>&1)" || grep -Eq '(error|warning) HS[0-9]{3}' <<< "$build_output"; then
+    printf '%s\n' "$build_output" >&2
+    echo "error: $app_name does not build the value objects $span and $pair and the class $samples without HardSlice diagnostic." >&2
+    exit 1
+  fi
+  echo "    $span, $pair and $samples build"
+
+  # The reference completion: samples that agree, the span built from the rate, and no rule beyond the generated ones.
+  echo "==> Completing the class $samples and the value objects $span and $pair, and checking that $app_name passes the check"
+  cat > "$app/$samples_file" <<CODE
+using $app_name.Domain.$module;
+
+namespace $app_name.Tests.Domain.$module;
+
+// The samples of the tests of $module: three trips delivered of four, and the span of that rate since November 24, 2026.
+internal static class $samples
+{
+    public static $held $held() => new(3, 4);
+
+    public static $span $span() => new("label", $held(), [$held(), new $held(1, 2)], new DateOnly(2026, 11, 24));
+}
+CODE
+  sed -i '/TODO(hardslice): add the rules of the values/,+1d' "$app/$span_source" "$app/$pair_source"
+  if grep -l 'TODO(hardslice):' "$app/$samples_file" "$app/$span_source" "$app/$span_tests" "$app/$pair_source" "$app/$pair_tests"; then
+    echo "error: the reference completion of the class $samples leaves TODO(hardslice): markers." >&2
+    exit 1
+  fi
+  bash "$app/scripts/check.sh"
+
+  rm "${app:?}/${samples_file:?}" "${app:?}/${span_source:?}" "${app:?}/${span_tests:?}" "${app:?}/${pair_source:?}" "${app:?}/${pair_tests:?}"
 }
 
 # PB-085: the example of "Mapping private fields" in the add-aggregate skill of the generated solution, applied as it is written

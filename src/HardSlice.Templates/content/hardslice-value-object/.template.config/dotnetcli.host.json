@@ -8,6 +8,10 @@
     "Fields": {
       "longName": "fields",
       "shortName": ""
+    },
+    "Samples": {
+      "longName": "samples",
+      "shortName": ""
     }
   }
 }
