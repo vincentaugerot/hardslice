@@ -67,5 +67,7 @@ internal static class ConfirmBookingEndpoint
 {
     public static void Map(RouteGroupBuilder group) =>
         group.MapPost("/", async (ConfirmBookingCommand command, IMediator mediator, CancellationToken cancellationToken) =>
-            TypedResults.Created($"/bookings/{await mediator.Send(command, cancellationToken)}"));
+                TypedResults.Created($"/bookings/{await mediator.Send(command, cancellationToken)}"))
+            // ConfirmBookingValidator answers 400 before the handler, through the pipeline: the OpenAPI document declares it.
+            .ProducesValidationProblem();
 }

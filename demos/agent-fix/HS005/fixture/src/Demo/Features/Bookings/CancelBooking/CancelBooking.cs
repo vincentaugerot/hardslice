@@ -30,5 +30,6 @@ internal static class CancelBookingEndpoint
 {
     public static void Map(RouteGroupBuilder group) =>
         group.MapPost("/{id:guid}/cancel", async Task<Results<NoContent, NotFound>> (Guid id, IMediator mediator, CancellationToken cancellationToken) =>
-            await mediator.Send(new CancelBookingCommand(id), cancellationToken) is not null ? TypedResults.NoContent() : TypedResults.NotFound());
+                await mediator.Send(new CancelBookingCommand(id), cancellationToken) is not null ? TypedResults.NoContent() : TypedResults.NotFound())
+            .ProducesValidationProblem();
 }
