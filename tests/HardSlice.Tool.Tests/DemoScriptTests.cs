@@ -40,6 +40,58 @@ public sealed class DemoScriptTests
             .ShouldBeEmpty();
     }
 
+    // PB-129: a recorded run replaced Program.cs whole with the file of its day, which took back the limit of requests and the
+    // forwarded headers that the template registers since, and failed their tests.
+    [Fact]
+    public void Merge_template_changes_keeps_the_edits_of_the_agent_and_what_the_template_added_since_its_run()
+    {
+        var root = Directory.CreateTempSubdirectory("hardslice-demo-").FullName;
+        try
+        {
+            Write(root, "run/changes.base/Program.cs", "using A;\n\nAddPersistence();\n\nUseExceptionHandler();\n\nRun();\n");
+            Write(root, "run/changes/Program.cs", "using A;\n\nAddPersistence();\nAddCatalogModule();\n\nUseExceptionHandler();\n\nMapCatalogModule();\n\nRun();\n");
+            Write(root, "generated/Program.cs", "using A;\nusing B;\n\nAddRateLimiting();\nAddPersistence();\n\nUseExceptionHandler();\nUseRateLimiter();\n\nRun();\n");
+            Write(root, "app/Program.cs", "the recorded file, laid over the generated one\n");
+
+            var (exitCode, output) = Bash($"set -euo pipefail\nsource scripts/demo-common.sh\nmerge_template_changes '{root}/run' '{root}/generated' '{root}/app'");
+
+            exitCode.ShouldBe(0, output);
+            File.ReadAllText(Path.Combine(root, "app/Program.cs")).ShouldBe(
+                "using A;\nusing B;\n\nAddRateLimiting();\nAddPersistence();\nAddCatalogModule();\n\nUseExceptionHandler();\nUseRateLimiter();\n\nMapCatalogModule();\n\nRun();\n");
+
+            Write(root, "generated/Program.cs", "using A;\n\nAddPersistence();\nAddOtherModule();\n\nUseExceptionHandler();\n\nRun();\n");
+            (exitCode, output) = Bash($"set -euo pipefail\nsource scripts/demo-common.sh\nmerge_template_changes '{root}/run' '{root}/generated' '{root}/app'");
+
+            exitCode.ShouldNotBe(0);
+            output.ShouldContain("the edits of the agent to Program.cs conflict with what the template changed since its run.");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // The template registers in Program.cs what its tests need: each recorded run that changed it keeps the file of its day to merge into.
+    [Fact]
+    public void Each_recorded_run_that_changed_program_cs_keeps_the_file_of_the_template_of_its_run()
+    {
+        var runs = Directory.GetDirectories(Path.Combine(Repository.Root, "demos", "add-feature", "runs"))
+            .Where(run => File.Exists(Path.Combine(run, "changes", "src", "Shop", "Program.cs")))
+            .ToList();
+
+        runs.ShouldNotBeEmpty();
+        runs.Where(run => !File.Exists(Path.Combine(run, "changes.base", "src", "Shop", "Program.cs")))
+            .Select(Path.GetFileName)
+            .ShouldBeEmpty();
+    }
+
+    private static void Write(string root, string path, string content)
+    {
+        var file = Path.Combine(root, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, content);
+    }
+
     private static (int ExitCode, string Output) Bash(string script)
     {
         var start = new ProcessStartInfo("bash")

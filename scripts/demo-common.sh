@@ -59,6 +59,25 @@ apply_overlay() {
   fi
 }
 
+# A recorded change replaces the whole file, as the agent wrote it over the template of its run. When the template later changes a
+# file that the agent changed too, such as the registrations of Program.cs, <run>/changes.base/<path> holds that file as the
+# template of the run generated it, and the edits of the agent are merged into the file that the template generates today, in
+# <generated_app>, instead of replacing it. A conflict fails: the run then needs a base closer to its edits.
+merge_template_changes() {
+  local run_dir="$1"
+  local generated_app="$2"
+  local app="$3"
+  local path
+  [[ -d "$run_dir/changes.base" ]] || return 0
+  while IFS= read -r path; do
+    [[ -f "$run_dir/changes/$path" ]] || fail "$run_dir/changes.base/$path: the run did not change $path."
+    [[ -f "$generated_app/$path" ]] || fail "$run_dir/changes.base/$path: the template no longer generates $path."
+    git merge-file -p -L recorded -L "template of the run" -L "template of today" \
+      "$run_dir/changes/$path" "$run_dir/changes.base/$path" "$generated_app/$path" > "$app/$path" ||
+      fail "$run_dir: the edits of the agent to $path conflict with what the template changed since its run."
+  done < <(cd "$run_dir/changes.base" && find . -type f | sed 's|^[.]/||' | LC_ALL=C sort)
+}
+
 is_ignored_runtime_path() {
   case "$1" in
     .git|.git/*|bin|bin/*|*/bin|*/bin/*|obj|obj/*|*/obj|*/obj/*|TestResults|TestResults/*|*/TestResults|*/TestResults/*)

@@ -7,8 +7,9 @@
 #                                  into a clean tree, checks the expected elements, no TODO(hardslice): marker and the trusted check,
 #                                  then checks that the trace of the agent runs each dotnet new hardslice-* command.
 #   record <dir> <trace> <run>     keeps the changes of <dir>/Shop and the trace in demos/add-feature/runs/<run>/.
-#   verify-recorded <dir> [run...] generates Shop once, then verifies every recorded run, or the given ones, from its changes, with
-#                                  the renames of its changes.rename, and its trace: each must reach the verdict of its verdict file.
+#   verify-recorded <dir> [run...] generates Shop once, then verifies every recorded run, or the given ones, from its changes, merged
+#                                  with the template of today where changes.base holds the file of its day, with the renames of its
+#                                  changes.rename, and its trace: each must reach the verdict of its verdict file.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -301,6 +302,7 @@ verify_recorded() {
     echo "==> $run: laying the recorded changes over the generated $app_name"
     copy_sources "$generated_app" "$work/$run/$app_name"
     apply_overlay "$runs/$run/changes" "$work/$run/$app_name"
+    merge_template_changes "$runs/$run" "$generated_app" "$work/$run/$app_name"
     apply_template_renames "$runs/$run" "$work/$run/$app_name"
     log="$work/$run/verify.log"
     run_logged "$log" verify_candidate "$generated_app" "$work/$app_name" "$work/$run/$app_name" "$runs/$run/trace.jsonl" "$work/$run/check"
