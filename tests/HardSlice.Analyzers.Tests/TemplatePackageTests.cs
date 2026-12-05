@@ -3000,6 +3000,61 @@ public sealed class TemplatePackageTests
         MarkdownLines(agents).ShouldBeLessThan(150);
     }
 
+    // PB-135: add-aggregate says where the values that a module gives beside its parameters go, such as the citations of each value
+    // (one value object of the module that composes per module composed), the header of one parameter per line beyond 120
+    // characters, and the values that change on a date within a year: a period of effect held by each element of a list, the rules of
+    // the sequence on the list, the coverage of the year checked by whoever knows the year. add-module says that another module may
+    // read the class of the codes of a contract. Both descriptions name it, AGENTS.md gains no line in either variant.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Agent_guidance_says_where_the_values_beside_parameters_the_periods_of_effect_and_the_codes_read_by_another_module_go(bool noSample)
+    {
+        var templateRoot = TemplateRoot(FindRepositoryRoot());
+        var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
+        var skills = Path.Combine(templateRoot, ".claude", "skills");
+        var addAggregate = File.ReadAllText(Path.Combine(skills, "add-aggregate", "SKILL.md"));
+        var addModule = File.ReadAllText(Path.Combine(skills, "add-module", "SKILL.md"));
+
+        var composition = Section(addAggregate, "## A computation that composes several value objects");
+        composition.ShouldContain("A module may give values beside its parameters that only the service that composes needs, such as the citations of each value");
+        composition.ShouldContain("they go in one value object of the module that composes per module composed, which holds the parameters of that module "
+            + "and those values, such as `CitedTaxation` in `Comparison`");
+        composition.ShouldContain("--module Comparison --name CitedTaxation --fields Parameters:Taxation.TaxationParameters,OntarioValues:Sources.CitedValue[]");
+        composition.ShouldContain("A list of these values that the computation cannot read empty refuses its empty list where the marker is");
+        composition.ShouldContain("When the header of a constructor or of a method passes 120 characters, such as a value object of a dozen fields or a service "
+            + "that composes four modules, write one parameter per line");
+        composition.ShouldContain("public HouseholdBudget(\n    CitedTaxation taxation,\n");
+        composition.IndexOf("A module may give values beside its parameters", StringComparison.Ordinal)
+            .ShouldBeGreaterThan(composition.IndexOf("public HouseholdBudget(TaxationParameters taxation", StringComparison.Ordinal));
+
+        var periods = Section(addAggregate, "### Values that change on a date within a year");
+        addAggregate.IndexOf("\n### Values that change on a date within a year\n", StringComparison.Ordinal)
+            .ShouldBeInRange(addAggregate.IndexOf("\n## A computation that composes several value objects\n", StringComparison.Ordinal),
+                addAggregate.IndexOf("\n## A value object that several modules use\n", StringComparison.Ordinal));
+        periods.ShouldContain("is a list whose elements each hold their period of effect and their values");
+        periods.ShouldContain("--name EffectivePeriod --fields From:DateOnly,Until:DateOnly");
+        periods.ShouldContain("--name ElectricityTariff --fields Periods:ElectricityPeriod[]");
+        periods.ShouldContain("- The period of effect is a value object of its own, held by each element");
+        periods.ShouldContain("- The rules of the sequence belong to the list, checked in the constructor of the value object that holds it: "
+            + "each period starts on the day after the end of the previous one");
+        periods.ShouldContain("`EffectivePeriod.CheckSequence(periods.Select(element => element.Period))`");
+        periods.ShouldContain("- The coverage of the year is checked by whoever knows the year, such as the parameters of a year that hold the tariff");
+        periods.ShouldContain("Their tests refuse a period that ends before it starts, a gap and an overlap between two periods, and a year that the list leaves uncovered");
+
+        addModule.ShouldContain("Another module may read that class too, to check and translate a parameter that names a code of this module");
+        addModule.ShouldContain("the class belongs to the public contract, which HS012 lets every module use");
+        addModule.IndexOf("Another module may read that class too", StringComparison.Ordinal)
+            .ShouldBeLessThan(addModule.IndexOf("\n## Values built when the application starts\n", StringComparison.Ordinal));
+
+        SkillDescription(addAggregate).ShouldEndWith("for an enum, a domain service or periods of effect.");
+        SkillDescription(addModule).ShouldContain("for the codes that its API reads and writes or that another module reads");
+        MarkdownLines(agents).ShouldBeLessThan(150);
+
+        static string SkillDescription(string skill) =>
+            skill.Split('\n').Single(line => line.StartsWith("description: ", StringComparison.Ordinal))["description: ".Length..];
+    }
+
     // The text of <markdown> from the heading <heading> to the next heading of the same level or above.
     private static string Section(string markdown, string heading)
     {

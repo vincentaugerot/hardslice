@@ -1,6 +1,6 @@
 ---
 name: add-aggregate
-description: Adds an aggregate to a module of this HardSlice solution with dotnet new hardslice-aggregate, a child entity of an aggregate with dotnet new hardslice-entity, or a value object of a module with dotnet new hardslice-value-object, gives it its state, its invariants and their unit tests, maps it and adds its migration, then runs the check. Use when asked to add an aggregate, an entity, a business object or a table that slices will create, change or read, such as a Product in a Catalog module, or the parts of an aggregate, such as the lines of an order, or children that a command writes in bulk. Also use when a mapping changes a table that already holds rows, when an entity stores its state in another shape than the one it shows, in private fields, or a value object in the columns of its row, when two commands may change the same aggregate at the same time, for an aggregate never changed, such as a trace, when a command deletes rows in bulk, and for an enum or a domain service.
+description: Adds an aggregate to a module of this HardSlice solution with dotnet new hardslice-aggregate, a child entity of an aggregate with dotnet new hardslice-entity, or a value object of a module with dotnet new hardslice-value-object, gives it its state, its invariants and their unit tests, maps it and adds its migration, then runs the check. Use when asked to add an aggregate, an entity, a business object or a table that slices will create, change or read, such as a Product in a Catalog module, or the parts of an aggregate, such as the lines of an order, or children that a command writes in bulk. Also use when a mapping changes a table that already holds rows, when an entity stores its state in another shape than the one it shows, in private fields, or a value object in the columns of its row, when two commands may change the same aggregate at the same time, for an aggregate never changed, such as a trace, when a command deletes rows in bulk, and for an enum, a domain service or periods of effect.
 ---
 
 # Add an aggregate
@@ -168,6 +168,24 @@ public sealed class HouseholdBudget
 }
 ```
 
+A module may give values beside its parameters that only the service that composes needs, such as the citations of each value, which the contract of `Sources` reads while the domain of `Taxation` never references `Sources`. Never add them to the value object of parameters of that module, whose domain would then depend on another module for a concern of the composition, nor pass them as one more parameter per module: they go in one value object of the module that composes per module composed, which holds the parameters of that module and those values, such as `CitedTaxation` in `Comparison`:
+
+```text
+dotnet new hardslice-value-object --project src/MyApp/MyApp.csproj --module Comparison --name CitedTaxation --fields Parameters:Taxation.TaxationParameters,OntarioValues:Sources.CitedValue[],QuebecValues:Sources.CitedValue[]
+```
+
+The constructor of the service then takes `CitedTaxation`, `CitedChildcare` and `CitedBenefits`, one per module still, and a module that gives no such values keeps its value object of parameters. A list of these values that the computation cannot read empty refuses its empty list where the marker is, with its test: an empty list is valid as generated. Values among which the computation chooses, such as those of the quintile of income of a household, each carry what they belong to, in a value object of their own, such as `--fields Quintile:int?,Value:Sources.CitedValue`, whose method says whether the computation reads it, and the value object of the module holds their list.
+
+The template writes the constructor of a value object, and the `Create(...)` of its tests, on one line. When the header of a constructor or of a method passes 120 characters, such as a value object of a dozen fields or a service that composes four modules, write one parameter per line, indented once, the closing parenthesis after the last, in the same edit as its rules:
+
+```csharp
+public HouseholdBudget(
+    CitedTaxation taxation,
+    CitedChildcare childcare,
+    CitedBenefits benefits,
+    CitedTransportation transportation)
+```
+
 A value object that several computations hold may carry the steps of the trace that the response shows, such as the line and the label of the form that gives each amount, beside the amounts: the holder that builds it is the one that knows which form gives the amount, so a computation that reads it never repeats the choice of the situation to trace it again. These texts are values of the domain, as its amounts are, and the handler maps them to its DTO without writing any of its own. A value object of amounts alone fits when no response shows where they come from.
 
 Two value objects that compute the same way with other values, such as two pension plans with their own rates and maximums, share the computation instead of repeating it:
@@ -176,6 +194,23 @@ Two value objects that compute the same way with other values, such as two pensi
 - or a domain service that both call, when the computation composes more than one value object.
 
 Never a base record that both derive from: the value objects are `sealed`, and their equality compares their own values only.
+
+### Values that change on a date within a year
+
+A tariff whose prices change during the year, such as the three periods of a rate of electricity, or a tax whose rate changes on July 15, is a list whose elements each hold their period of effect and their values, never one field per date nor one value object per period:
+
+```text
+dotnet new hardslice-value-object --project src/MyApp/MyApp.csproj --module Housing --name EffectivePeriod --fields From:DateOnly,Until:DateOnly
+dotnet new hardslice-value-object --project src/MyApp/MyApp.csproj --module Housing --name ElectricityPeriod --fields Period:EffectivePeriod,PricePerKilowattHour:decimal
+dotnet new hardslice-value-object --project src/MyApp/MyApp.csproj --module Housing --name ElectricityTariff --fields Periods:ElectricityPeriod[]
+```
+
+- The period of effect is a value object of its own, held by each element: its first and its last day, both included, whose constructor refuses an end before the start. A source that gives a period by months, such as from September to August, is read as the first day of its first month and the last day of its last one, so that one type holds every grain. The other tariffs of the domain hold the same type, from its module, such as `Housing.EffectivePeriod` (see [A value object that several modules use](#a-value-object-that-several-modules-use)), never one period per module or per grain. A reader shared by the modules of a store reads it once, next to the store (`add-module`).
+- The rules of the sequence belong to the list, checked in the constructor of the value object that holds it: each period starts on the day after the end of the previous one, so that a period by months starts in the month that follows the previous one, without gap nor overlap, each breach throwing a `DomainException`. Write them once, as a static method of the period that each holder calls with the period of each of its elements, such as `EffectivePeriod.CheckSequence(periods.Select(element => element.Period))`.
+- The coverage of the year is checked by whoever knows the year, such as the parameters of a year that hold the tariff, through a static method of the period, such as `EffectivePeriod.CheckCovers(periods, year)`: the tariff alone does not know which year it must cover. The translation of the file that gives the tariff may check it too, to name the path at fault.
+- A computation reads the element of a date with a method of the list, such as `PriceOn(DateOnly date)` of the tariff, or the days of each period in the year with a method of the period, never by an index in the list.
+
+Their tests refuse a period that ends before it starts, a gap and an overlap between two periods, and a year that the list leaves uncovered, and read the value on the last day of a period and on the first day of the next. A value object whose list of periods is generated with `--fields` keeps its generated refusals of a missing list and of a missing element.
 
 ## A value object that several modules use
 
