@@ -948,7 +948,7 @@ public sealed class TemplatePackageTests
 
         agents.ShouldContain("Concurrent commands fall in three cases, as `add-slice` details: one that creates an aggregate under a unique key relies on its unique index, whose violation the pipeline answers with 409; one that changes a stored aggregate, its root or only a child, relies on the concurrency token `Version` on `xmin` that `hardslice-aggregate` maps, and a change saved by another request since the load is answered with 409 too, for the caller or the next cycle to retry; a merge that must never fail takes a transaction lock.");
         addSlice.ShouldNotContain("the index and the 409 cover the others");
-        addSlice.ShouldContain("keep it for a merge that must never fail, as the next item says;");
+        addSlice.ShouldContain("keep it for a merge that must never fail, as the next item says.");
         addSlice.ShouldContain("three cases, each with its own protection. A creation under a unique key relies on the unique index and its 409");
         addSlice.ShouldContain("A change of a stored aggregate relies on its concurrency token, the shadow property `Version` on `xmin` that `dotnet new hardslice-aggregate` maps");
         addSlice.ShouldContain("A merge that must never fail, such as a collection that enriches what a concurrent run stored and would lose an observation on a 409, takes the transaction lock");
@@ -3055,6 +3055,83 @@ public sealed class TemplatePackageTests
             skill.Split('\n').Single(line => line.StartsWith("description: ", StringComparison.Ordinal))["description: ".Length..];
     }
 
+    // PB-136: AGENTS.md and add-slice say that --route is relative to the group of the module and that --route / serves the group
+    // itself. add-slice says how to change the response of a published slice, where a response shape that two slices serve goes, a
+    // creation whose duplicate answers like a creation with its lock keyed on the unique value, two exclusive groups of filters and a
+    // rule shared by two fields, the link to the request of a slice, and the tests that read several slices, which HS018.md splits by
+    // slice too. add-module says that the class of the codes builds the link. AGENTS.md gains no line in either variant.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Agent_guidance_says_the_route_of_the_group_and_how_published_slices_evolve(bool noSample)
+    {
+        var templateRoot = TemplateRoot(FindRepositoryRoot());
+        var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
+        var skills = Path.Combine(templateRoot, ".claude", "skills");
+        var addSlice = File.ReadAllText(Path.Combine(skills, "add-slice", "SKILL.md"));
+        var addModule = File.ReadAllText(Path.Combine(skills, "add-module", "SKILL.md"));
+        var hs018 = File.ReadAllText(Path.Combine(templateRoot, "docs", "rules", "HS018.md"));
+
+        string.Join('\n', agents).ShouldContain("Always pass `--route`, relative to the group of the module and named after the resource rather than the use case "
+            + "(`--route versions`, not `import-schedule`), `--route /` for the group itself (`POST /waitlist` in the module `Waitlist`, "
+            + "where `--route waitlist` maps `/waitlist/waitlist`)");
+        addSlice.ShouldContain("the route of the endpoint relative to the group of the module");
+        addSlice.ShouldContain("`--route /` maps the group itself, for a slice on the resource that the module is named after, such as `JoinWaitlist` "
+            + "in the module `Waitlist`, whose `--route /` answers `POST /waitlist`, while `--route waitlist` would answer `POST /waitlist/waitlist`");
+
+        var published = Section(addSlice, "## Changing the response of a published slice");
+        published.ShouldContain("- A field added is optional, and left out of the response when it has no value: a nullable parameter of the DTO with "
+            + "`[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]`");
+        published.ShouldContain("A part added, such as a nested DTO or a list, is the same");
+        published.ShouldContain("- The OpenAPI document of the API, `GET /openapi/v1.json`, gives the field as optional");
+        published.ShouldContain("- A test keeps the responses of before: an integration test sends a request of before");
+
+        var shared = Section(addSlice, "## A response shape that two slices of a module serve");
+        shared.ShouldContain("each declare it in their own slice, under names of their own");
+        shared.ShouldContain("a slice never uses a type of another slice (HS016), and a DTO never goes in the public contract of the module");
+
+        var duplicate = Section(addSlice, "## A creation whose duplicate answers like a creation");
+        duplicate.ShouldContain("never answers the 409 of the unique index");
+        duplicate.ShouldContain("`await db.Database.ExecuteSqlAsync($\"SELECT pg_advisory_xact_lock({LockClass}, hashtext({address}))\", cancellationToken);`");
+        duplicate.ShouldContain("never a lock on a constant alone, which would serialize every run of the command");
+        duplicate.ShouldContain("`using var hold = app.HoldBeforeCommit<<Slice>Command>();`");
+        duplicate.ShouldContain("`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`");
+        addSlice.ShouldContain("follows [A creation whose duplicate answers like a creation](#a-creation-whose-duplicate-answers-like-a-creation)");
+
+        addSlice.ShouldContain("   - two groups of optional filters exclusive of each other, such as the dwelling of a tenant");
+        addSlice.ShouldContain("is refused under each field of the group that the slice gained second");
+        addSlice.ShouldContain("The domain refuses the same combination too, in the value object that the handler builds");
+        addSlice.ShouldContain("`private void HomePrice(Expression<Func<CompareHouseholdsQuery, int?>> price) => RuleFor(price).InclusiveBetween(50_000, 10_000_000);`");
+
+        var link = Section(addSlice, "## A link to the request of a slice");
+        link.ShouldContain("is written by a method of the class of the codes of the contract of its module, such as `ComparisonNames.QueryOf(household)`");
+        link.ShouldContain("runs the validator of the slice on it, which must pass");
+        addModule.ShouldContain("The same class builds a link to the request of a slice of the module when the domain gives its values");
+        addModule.IndexOf("The same class builds a link", StringComparison.Ordinal)
+            .ShouldBeGreaterThan(addModule.IndexOf("Another module may read that class too", StringComparison.Ordinal));
+        addModule.IndexOf("The same class builds a link", StringComparison.Ordinal)
+            .ShouldBeLessThan(addModule.IndexOf("\n## Values built when the application starts\n", StringComparison.Ordinal));
+
+        var several = Section(addSlice, "## Tests that read several slices");
+        several.ShouldContain("is split by slice, as `docs/rules/HS018.md` says: one class per slice in the test folder of that slice");
+        addSlice.ShouldContain("A test that reads the responses of several slices follows [Tests that read several slices](#tests-that-read-several-slices).");
+        hs018.ShouldContain("A test that reads several slices, such as a test of the contract of the API that compares the responses of each slice "
+            + "with the ones it served before, is split by slice: one class per slice in the folder of that slice");
+        hs018.IndexOf("A test that reads several slices", StringComparison.Ordinal)
+            .ShouldBeLessThan(hs018.IndexOf("\n## How slices and test folders are identified\n", StringComparison.Ordinal));
+
+        var description = SkillDescription(addSlice);
+        description.ShouldContain("when two slices share a use case or a response");
+        description.ShouldContain("a filter repeated, of an enumeration, that needs or excludes another, a creation that hides its duplicate, a link to a request, "
+            + "and to change a published response.");
+        description.Length.ShouldBeLessThanOrEqualTo(1024);
+        SkillDescription(addModule).ShouldContain("for a link to the request of one of its slices");
+        MarkdownLines(agents).ShouldBeLessThan(150);
+
+        static string SkillDescription(string skill) =>
+            skill.Split('\n').Single(line => line.StartsWith("description: ", StringComparison.Ordinal))["description: ".Length..];
+    }
+
     // The text of <markdown> from the heading <heading> to the next heading of the same level or above.
     private static string Section(string markdown, string heading)
     {
@@ -3368,8 +3445,8 @@ public sealed class TemplatePackageTests
         var addSlice = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-slice", "SKILL.md"));
         var addModule = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-module", "SKILL.md"));
 
-        agents.ShouldContain("Always pass `--route`, named after the resource rather than the use case");
-        addSlice.ShouldContain("Always pass `--route` to a slice with an endpoint, the route of the endpoint under the group of the module, named after the resource");
+        agents.ShouldContain("Always pass `--route`, relative to the group of the module and named after the resource rather than the use case");
+        addSlice.ShouldContain("Always pass `--route` to a slice with an endpoint, the route of the endpoint relative to the group of the module, named after the resource");
         addSlice.ShouldContain("--module <Module> --name <Slice> --route <route>");
         addSlice.ShouldContain("--aggregate <Aggregate> --route <route>");
         addSlice.ShouldContain("The generated tests call the route of the slice under `<Module>Module.Route`, the group of the module.");
