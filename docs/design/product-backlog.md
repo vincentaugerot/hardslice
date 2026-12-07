@@ -5621,56 +5621,65 @@ CI de ci/pb-141, chaque groupe vert
 scripts/verify-published.sh <version du pack> <dossier> --source artifacts/packages
 ```
 
-### Arbitrage proposé le 07/12/2026 : la boîte d'envoi (PB-139)
+### Arbitrage validé le 07/12/2026 : la boîte d'envoi (PB-139, puis PB-142 à PB-145)
 
-Proposé au mainteneur le 07/12/2026, à valider avant toute implémentation. Chaque point donne ses options et une recommandation. Les noms de types, d'options et de clés de configuration ci-dessous sont ceux de la recommandation, et peuvent changer à la validation. Deux projets réels attendent le mécanisme : Ghostline, dont l'entrée du 03/11/2026 « external effects of a command handler are not documented » a été fermée par PB-063 avec la boîte d'envoi différée, et Ottawa vs Gatineau, dont l'entrée du 24/11/2026 « no mechanism for the confirmation e-mail of a waitlist » reste ouverte : `JoinWaitlist` enregistre l'inscription et n'envoie rien, et la confirmation de l'adresse (double opt-in) attend le mécanisme.
+Proposé au mainteneur et validé par lui le 07/12/2026 : les sept recommandations telles quelles, pour `0.3.0-preview.5`, avec deux ajouts du mainteneur, l'échec visible (point 8) et le nom stable de l'événement (point 9). Le même jour, le mainteneur a tranché deux questions que ces ajouts et le cas de référence posaient : le handler après validation écrit les agrégats de son module (point 2, qui ne diffère plus cette écriture), et le health check de la boîte d'envoi a son propre chemin, `/health` ne lisant toujours pas la base (point 8). Chaque point garde ses options, et sa décision remplace la recommandation. Les noms de types, d'options et de clés de configuration ci-dessous sont ceux que PB-142 à PB-145 livrent. Deux projets réels attendent le mécanisme : Ghostline, dont l'entrée du 03/11/2026 « external effects of a command handler are not documented » a été fermée par PB-063 avec la boîte d'envoi différée, et Ottawa vs Gatineau, dont l'entrée du 24/11/2026 « no mechanism for the confirmation e-mail of a waitlist » reste ouverte : `JoinWaitlist` enregistre l'inscription et n'envoie rien, et la confirmation de l'adresse (double opt-in) attend le mécanisme. Le cas de référence est celui de la démo Brenier Demo Location (`brenier-demo-location/docs/socle.md`, §8.1, décidé le 07/12/2026), qui consomme la boîte d'envoi au lieu d'écrire la sienne : l'invitation d'un membre, envoyée après la commande qui l'invite, et la relance d'un retour manqué, envoyée après une commande récurrente, toutes deux par Resend avec une clé d'idempotence. Son gestionnaire note le résultat sur la ligne `OutgoingEmail` de l'e-mail (`Sent` avec l'identifiant de Resend, `Failed` après l'échec définitif), et l'échec définitif arrive dans Sentry. Aucun ticket ne modifie le dépôt de la démo.
 
 33. **Boîte d'envoi des effets externes (PB-139).**
     1. Les réactions internes. Aujourd'hui, `DomainEventPublisher` publie chaque événement à ses `IDomainEventHandler<TEvent>` dans la transaction de la commande, avant sa validation, et une exception d'un handler annule toute la commande.
        - Option A : les réactions internes restent synchrones, dans la transaction, `IDomainEventHandler<TEvent>` inchangé. La boîte d'envoi ne porte que les réactions qui produisent un effet externe, par un second type de handler, appelé après la validation.
        - Option B : toutes les réactions deviennent asynchrones, publiées par la boîte d'envoi après la validation, chacune dans une transaction à elle.
        - B change le sens de tout ce qui est publié : une réaction qui tient un invariant entre deux agrégats ne valide plus avec la commande, une réaction en échec n'annule plus la commande ni son 409, chaque réaction doit devenir idempotente, et un test ne voit son effet qu'après la publication. Les solutions de Ghostline et d'Ottawa changeraient de comportement à leur mise à niveau sans un diagnostic. B est la forme qu'une base documentaire demande, mais celle-ci vient après v1.0, dans un second template de solution. A garde chaque contrat publié et en ajoute un. La table, le service de publication et la clé d'idempotence de A sont ceux que ce second template réutiliserait pour ses réactions internes : le prérequis de `plan.md` (« un outbox, avec des réactions asynchrones et idempotentes ») reste vrai.
-       - Recommandation : A.
+       - Décision : A.
     2. La forme d'une réaction externe.
-       - Le type : `IAfterCommitHandler<TEvent>` dans `Shared/Messaging`, `Task Handle(TEvent domainEvent, OutboxDelivery delivery, CancellationToken cancellationToken)`, où `OutboxDelivery` donne la clé du message et le numéro de la tentative. Il vit seul dans une slice d'effet, `Features/<Module>/<Slice>/<Slice>.cs`, `internal`, enregistré par son module (`AddScoped<IAfterCommitHandler<TEvent>, TSlice>()`), comme une slice de réaction. Le service de publication l'appelle dans un scope à lui, hors de toute transaction, après la validation. Il lit la base par `AppDbContext` avec `AsNoTracking()`, appelle le port de l'effet, et n'écrit aucun agrégat ni n'envoie de requête par `IMediator`. Une réaction externe qui doit enregistrer son résultat dans la base (« e-mail envoyé le ») est différée en section 9 : elle demanderait une commande envoyée depuis la slice d'effet, que HS016 interdit aujourd'hui entre slices.
+       - Le type : `IAfterCommitHandler<TEvent>` dans `Shared/Messaging`, `Task Handle(TEvent domainEvent, OutboxDelivery delivery, CancellationToken cancellationToken)`, où `OutboxDelivery` donne la clé du message et le numéro de la tentative. Il vit seul dans une slice d'effet, `Features/<Module>/<Slice>/<Slice>.cs`, `internal`, enregistré par son module (`AddAfterCommitHandler<TEvent, TSlice>("<nom stable>")`, point 9), comme une slice de réaction. Le service de publication l'appelle dans un scope à lui, après la validation, hors de toute transaction pendant l'appel externe. Il lit la base par `AppDbContext`, appelle le port de l'effet, et n'envoie aucune requête par `IMediator`.
+       - Amendement du 07/12/2026, tranché par le mainteneur pour le cas de référence : le handler peut changer les agrégats de son module par `AppDbContext`, comme une réaction synchrone, tel `OutgoingEmail` passé à `Sent` avec l'identifiant du fournisseur. Il n'appelle jamais `SaveChangesAsync`. Après son retour, le service de publication ouvre une transaction, publie les événements que ces changements ont levés (réactions synchrones et messages de la boîte d'envoi, comme pour une commande), enregistre, marque le message publié, et valide : les écritures du handler et la marque valident ensemble, et une exception, un conflit de jeton compris, annule les deux et compte une tentative. La marque ne vaut que si le bail est toujours celui de cette instance : sinon rien n'est validé, et l'instance qui a repris le message le publie. Après l'échec définitif, `OnFailedAsync(TEvent, OutboxDelivery, Exception, CancellationToken)`, une méthode de l'interface qui ne fait rien par défaut, est appelée une fois dans un scope à elle, et ses écritures valident avec la marque d'échec, tel `OutgoingEmail` passé à `Failed`. Si elle lève à son tour, le message est marqué en échec quand même, et les deux exceptions sont journalisées. Les options écartées : aucune écriture, ce que le cas de référence ne permet pas, ou une commande envoyée par `IMediator` depuis la slice d'effet, que HS016 interdit entre slices.
        - Le port de l'effet, tel `IEmailSender`, vit dans le contrat public du module qui en est propriétaire, comme `extract-to-domain` le dit déjà d'un port vers un service externe, son implémentation enregistrée par le module, et remplacée dans les tests. Il implémente une interface marqueur `IExternalEffect` de `Shared/Messaging`.
-       - L'item template. Option A : une option booléenne `--after-commit` de `hardslice-event`, avec `--reaction` et `--reaction-only`, qui génère la slice d'effet et son test. Option B : un template à part, `hardslice-effect`. Recommandation : A. L'événement et sa réaction viennent déjà de `hardslice-event`, que la skill `add-domain-event` applique, et une option booléenne évite les valeurs de choix que `dotnet new` refuse sur une sous-commande.
-       - Les règles. HS004 admet le handler après validation comme l'unique entrée d'une slice. HS014 et HS018 exigent son test. `hardslice.json` gagne deux contrats, `afterCommitHandler` et `externalEffect` : un changement délibéré d'un format publié, avec son test, que `dotnet hardslice upgrade` apporte aux solutions existantes. Pour interdire un effet externe dans la transaction, option A : la consigne seule, comme aujourd'hui. Option B : un test d'architecture. Option C : une règle d'analyseur HS020, qui signale, dans un handler de commande, un handler de requête et un `IDomainEventHandler<TEvent>`, un paramètre de constructeur, constructeur primaire compris, dont le type implémente le contrat `externalEffect`, et `System.Net.Mail.SmtpClient`. Recommandation : C, au build et dans le hook après édition, comme les autres règles à contrat. Sa limite est écrite dans `docs/rules.md` : un effet qui ne passe pas par un port marqué, tel un `POST` par un `HttpClient`, n'est pas détecté, et un `HttpClient` n'est pas signalé, une commande pouvant lire au dehors (PB-063).
+       - L'item template. Option A : une option booléenne `--after-commit` de `hardslice-event`, avec `--reaction` et `--reaction-only`, qui génère la slice d'effet et son test. Option B : un template à part, `hardslice-effect`. Décision : A. L'événement et sa réaction viennent déjà de `hardslice-event`, que la skill `add-domain-event` applique, et une option booléenne évite les valeurs de choix que `dotnet new` refuse sur une sous-commande.
+       - Les règles. HS004 admet le handler après validation comme l'unique entrée d'une slice. HS014 et HS018 exigent son test. `hardslice.json` gagne deux contrats, `afterCommitHandler` et `externalEffect` : un changement délibéré d'un format publié, avec son test, que `dotnet hardslice upgrade` apporte aux solutions existantes. Pour interdire un effet externe dans la transaction, option A : la consigne seule, comme aujourd'hui. Option B : un test d'architecture. Option C : une règle d'analyseur HS020, qui signale, dans un handler de commande, un handler de requête et un `IDomainEventHandler<TEvent>`, un paramètre de constructeur, constructeur primaire compris, dont le type implémente le contrat `externalEffect`, et `System.Net.Mail.SmtpClient`. Décision : C, au build et dans le hook après édition, comme les autres règles à contrat. Sa limite est écrite dans `docs/rules.md` : un effet qui ne passe pas par un port marqué, tel un `POST` par un `HttpClient`, n'est pas détecté, et un `HttpClient` n'est pas signalé, une commande pouvant lire au dehors (PB-063).
     3. L'idempotence. La publication est au moins une fois : un handler qui a produit son effet et dont l'instance s'arrête avant d'avoir marqué le message le reverra.
        - Option A : une clé par message, l'identifiant de sa ligne, stable d'une tentative à l'autre, donnée au handler par `OutboxDelivery`. Le handler la passe au service externe quand celui-ci en accepte une (en-tête `Idempotency-Key`, identifiant de message d'un fournisseur d'e-mail ou d'un autre système), sinon il accepte un doublon rare.
        - Option B : une table des messages traités, lue et écrite par le service de publication. Elle ne protège qu'une écriture dans la base faite dans la même transaction que la marque, pas un effet au dehors : un e-mail envoyé puis une instance arrêtée avant la marque repart quand même. Elle servirait aux réactions internes asynchrones de l'option B du point 1, pas ici.
-       - Option C : laissée au handler, sans clé fournie.
-       - Recommandation : A, avec une ligne par événement et par handler, pour qu'un handler en échec ne rejoue jamais l'effet d'un autre. La consigne de `add-domain-event` dit « au moins une fois » et montre la clé passée au port.
+       - Option C : laissée au handler, sans clé fournie. Le cas de référence passe à Resend l'identifiant de `OutgoingEmail`, stable lui aussi : un handler qui a déjà une clé à lui la garde.
+       - Décision : A, avec une ligne par événement et par handler, pour qu'un handler en échec ne rejoue jamais l'effet d'un autre. La consigne de `add-domain-event` dit « au moins une fois » et montre la clé passée au port.
     4. La publication.
-       - L'écriture : `DomainEventPublisher`, dans la transaction, ajoute pour chaque événement, de chaque tour, et pour chaque `IAfterCommitHandler<TEvent>` enregistré pour son type exact, une ligne `OutboxMessage` (identifiant `Guid.CreateVersion7` de l'instant du `TimeProvider`, nom stable de l'événement et du handler, charge JSON par `System.Text.Json`, instant d'écriture, tentatives, instant de la prochaine, bail, instant de publication, instant d'échec définitif, dernière erreur). Le même `SaveChangesAsync` l'enregistre, et un rollback l'efface avec la commande. Un événement sans handler après validation n'écrit rien. La table est mappée par `AppDbContext` dans `Shared/Persistence`, hors du domaine, comme `HS902.md` le prévoit déjà. Le nom stable est `<Module>.<Type>` sans assembly : un message dont l'événement ou le handler a été renommé échoue définitivement, avec cette raison.
-       - La lecture concurrente. Option A : une réservation par bail, dans une transaction courte, `SELECT ... WHERE published_at IS NULL AND failed_at IS NULL AND next_attempt_at <= @now AND (lease_until IS NULL OR lease_until <= @now) ORDER BY id LIMIT @batch FOR UPDATE SKIP LOCKED`, puis `lease_until = @now + bail` et la validation, puis les handlers hors transaction, puis la marque. Sous SQL Server, le même `UPDATE TOP (@batch)` sur une CTE ordonnée, avec `WITH (UPDLOCK, READPAST, ROWLOCK)` et `OUTPUT`. Option B : le verrou de ligne tenu pendant le handler, une transaction et une connexion du pool ouvertes pendant chaque appel externe. Option C : une seule instance élue qui publie, par un verrou consultatif, écartée comme l'aide de verrou consultatif de la section 9 et sans équivalent direct sous SQL Server. Recommandation : A, le SQL de la réservation dans une seule classe de `Shared/Persistence`, la seule à changer pour SQL Server en v1.0. Le handler reçoit un jeton annulé à la fin du bail (`Outbox:Lease`, 5 minutes par défaut), et une instance arrêtée laisse ses messages à une autre quand le bail expire.
+       - L'écriture : `DomainEventPublisher`, dans la transaction, ajoute pour chaque événement, de chaque tour, et pour chaque `IAfterCommitHandler<TEvent>` enregistré pour son type exact, une ligne `OutboxMessage` (identifiant `Guid.CreateVersion7` de l'instant du `TimeProvider`, nom stable de l'événement et du handler, charge JSON par `System.Text.Json`, instant d'écriture, tentatives, instant de la prochaine, bail, instant de publication, instant d'échec définitif, dernière erreur). Le même `SaveChangesAsync` l'enregistre, et un rollback l'efface avec la commande. Un événement sans handler après validation n'écrit rien. La table est mappée par `AppDbContext` dans `Shared/Persistence`, hors du domaine, comme `HS902.md` le prévoit déjà. Le nom de l'événement et celui du handler sont des noms stables, jamais des noms de types .NET (point 9).
+       - La lecture concurrente. Option A : une réservation par bail, dans une transaction courte, `SELECT ... WHERE published_at IS NULL AND failed_at IS NULL AND next_attempt_at <= @now AND (lease_until IS NULL OR lease_until <= @now) ORDER BY id LIMIT @batch FOR UPDATE SKIP LOCKED`, puis `lease_until = @now + bail` et la validation, puis les handlers hors transaction, puis la marque. Sous SQL Server, le même `UPDATE TOP (@batch)` sur une CTE ordonnée, avec `WITH (UPDLOCK, READPAST, ROWLOCK)` et `OUTPUT`. Option B : le verrou de ligne tenu pendant le handler, une transaction et une connexion du pool ouvertes pendant chaque appel externe. Option C : une seule instance élue qui publie, par un verrou consultatif, écartée comme l'aide de verrou consultatif de la section 9 et sans équivalent direct sous SQL Server. Décision : A, le SQL de la réservation dans une seule classe de `Shared/Persistence`, la seule à changer pour SQL Server en v1.0. Le handler reçoit un jeton annulé à la fin du bail (`Outbox:Lease`, 5 minutes par défaut), et une instance arrêtée laisse ses messages à une autre quand le bail expire.
        - Le réveil : une lecture toutes les `Outbox:PollInterval` (5 secondes par défaut), et une lecture immédiate quand `TransactionBehavior` valide une commande de la même instance qui a écrit un message. `LISTEN`/`NOTIFY` est écarté, propre à PostgreSQL et inutile avec ce réveil.
-       - Les nouvelles tentatives : un délai qui double à chaque tentative depuis `Outbox:RetryDelay` (10 secondes) jusqu'à `Outbox:MaxRetryDelay` (1 heure), au plus `Outbox:MaxAttempts` tentatives (10). Au-delà, le message est en échec définitif : `failed_at` rempli, la dernière erreur gardée (type et message de l'exception), une ligne de journal au niveau `Error`. Il n'est jamais purgé, et `docs/deploying.md` de la solution donne l'instruction SQL qui le remet en file. Aucun endpoint d'administration généré.
+       - Les nouvelles tentatives : un délai qui double à chaque tentative depuis `Outbox:RetryDelay` (10 secondes) jusqu'à `Outbox:MaxRetryDelay` (1 heure), au plus `Outbox:MaxAttempts` tentatives (10). Au-delà, le message est en échec définitif : `failed_at` rempli, la dernière erreur gardée (type et message de l'exception), une ligne de journal au niveau `Error` (point 8). Une tentative en échec qui sera reprise est journalisée au niveau `Warning`, pour qu'un collecteur d'erreurs ne reçoive que l'échec définitif. Il n'est jamais purgé, et `docs/deploying.md` de la solution donne l'instruction SQL qui le remet en file. Aucun endpoint d'administration généré.
        - L'ordre : aucun garanti. Les messages sont réservés par identifiant, donc à peu près dans l'ordre de leur écriture, mais plusieurs instances, les nouvelles tentatives et les baux le défont. Un handler qui dépend de l'ordre lit l'état courant. Un ordre par agrégat est écarté : un message en échec bloquerait tous les suivants de sa clé.
        - La purge : les messages publiés depuis plus de `Outbox:Retention` (7 jours) sont supprimés par lots par le service de publication, au plus une fois par heure.
        - Le service est un `BackgroundService` de `Shared/Messaging`, réglé par la section `Outbox` validée au démarrage, comme `AddRecurringCommand`. Il ne lit rien quand aucun `IAfterCommitHandler<TEvent>` n'est enregistré : une solution sans effet externe ne fait aucune requête de plus.
     5. Le temps. Chaque instant de la boîte d'envoi vient du `TimeProvider` du conteneur : l'identifiant, l'instant d'écriture, la prochaine tentative, le bail et la purge. Aucun `now()`, `CURRENT_TIMESTAMP` ni `SYSUTCDATETIME()` dans son SQL : l'instant est un paramètre, pour qu'un test sur `FakeTimeProvider` avance les tentatives et les baux sans attendre. Les attentes passent par `Task.Delay(delay, timeProvider, cancellationToken)`, sans `PeriodicTimer`.
        - Option A : HS010 garde sa portée, le domaine et les slices, où vit le handler après validation. Le service de `Shared` est prouvé par ses tests sur `FakeTimeProvider`, rien ne partant avant l'instant attendu.
        - Option B : HS010 étendue à `Shared`. Elle signalerait à leur mise à niveau le code que les solutions existantes ont écrit dans `Shared`, un changement de la portée d'un diagnostic publié, pour du code que le template écrit lui-même.
-       - Recommandation : A.
+       - Décision : A.
     6. Les tests. `AppFactory` retire déjà les services hébergés de l'application : le service de publication ne tourne dans aucun test qui ne le garde pas.
        - Option A : `await app.PublishOutboxAsync()` sur `AppFactory`, qui fait une passe de publication dans le fil du test, par le même code que le service (réservation, handlers, marque), et rend ce qui a été publié et ce qui a échoué. Elle ne publie que les messages écrits par les commandes de cette instance, dont `AppFactory` relève les identifiants par un service de test, comme `HoldBeforeCommit`, pour qu'un test sur la base partagée ne lance jamais l'effet d'un autre.
        - Option B : une base à part pour chaque test d'un effet (`CreateIsolatedAsync`, PB-102), plus lourde, et exigée de chaque slice d'effet.
        - Option C : le service gardé par `KeepHostedService`, et le test qui attend son passage, sans fin déterministe.
-       - Recommandation : A. Le test généré d'une slice d'effet remplace le port par un faux qui enregistre ses appels, envoie la commande par l'API, vérifie que rien n'est parti avant la publication, appelle `PublishOutboxAsync`, puis vérifie l'effet, dont le contenu métier reste un `TODO(hardslice):`, et qu'une seconde passe n'envoie rien. Les tests du template prouvent le reste une fois : une commande qui échoue après avoir levé l'événement n'écrit aucun message, une commande retenue par `HoldBeforeCommit` n'est pas publiée tant qu'elle n'est pas validée, puis, relâchée après la validation d'une commande concurrente, échoue en 409 sans message. Un handler en échec n'est repris qu'une fois `FakeTimeProvider` avancé au délai, puis échoue définitivement après la dernière tentative. Deux instances d'`AppFactory` qui publient en même temps publient chaque message une fois.
+       - Décision : A. Le test généré d'une slice d'effet remplace le port par un faux qui enregistre ses appels, envoie la commande par l'API, vérifie que rien n'est parti avant la publication, appelle `PublishOutboxAsync`, puis vérifie l'effet, dont le contenu métier reste un `TODO(hardslice):`, et qu'une seconde passe n'envoie rien. Les tests du template prouvent le reste une fois : une commande qui échoue après avoir levé l'événement n'écrit aucun message, une commande retenue par `HoldBeforeCommit` n'est pas publiée tant qu'elle n'est pas validée, puis, relâchée après la validation d'une commande concurrente, échoue en 409 sans message. Un handler en échec n'est repris qu'une fois `FakeTimeProvider` avancé au délai, puis échoue définitivement après la dernière tentative. Deux instances d'`AppFactory` qui publient en même temps publient chaque message une fois.
     7. La version cible.
        - Option A : la prochaine préversion, `0.3.0-preview.5`, avant le benchmark v0.4. Deux projets réels attendent, et le benchmark mesure les agents sur la solution dans la forme qu'elle gardera. Le SQL propre à PostgreSQL est isolé pour SQL Server.
        - Option B : avec v1.0, en même temps que SQL Server : écrit et vérifié une fois sur les deux bases, mais les projets attendent des mois, et v1.0 grossit.
        - Option C : après v1.0, avec les bases documentaires : la version stable sortirait sans mécanisme pour un e-mail.
-       - Recommandation : A, découpé à la validation en tickets numérotés alors : le mécanisme (`Shared/Messaging`, `Shared/Persistence`, la table, `PublishOutboxAsync` et les tests du template), la slice d'effet (option `--after-commit`, `add-domain-event`, `add-slice`, `AGENTS.md`, contrats, HS004, HS014, HS018 et HS020), la documentation et la mise à niveau d'une solution existante, puis la revalidation des paquets. La trace durable de chaque cycle d'une commande récurrente reste en section 9 : c'est une écriture qui survit à un rollback, pas un effet après la validation.
+       - Décision : A, découpé en quatre tickets : le mécanisme, avec le health check et les noms stables (PB-142), la slice d'effet et ses règles (PB-143), la documentation et la mise à niveau d'une solution existante (PB-144), puis la revalidation des paquets, qui rejoue le cas de référence (PB-145). La trace durable de chaque cycle d'une commande récurrente reste en section 9 : c'est une écriture qui survit à un rollback, pas un effet après la validation.
+    8. L'échec visible, ajouté par le mainteneur.
+       - Un health check `outbox`, enregistré par `AddHealthCheckOfTheApi` dans `Shared/Http` avec l'étiquette `outbox`, rend `Degraded` quand un message est en échec définitif, ou quand le plus ancien message en attente a été écrit il y a plus de `Outbox:MaxPendingAge` (15 minutes par défaut, validé au démarrage), selon le `TimeProvider`. Sa description donne le nombre de messages en échec et l'âge du plus ancien en attente, jamais leur contenu. Une base injoignable le rend `Degraded` aussi, jamais `Unhealthy`.
+       - Son chemin, tranché par le mainteneur le même jour. Option A : `GET /health/outbox`, à lui seul, qui répond 200 quand il est `Healthy` et 503 quand il est `Degraded`, pour qu'un moniteur (Sentry, l'hôte) l'alerte, `/health` excluant l'étiquette `outbox`. Option B : dans `/health`, `Degraded` seulement, qui répond 200 et ne gêne aucun déploiement, mais qui ferait lire la base à `/health`, contre ce que PB-130 a écrit dans `docs/deploying.md`. Décision : A. `/health` garde sa promesse : il ne lit jamais la base, et un hôte ne redémarre pas l'API pour une boîte d'envoi en retard.
+       - L'échec définitif est journalisé au niveau `Error`, avec l'exception, le nom stable de l'événement, celui du handler, l'identifiant du message et le nombre de tentatives, jamais la charge : Sentry, par son intégration à `ILogger`, ou tout collecteur réglé sur `Error` le reçoit. Le template ne prend aucune dépendance à Sentry.
+    9. Le nom stable de l'événement, ajouté par le mainteneur. Le message stocke le nom stable de l'événement, jamais le nom de son type .NET, pour qu'un renommage du type ou de son espace de noms ne perde aucun message en attente.
+       - L'événement porte son nom par un attribut `[DomainEventName("members.member-invited")]`, déclaré dans le projet du domaine, qui ne dépend que de la bibliothèque de base (HS001). Le handler a le sien, donné à son enregistrement : `AddAfterCommitHandler<TEvent, THandler>("members.send-invitation")`. Au démarrage, un événement qui a un handler après validation sans nom, deux types sous le même nom, ou deux handlers sous le même nom, arrêtent l'application avec un message qui les nomme, ce que lit `app.StartFailure<TException>()`.
+       - Changer un événement qui a des messages en attente, consigne de `docs/deploying.md` de la solution et de la skill `add-domain-event` : renommer le type ou le déplacer ne change rien, son nom reste. Ajouter une propriété demande une valeur par défaut, qu'un message ancien n'a pas. Retirer une propriété ne change rien, la charge l'ignore. Renommer une propriété, changer son type ou le sens de l'événement demande un nouvel événement sous un nouveau nom : l'ancien type et son handler restent jusqu'à ce qu'aucun message de l'ancien nom ne soit en attente, ce que dit une requête SQL de `docs/deploying.md`, puis sont retirés. Un nom n'est jamais réutilisé pour un autre sens. Un message dont le nom est inconnu, ou dont la charge ne se relit pas, échoue définitivement à sa première tentative, ce que le health check montre.
+       - Écarté : le nom du type .NET, même sans assembly, que tout renommage casse, et un nom tiré du nom de la slice, qui casse au déplacement d'une slice.
 
 ### PB-139 : Déclencher un effet externe après une commande par une boîte d'envoi
 
-Statut : cadrage écrit le 07/12/2026, arbitrage 33 proposé au mainteneur. Rien n'est implémenté avant sa validation, qui fixe aussi le découpage en tickets du point 33.7. Le périmètre, les cas vérifiés et l'acceptation ci-dessous suivent les recommandations, et changent avec elles.
+Statut : cadrage fait le 07/12/2026. Arbitrage 33 proposé puis validé par le mainteneur le même jour, avec ses deux ajouts, l'échec visible et le nom stable de l'événement, et l'amendement du point 2, qui laisse le handler après validation écrire les agrégats de son module. Découpé en PB-142 à PB-145, pour `0.3.0-preview.5`, qui portent le périmètre, les cas vérifiés et l'acceptation de la livraison. Le cas de référence est celui de la démo Brenier Demo Location (§8.1 de son socle) : l'invitation d'un membre et la relance d'un retour manqué, envoyées par Resend avec une clé d'idempotence.
 
 **Résultat observable**
 
-Une solution générée par `hardslice-api` déclenche un effet externe, tel un e-mail, un appel HTTP ou un message vers un autre système, à la suite d'une commande, sans jamais le produire pour une commande annulée ni le perdre après sa validation. `dotnet new hardslice-event --reaction <Module>/<Slice> --after-commit` génère une slice d'effet et son test. Le message est écrit dans une table de boîte d'envoi dans la transaction de la commande, puis publié après la validation par un service hébergé, au moins une fois, au handler de la slice, qui reçoit une clé d'idempotence. Une tentative en échec est reprise avec un délai, puis le message passe en échec définitif, visible dans la table et dans les journaux. Plusieurs instances de l'application se partagent la publication sans publier deux fois un message, sauf quand une instance s'arrête pendant un handler. Une commande, une requête ou une réaction synchrone qui reçoit le port d'un effet externe échoue au build avec HS020. Le mécanisme tient sous PostgreSQL, et seule la requête de réservation change pour SQL Server.
+Une solution générée par `hardslice-api` déclenche un effet externe, tel un e-mail, un appel HTTP ou un message vers un autre système, à la suite d'une commande, endpoint ou commande récurrente, sans jamais le produire pour une commande annulée ni le perdre après sa validation. `dotnet new hardslice-event --reaction <Module>/<Slice> --after-commit` génère une slice d'effet et son test. Le message, sous le nom stable de l'événement, est écrit dans une table de boîte d'envoi dans la transaction de la commande, puis publié après la validation par un service hébergé, au moins une fois, au handler de la slice, qui reçoit une clé d'idempotence et peut noter son résultat dans un agrégat de son module. Une tentative en échec est reprise avec un délai, puis le message passe en échec définitif, journalisé au niveau `Error` et montré par `GET /health/outbox`. Plusieurs instances de l'application se partagent la publication sans publier deux fois un message, sauf quand une instance s'arrête pendant un handler. Une commande, une requête ou une réaction synchrone qui reçoit le port d'un effet externe échoue au build avec HS020. Le mécanisme tient sous PostgreSQL, et seule la requête de réservation change pour SQL Server.
 
 **Constat**
 
@@ -5683,33 +5692,155 @@ Une solution générée par `hardslice-api` déclenche un effet externe, tel un 
 
 **Périmètre**
 
-- `Shared/Messaging` : `IAfterCommitHandler<TEvent>`, `OutboxDelivery`, `IExternalEffect`, le service de publication et l'enregistrement de la section `Outbox`. `DomainEventPublisher` écrit les messages, `TransactionBehavior` réveille le service après la validation.
-- `Shared/Persistence` : `OutboxMessage` mappé par `AppDbContext`, la requête de réservation, la migration initiale du template, et une migration à ajouter dans une solution existante, que dit `CHANGELOG.md`.
-- `AppFactory` : `PublishOutboxAsync()`, limitée aux messages de l'instance.
-- `hardslice-event` : `--after-commit`, avec ses refus et sa complétion de référence. La skill `add-domain-event`, `add-slice` (la phrase « stop and tell the user » remplacée), `AGENTS.md`, sous 150 lignes avec et sans l'exemple.
-- `hardslice.json` : les contrats `afterCommitHandler` et `externalEffect`, lus par HS004, HS014, HS018 et HS020. La fiche `HS020.md`, la ligne du tableau des règles du README, `AnalyzerReleases.Unshipped.md`.
-- La documentation : la limite du README, de `CHANGELOG.md` et de `docs/rules.md` levée, `specifications.md` et `plan.md` à jour, `docs/deploying.md` de la solution (la section `Outbox`, le message en échec définitif remis en file), la ligne de la section 9 retirée.
-- Hors périmètre : les réactions internes asynchrones, un bus de messages, un endpoint d'administration des messages, la réaction externe qui écrit dans la base, la trace durable des cycles d'une commande récurrente, SQL Server (v1.0).
-
-**Cas vérifiés**
-
-- Une commande validée écrit un message par handler après validation de chaque événement, publié après la validation et jamais avant. Une commande annulée, par une exception ou par un 409, n'en écrit aucun.
-- Un handler en échec est repris après son délai sur `FakeTimeProvider`, et pas avant. Après `Outbox:MaxAttempts` tentatives, le message est en échec définitif, journalisé, jamais purgé. Un message dont l'événement ou le handler est inconnu échoue définitivement à la première tentative.
-- Deux instances publient chaque message une fois. Un bail expiré rend le message à une autre instance.
-- Les messages publiés sont purgés après `Outbox:Retention`. Sans handler après validation, le service ne lit rien.
-- La charge JSON d'un événement, objets valeur compris, se relit égale à l'événement.
-- `hardslice-event --after-commit` dans les deux variantes : seuls les tests `TODO(hardslice):` échouent jusqu'à la complétion de référence, et ses refus.
-- HS020 : un port marqué dans un handler de commande, de requête ou de réaction synchrone est signalé, pas dans un handler après validation. La règle a sa violation semée dans les groupes `sample-rules` et `blank-rules`.
-- La mise à niveau d'une solution générée par `0.3.0-preview.4` : la fusion apporte les fichiers, et `MigrationsTests` échoue tant que la migration de la table manque.
+Celui de PB-142 à PB-145. Hors périmètre : les réactions internes asynchrones, un bus de messages, un endpoint d'administration des messages, la trace durable des cycles d'une commande récurrente (section 9), SQL Server (v1.0).
 
 **Acceptation**
 
-Pour ce cadrage : l'arbitrage 33 validé par le mainteneur, avec le découpage du point 7. Pour les tickets qui en sortent :
+Arbitrage 33 validé par le mainteneur le 07/12/2026, et PB-142 à PB-145 faits.
+
+### Critères communs à PB-142 à PB-145
+
+- Ceux de l'incrément 4 : tout ticket qui modifie le template étend `scripts/test-template.sh` dans les deux variantes, le code généré compile sans diagnostic HS, seuls les tests `TODO(hardslice):` d'une slice générée échouent avant sa complétion, le contenu livré est en anglais sans tiret cadratin, et le `AGENTS.md` généré reste sous 150 lignes avec et sans l'exemple.
+- La solution générée ne prend aucune dépendance de runtime à HardSlice, ni à Sentry, ni à un fournisseur d'e-mails. Le port d'un effet et son adaptateur sont des fichiers de l'application.
+- Ce que les paquets ont publié ne change que délibérément, avec un test : le format de `hardslice.json`, la liste des fichiers protégés, les textes des diagnostics et des fiches.
+- Chaque instant vient du `TimeProvider` du conteneur, et aucun test n'attend une durée réelle : ceux des tentatives, des baux, de la purge et de l'âge du health check avancent un `FakeTimeProvider`.
+- Une constatation corrigée a un test qui échouait avant la correction.
+- Série en file : chaque ticket vérifie en local `dotnet build --no-restore`, `dotnet test --no-build` et les groupes de son domaine (`scripts/test-template.sh --only`, table de `CONTRIBUTING.md`), commite sur `main` en local avec son statut, et pousse ses commits sur `ci/<ticket>` sans attendre sa CI. PB-145 lit la CI de chaque `ci/<ticket>` dans l'ordre, corrige le premier rouge, attend la sienne, qui tient toute la série, et pousse `main`.
+- Aucun ticket ne modifie le dépôt de la démo Brenier Demo Location, ni ceux de Ghostline et d'Ottawa vs Gatineau. Le cas de référence est rejoué sur une solution générée, Resend remplacé par un faux gestionnaire HTTP.
+
+### PB-142 : Écrire les messages de la boîte d'envoi dans la transaction de la commande et les publier après sa validation
+
+Statut : à faire.
+
+**Résultat observable**
+
+Dans une solution générée, avec et sans l'exemple, un événement qui a un `IAfterCommitHandler<TEvent>` enregistré écrit un message par handler dans la table `outbox_messages`, dans la transaction de la commande, sous le nom stable de l'événement. Après la validation, `OutboxPublisher` le publie au handler, au moins une fois, avec sa clé, enregistre ce que le handler a changé avec la marque du message, reprend une tentative en échec après son délai, et marque l'échec définitif, journalisé au niveau `Error` et montré par `GET /health/outbox`. `await app.PublishOutboxAsync()` publie dans un test d'intégration les messages de son instance.
+
+**Constat**
+
+Arbitrage 33, points 1 à 6, 8 et 9. Aujourd'hui, `DomainEventPublisher` ne publie qu'aux `IDomainEventHandler<TEvent>`, dans la transaction, `RecurringCommandService` est le seul service hébergé du template, et `/health` ne lit jamais la base (PB-130).
+
+**Périmètre**
+
+- `Shared/Messaging` : `IAfterCommitHandler<TEvent>` (`Handle` et `OnFailedAsync`, qui ne fait rien par défaut), `OutboxDelivery` (clé, tentative, dernière tentative ou non), `IExternalEffect`, `AddAfterCommitHandler<TEvent, THandler>(name)`, la section `Outbox` (`PollInterval`, `Lease`, `RetryDelay`, `MaxRetryDelay`, `MaxAttempts`, `Retention`, `MaxPendingAge`) validée au démarrage, et `OutboxPublisher`, un `BackgroundService` qui ne lit rien sans handler enregistré.
+- `MyApp.Domain` : l'attribut `DomainEventName`. La vérification au démarrage des noms stables : manquant, en double pour deux types ou pour deux handlers.
+- `DomainEventPublisher` écrit les messages, à chaque tour, et `TransactionBehavior` réveille le service après une validation qui en a écrit.
+- `Shared/Persistence` : `OutboxMessage` mappé par `AppDbContext`, la classe de la requête de réservation (`FOR UPDATE SKIP LOCKED`, bail, instant en paramètre), et une migration `AddOutbox` à elle, dans les deux variantes, sans toucher les migrations publiées.
+- La publication : handler hors transaction, puis, dans une transaction, les événements que ses changements ont levés, l'enregistrement et la marque conditionnée au bail. Tentatives doublées jusqu'au plafond, `Warning` pour une tentative reprise, `Error` pour l'échec définitif, `OnFailedAsync` dans la transaction de la marque d'échec. Purge des messages publiés après `Outbox:Retention`, les messages en échec gardés.
+- `Shared/Http` : le health check `outbox`, son étiquette, `GET /health/outbox` (200 ou 503 avec sa description), `/health` qui exclut l'étiquette.
+- `AppFactory` : `PublishOutboxAsync()`, limitée aux messages de l'instance, qui rend les messages publiés et ceux en échec, et le commentaire d'en-tête qui la décrit.
+- `docs/deploying.md` de la solution : la section `Outbox` (réglages, `GET /health/outbox` à donner à un moniteur, l'instruction SQL qui remet en file un message en échec, la requête qui compte les messages en attente d'un nom, et comment renommer ou changer un événement qui a des messages en attente).
+
+**Cas vérifiés**
+
+- Tests d'intégration du template, sur un événement et des handlers que seuls ces tests enregistrent, comme `DomainEventPublisherTests` : une commande validée écrit un message par handler, publié après la validation et jamais avant. Une commande en échec après avoir levé l'événement n'en écrit aucun. Une commande retenue par `HoldBeforeCommit` n'est pas publiée, puis, relâchée après la validation d'une commande concurrente, échoue en 409 sans message.
+- Un handler qui change un agrégat : son changement et la marque valident ensemble. Un handler qui lève : ni l'un ni l'autre, et la tentative est comptée. Un bail expiré et repris par une autre instance : la marque de la première ne valide rien.
+- Les tentatives sur `FakeTimeProvider` : reprise au délai, pas avant, échec définitif après `Outbox:MaxAttempts`, `OnFailedAsync` appelé une fois, ses écritures validées, une ligne `Error` qui nomme l'événement, le handler et le message sans sa charge.
+- Deux instances d'`AppFactory` qui publient en même temps publient chaque message une fois.
+- Une commande récurrente, par `RecurringCommandCycles` : son cycle écrit le message, publié après lui. Un cycle en échec puis repris par `WithRetries` n'écrit qu'un message.
+- Les noms stables : un type renommé sous le même nom publie ses messages en attente. Un nom inconnu ou une charge illisible échoue à la première tentative. Le démarrage échoue sur un nom manquant ou en double, lu par `StartFailure`.
+- `GET /health/outbox` : 200 sans message, 503 avec un message en échec, 503 quand le plus ancien en attente dépasse `Outbox:MaxPendingAge` sur `FakeTimeProvider`. `/health` répond 200 base arrêtée.
+- La purge après `Outbox:Retention`. Sans handler après validation, aucune requête de la boîte d'envoi.
+- `MigrationsTests` vert dans les deux variantes. Les groupes `sample` et `blank` : la solution générée construit, passe son check, et son image démarre.
+
+**Acceptation**
 
 ```text
 dotnet build --no-restore && dotnet test --no-build
-scripts/test-template.sh --only sample,blank,sample-items,blank-items,sample-rules,blank-rules,upgrade
-CI de ci/<ticket>, chaque groupe vert
+scripts/test-template.sh --only sample,blank
+```
+
+### PB-143 : Générer une slice d'effet après validation avec `hardslice-event --after-commit`, et refuser un effet externe dans la transaction
+
+Statut : à faire. Suit PB-142.
+
+**Résultat observable**
+
+`dotnet new hardslice-event --project src/<App>/<App>.csproj --module <Module> --name <Event> --reaction <Module>/<Slice> --after-commit` génère l'événement avec son nom stable, la slice d'effet `<Slice>` qui implémente `IAfterCommitHandler<TEvent>`, et son test d'intégration, et affiche la ligne `AddAfterCommitHandler` à ajouter au module. Avec `--reaction-only`, la slice seule, et la ligne de l'attribut à ajouter à l'événement existant. La skill `add-domain-event` mène l'agent du port de l'effet à la clé d'idempotence. HS020 signale, au build, un port d'effet externe reçu par un handler de commande, de requête ou de réaction synchrone.
+
+**Constat**
+
+Arbitrage 33, points 2, 3, 6 et 9. Aujourd'hui, `add-slice` demande à l'agent de s'arrêter et de le dire à l'utilisateur devant un effet qu'un rollback doit annuler, et `docs/rules.md` dit qu'un effet externe dans un handler n'est pas détecté.
+
+**Périmètre**
+
+- `hardslice-event` : `--after-commit`, refusé sans `--reaction` (code de refus des templates), ses fichiers dans les deux variantes, sa complétion de référence dans `scripts/test-template.sh` (groupes `sample-items` et `blank-items`) : l'invitation d'un membre du cas de référence, un port `IEmailSender : IExternalEffect` du contrat du module, un faux qui enregistre ses appels, et la clé passée au port.
+- Le test généré : le port remplacé par un faux, la commande envoyée par l'API, rien d'envoyé avant `PublishOutboxAsync`, l'effet après, rien de plus à une seconde passe, le contenu métier en `TODO(hardslice):`, et l'aller-retour JSON de l'événement.
+- La skill `add-domain-event` : une section sur la réaction après validation (le port dans le contrat du module, la clé, au moins une fois, le résultat noté dans un agrégat du module, `OnFailedAsync`, le nom stable et comment changer un événement qui a des messages en attente). `add-slice` : la phrase « stop and tell the user » remplacée par le renvoi à cette section. `AGENTS.md` : le point des événements dit les deux sortes de réaction, sous 150 lignes avec et sans l'exemple.
+- `hardslice.json` : les contrats `afterCommitHandler` et `externalEffect`, dans le template et dans la lecture de la configuration par les analyseurs et l'outil (HS900 à HS902 compris), un changement délibéré d'un format publié, avec son test.
+- Les règles : HS004 admet le handler après validation comme entrée d'une slice, HS014 et HS018 exigent son test, HS020 nouvelle (analyseur, fiche `HS020.md` dans le template et embarquée par l'outil, ligne du tableau des règles du README, `AnalyzerReleases.Unshipped.md`, skill nommée par le diagnostic). Sa limite écrite dans `docs/rules.md` : un effet qui ne passe pas par un port marqué n'est pas détecté.
+
+**Cas vérifiés**
+
+- Tests des analyseurs : HS020 sur un paramètre de constructeur, primaire compris, d'un handler de commande, de requête et de réaction synchrone, dont le type implémente `externalEffect`, et sur `SmtpClient`. Aucun diagnostic dans un handler après validation, ni pour un `HttpClient`. HS004, HS014 et HS018 sur une slice d'effet.
+- `TemplatePackageTests` : les fichiers de `--after-commit` et son refus sans `--reaction`.
+- Les groupes `sample-items` et `blank-items` : seuls les tests `TODO(hardslice):` échouent avant la complétion de référence, qui passe le check. Les groupes `sample-rules` et `blank-rules` : la violation de HS020 semée échoue avec son diagnostic, sa fiche et sa skill.
+- Le test de longueur de `AGENTS.md` et `ReadmeTests`.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-items,blank-items,sample-rules,blank-rules
+```
+
+### PB-144 : Documenter la boîte d'envoi et l'apporter à une solution existante par `dotnet hardslice upgrade`
+
+Statut : à faire. Suit PB-143.
+
+**Résultat observable**
+
+La documentation ne dit plus qu'un effet externe n'a aucun mécanisme : le README, `CHANGELOG.md`, `docs/rules.md`, `specifications.md` et `plan.md` décrivent la boîte d'envoi et ses limites. Une solution générée par `0.3.0-preview.4`, avec ses propres migrations, passe à la boîte d'envoi par `dotnet hardslice upgrade`, et la consigne de `CHANGELOG.md` dit ce qu'elle a à faire.
+
+**Constat**
+
+Arbitrage 33, point 7. La limite est écrite dans le README, `CHANGELOG.md` (`0.3.0-preview.1`) et `docs/rules.md`, et la section 9 tient la ligne de la boîte d'envoi.
+
+**Périmètre**
+
+- README : la limite retirée de « Status and limitations », la boîte d'envoi dans « What you get », la ligne de HS020 vérifiée. `docs/rules.md` : la limite des événements réécrite (réactions synchrones dans la transaction, effets après la validation, au moins une fois, sans ordre), celle de HS020.
+- `specifications.md` et `plan.md` : la décision du 31/10/2026 complétée par l'arbitrage 33. Le prérequis des bases documentaires dit que la boîte d'envoi existe, et que leurs réactions internes asynchrones restent à faire.
+- `CHANGELOG.md`, section `0.3.0-preview.5` non datée : ce qui est livré, et la mise à niveau. Les fichiers de `Shared` arrivent par la fusion à trois voies, la migration `AddOutbox` aussi. L'instantané `AppDbContextModelSnapshot.cs` d'une solution qui a ses migrations entre en conflit, et la ligne dit comment le résoudre (garder ses entités, ajouter `OutboxMessage`, puis `dotnet ef migrations has-pending-model-changes`). `hardslice.json` gagne ses deux contrats.
+- Le statut dit si les nouveaux fichiers de `Shared` entrent dans la liste des fichiers protégés, ce qui change une liste publiée.
+- La section 9 : la ligne de la boîte d'envoi retirée, celle de la trace durable des cycles mise à jour.
+
+**Cas vérifiés**
+
+- Le groupe `upgrade` : une solution générée par les paquets de `0.3.0-preview.4`, avec une migration à elle, mise à niveau vers les paquets locaux : la fusion apporte les fichiers, `MigrationsTests` échoue tant que le conflit de l'instantané n'est pas résolu comme le dit `CHANGELOG.md`, puis le check passe, la table créée par la migration.
+- `ReadmeTests` : le tableau des règles et les liens.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only upgrade
+```
+
+### PB-145 : Revalider les paquets après PB-142 à PB-144, sur le cas de référence de Brenier Demo Location
+
+Statut : à faire. Dernier ticket de la série.
+
+**Résultat observable**
+
+Les paquets reconstruits tiennent la boîte d'envoi, vérifiée de bout en bout sur une solution générée depuis eux qui rejoue le cas de référence, la CI de chaque `ci/<ticket>` de la série est verte, et `main` est poussé. Rien n'est étiqueté ni publié.
+
+**Constat**
+
+Arbitrage 33, point 7, et le cas de référence (§8.1 du socle de Brenier Demo Location).
+
+**Périmètre**
+
+- La CI de `ci/pb-142`, `ci/pb-143` et `ci/pb-144` lue dans l'ordre, le premier rouge corrigé dans un commit qui finit par son ticket, puis la CI de `ci/pb-145` verte sur chaque groupe, et `main` poussé en avance rapide.
+- README des trois paquets relus pour PB-142 à PB-144.
+- Paquets reconstruits par `scripts/pack-local.sh`, `scripts/verify-published.sh` sur eux.
+- À la main, décrit dans le statut, sur une solution générée depuis ces paquets, sans l'exemple : un module `Team` dont la commande `InviteMember` lève `MemberInvited`, et une commande récurrente `RemindMissedReturns` qui lève `ReturnReminderDue`, chacun avec sa slice d'effet générée par `--after-commit`. Elles envoient par un port `IEmailSender` dont l'adaptateur appelle l'API de Resend avec l'en-tête `Idempotency-Key`, servie par un faux gestionnaire HTTP, et notent le résultat sur un agrégat `OutgoingEmail` (`Sent` avec l'identifiant rendu, `Failed` par `OnFailedAsync`). Vérifié : rien n'est envoyé pour une commande annulée, un e-mail par commande validée, la même clé à chaque tentative, l'échec définitif en `Error` dans les journaux et en 503 sur `GET /health/outbox`, l'image construite et lancée contre PostgreSQL publie ses messages.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+CI de ci/pb-145, chaque groupe vert
+scripts/verify-published.sh <version du pack> <dossier> --source artifacts/packages
 ```
 
 ## 8. Incréments suivants
@@ -5737,7 +5868,7 @@ CI de ci/<ticket>, chaque groupe vert
 | Paquets stables et site public | 8 |
 | SQL Server en option et orchestration Aspire (`--aspire`) | 8 |
 | Contrat de données de référence immuables hors `IEntity` (HS902), vu par Ghostline | à arbitrer après PB-066 |
-| Effet externe d'une commande après la validation de sa transaction (boîte d'envoi), vu par Ghostline puis par Ottawa vs Gatineau | cadré par PB-139, arbitrage 33 proposé le 07/12/2026, à valider par le mainteneur |
+| Effet externe d'une commande après la validation de sa transaction (boîte d'envoi), vu par Ghostline puis par Ottawa vs Gatineau | validé par l'arbitrage 33 le 07/12/2026, livré par PB-142 à PB-145 pour `0.3.0-preview.5`, ligne retirée par PB-144 |
 | Template d'un service hébergé que ne déclenche pas une horloge (consommer une file, par exemple), et horloge de test générique qui expose ses minuteries (`WaitingClock`, vu par Ghostline) | à arbitrer sur un cas réel. L'heure quotidienne et les reprises passent par le service des commandes récurrentes depuis PB-082, dont `RecurringCommandCycles` donne l'instant attendu |
 | Aide d'écriture en masse et verrou consultatif dans `Shared/Persistence` | écarté par l'arbitrage de la section 7, documenté par PB-069 et PB-072 |
 | Règle qui exige qu'un endpoint d'écriture déclare son autorisation (`RequireAuthorization` ou `AllowAnonymous`), vue par Ghostline | à arbitrer après PB-081 (arbitrage 2) |
@@ -5748,7 +5879,7 @@ CI de ci/<ticket>, chaque groupe vert
 | Base de la fusion de `dotnet hardslice upgrade` restaurée depuis NuGet.org | écarté par l'arbitrage 9 : la base est enregistrée dans la solution (PB-095), ce qui marche aussi sous une version reconstruite |
 | Diagnostic sur l'écriture d'un agrégat d'un autre module (arbitrage 14, option B), vu par Ghostline | à arbitrer sur un cas réel : aucune écriture entre modules à ce jour, la lecture est documentée par PB-098 dans `HS012.md` |
 | Commande planifiée fabriquée avec ses paramètres (`AddRecurringCommand` avec une fabrique de la commande), vue par Ghostline | à arbitrer sur un second cas réel (arbitrage 26) : le service du contrat du module, documenté par PB-103, sert un cas d'usage à deux déclencheurs |
-| Trace durable de chaque cycle d'une commande récurrente, écrite hors de sa transaction, vue par Ghostline | à arbitrer avec la boîte d'envoi (arbitrage 26) : un cycle en échec ne laisse que son journal |
+| Trace durable de chaque cycle d'une commande récurrente, écrite hors de sa transaction, vue par Ghostline puis par Brenier Demo Location (§9.2 de son socle) | à arbitrer (arbitrage 26) : l'arbitrage 33 l'a laissée hors de la boîte d'envoi, une écriture qui survit à un rollback n'étant pas un effet après la validation. Un cycle en échec ne laisse que son journal |
 | Option `--immutable` de `hardslice-aggregate` | écarté par l'arbitrage 17 : documenté dans `add-aggregate` par PB-101 |
 | Liste à part des diffs sans ligne du template dans `dotnet hardslice upgrade` | écarté par l'arbitrage 26 : ne touche qu'une solution sans génération enregistrée |
 | Liste, par `dotnet hardslice upgrade`, des fichiers générés par un template d'élément que la nouvelle version écrirait autrement, vue par Ghostline | à arbitrer sur un cas réel qui touche du code et non des commentaires (arbitrage 27) : l'outil ne sait pas quels fichiers viennent d'un template d'élément ni avec quels paramètres, et le `git grep` de la ligne de `CHANGELOG.md` suffit |
