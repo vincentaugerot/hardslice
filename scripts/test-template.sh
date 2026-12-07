@@ -378,7 +378,7 @@ probe_container_image() {
   local app="$1"
   local app_name="$2"
   local with_sample="$3"
-  local lower context database connection_string api_url="" status
+  local lower context database connection_string api_url="" status container_logs
   local build_log="$work/$app_name-image.log"
   local booking='{"roomId":"3f2b8c1e-0d4a-4b6e-9a7f-1c2d3e4f5a6b","start":"2026-12-01T09:00:00Z","end":"2026-12-01T10:00:00Z"}'
 
@@ -462,6 +462,17 @@ CONFIG
       echo "error: the image of $app_name answered $status instead of 201 to the booking of docs/getting-started.md." >&2
       exit 1
     fi
+  fi
+  # PB-140: the logs of the container, in Production, hold neither the SQL of EF Core, at Warning in appsettings.json, nor the
+  # libgssapi_krb5.so.2 that Npgsql could not load at a connection, but keep the logs of the application at Information. The
+  # booking of the sample reads and writes the database. Without it, the probe checks the levels on the start alone.
+  container_logs="$(docker logs "$image_container" 2>&1)"
+  if grep -q -e 'Executed DbCommand' -e 'libgssapi_krb5' <<< "$container_logs" \
+    || ! grep -q 'Microsoft.Hosting.Lifetime' <<< "$container_logs" \
+    || { [[ "$with_sample" == true ]] && ! grep -q 'ConfirmBookingCommand succeeded' <<< "$container_logs"; }; then
+    printf '%s\n' "$container_logs" >&2
+    echo "error: the logs of the image of $app_name hold the SQL of EF Core or the absence of libgssapi_krb5.so.2, or lack the logs of the application at Information." >&2
+    exit 1
   fi
   docker network disconnect --force "$image_network" "$postgres_container" > /dev/null 2>&1 || true
 

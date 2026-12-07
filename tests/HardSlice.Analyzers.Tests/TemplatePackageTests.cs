@@ -4398,6 +4398,45 @@ public sealed class TemplatePackageTests
         gettingStarted.ShouldContain("dotnet ef database update --project src/Rooms --connection '<connection string of production>'");
     }
 
+    // PB-140: outside Development, the generated API wrote the SQL of every command of EF Core at the level Information, and Npgsql
+    // could not load libgssapi_krb5.so.2 in its image. appsettings.json, read in every environment, sets the levels of Logging, which
+    // appsettings.Development.json does not change, and the runtime stage of the Dockerfile installs the library before USER, without
+    // the lists of apt. docs/deploying.md says both.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Generated_API_keeps_the_SQL_of_EF_Core_out_of_its_logs_and_its_image_holds_the_library_that_Npgsql_loads(bool noSample)
+    {
+        var repository = FindRepositoryRoot();
+        var template = TemplateRoot(repository);
+        var dockerfile = File.ReadAllText(Path.Combine(template, "Dockerfile"));
+        var deploying = File.ReadAllText(Path.Combine(template, "docs", "deploying.md"));
+        var agents = AgentGuidance(File.ReadAllLines(Path.Combine(template, "AGENTS.md")), noSample);
+        using var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(template, "src", "MyApp", "appsettings.json")));
+        using var developmentSettings = JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(template, "src", "MyApp", "appsettings.Development.json")));
+
+        var levels = settings.RootElement.GetProperty("Logging").GetProperty("LogLevel");
+        levels.GetProperty("Default").GetString().ShouldBe("Information");
+        levels.GetProperty("Microsoft.AspNetCore").GetString().ShouldBe("Warning");
+        levels.GetProperty("Microsoft.EntityFrameworkCore.Database.Command").GetString().ShouldBe("Warning");
+        developmentSettings.RootElement.TryGetProperty("Logging", out _).ShouldBeFalse();
+
+        var runtime = dockerfile.Split("FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime\n")[1];
+        var install = runtime.IndexOf("apt-get install --yes --no-install-recommends libgssapi-krb5-2", StringComparison.Ordinal);
+        install.ShouldBeGreaterThan(0);
+        install.ShouldBeLessThan(runtime.IndexOf("USER $APP_UID", StringComparison.Ordinal));
+        runtime.ShouldContain("RUN apt-get update \\\n    && apt-get install --yes --no-install-recommends libgssapi-krb5-2 \\\n    && rm -rf /var/lib/apt/lists/*\n");
+        runtime.ShouldContain("# libgssapi-krb5-2: Npgsql loads it to try the GSS encryption of each connection to PostgreSQL");
+        dockerfile.Split("FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime\n")[0].ShouldNotContain("libgssapi");
+
+        deploying.ShouldContain("\n## The logs\n");
+        deploying.ShouldContain("`Warning` for `Microsoft.AspNetCore`");
+        deploying.ShouldContain("`Microsoft.EntityFrameworkCore.Database.Command`, which would write the SQL of every command sent to the database");
+        deploying.ShouldContain("It adds `libgssapi-krb5-2`, which Npgsql loads");
+        MarkdownLines(agents).ShouldBeLessThan(150);
+    }
+
     // PB-131: a generated solution serves an OpenAPI document that says what the API reads and writes. Shared/Http registers it with
     // Microsoft.AspNetCore.OpenApi, a package of the application at the version of ASP.NET Core, and three transformers: a parameter
     // bound by [AsParameters] named in camelCase, each number typed without string, a field that JSON omits when it is null left optional.

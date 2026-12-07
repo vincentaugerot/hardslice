@@ -12,7 +12,7 @@ curl http://127.0.0.1:8080/health
 
 - The build stage publishes `src/MyApp` in Release with the SDK of .NET 10, from the files at the root that its build reads: `global.json`, `nuget.config` when the solution has one, `Directory.Build.props`, `Directory.Build.targets`, `Directory.HardSlice.props`, `Directory.Packages.props`, `hardslice.json` and `.editorconfig`. The analyzers of HardSlice run as in the check: a violation fails the image too.
 - It copies every file that `.dockerignore` lets through, which keeps out the tests, the documentation, the files of the agents, the build output and `appsettings.Development.json`. A project that the API references, added later under `src/`, needs no change. A file that the application reads at run time, such as reference data, is embedded in its assembly or copied to the output by its project.
-- The runtime stage is the image of ASP.NET Core. It holds the time zones that `TimeZoneInfo` reads and ICU, which the cultures need: never turn on `InvariantGlobalization`. It runs under the user without privileges of the image, in the environment `Production`: neither `appsettings.Development.json` nor the user secrets are read.
+- The runtime stage is the image of ASP.NET Core. It holds the time zones that `TimeZoneInfo` reads and ICU, which the cultures need: never turn on `InvariantGlobalization`. It adds `libgssapi-krb5-2`, which Npgsql loads to try the GSS encryption of a connection to PostgreSQL: without it, the logs of the container say at each new connection that `libgssapi_krb5.so.2` cannot be loaded. It runs under the user without privileges of the image, in the environment `Production`: neither `appsettings.Development.json` nor the user secrets are read.
 
 ## What the host gives the container
 
@@ -22,6 +22,10 @@ curl http://127.0.0.1:8080/health
 | `ConnectionStrings__Database` | The connection string of the database of production: a secret of the host, never in the repository. |
 | `ForwardedHeaders__KnownProxies__0` or `ForwardedHeaders__KnownNetworks__0` | The proxy in front of the API, or the network of the platform in CIDR, from which the API reads the address of the client in `X-Forwarded-For`. Without one, every client shares the window of the proxy in the limit of requests by address (`docs/rules/HS015.md`). |
 | `RateLimiting__PermitLimit`, `RateLimiting__WindowSeconds` | The limit of requests by address, 100 per 60 seconds in `src/MyApp/appsettings.json`. |
+
+## The logs
+
+The container writes its logs to the console, for the host to collect. The levels of the section `Logging` of `src/MyApp/appsettings.json` hold in every environment: `Information` for the application, such as the line that the pipeline writes for each command and query, and `Warning` for `Microsoft.AspNetCore`, which would write several lines per request, and for `Microsoft.EntityFrameworkCore.Database.Command`, which would write the SQL of every command sent to the database, those of a recurring command at each cycle included. A failed SQL command is still logged, as an error. To read the SQL for a while, the host sets `Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command` to `Information`, then removes it. The values of the parameters stay hidden, written `?`.
 
 ## The health check
 

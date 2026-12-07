@@ -15,6 +15,11 @@ RUN dotnet publish src/MyApp/MyApp.csproj --configuration Release --output /app 
 # The runtime of ASP.NET Core, which holds the time zones that TimeZoneInfo reads and ICU, for the cultures: never turn on
 # InvariantGlobalization. It runs under the user without privileges of the image.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+# libgssapi-krb5-2: Npgsql loads it to try the GSS encryption of each connection to PostgreSQL, and without it .NET writes
+# "Cannot load library libgssapi_krb5.so.2" in the logs of the container. The lists of apt are removed with the install.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libgssapi-krb5-2 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app ./
 ENV DOTNET_NOLOGO=true \
