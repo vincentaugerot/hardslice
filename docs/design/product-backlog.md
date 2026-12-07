@@ -5557,12 +5557,68 @@ scripts/verify-published.sh <version du pack> <dossier> --source artifacts/packa
 
 ### PB-138 : Publier `0.3.0-preview.4`
 
-Statut : en cours le 05/12/2026. Version, lignes d'installation, liens des README à l'étiquette `v0.3.0-preview.4`, paragraphe « Status and limitations » du README, exemple de version locale de `CONTRIBUTING.md` et section datée de `CHANGELOG.md` dans un seul commit. Aucune limite du README racine n'est levée par la préversion : ses limites (l'adoption d'une solution existante, PostgreSQL seule base, les effets externes sans boîte d'envoi, Gemini CLI au niveau de repli, les garde-fous qui ne sont pas une frontière de sécurité) restent, PB-129 à PB-136 n'en touchant aucune, et ce qu'ils livrent est déjà dit par « What you get » (PB-130, PB-137) et par la section « Limitations » de `docs/item-templates.md`. Aucune règle à déplacer dans `AnalyzerReleases.Shipped.md` : `Unshipped.md` ne tient que son en-tête, et `## Release 0.3.0` couvre les préversions de 0.3.0. Reste l'étiquette, après la CI verte de ce commit et l'accord du mainteneur. Prévu, comme PB-128 : `Directory.Build.props` à `0.3.0-preview.4`, les lignes d'installation des README, les liens des README à l'étiquette `v0.3.0-preview.4`, le paragraphe « Status and limitations » du README, l'exemple de version locale de `CONTRIBUTING.md` et la section datée de `CHANGELOG.md` dans un seul commit, sa CI verte. Le README racine retire des limites ce que la préversion livre. L'étiquette annotée `v0.3.0-preview.4`, l'approbation de l'environnement `nuget`, `verify` et la release GitHub n'ont lieu qu'après l'accord du mainteneur. Ottawa se met ensuite à niveau sur les paquets publiés.
+Statut : en cours le 05/12/2026. Version, lignes d'installation, liens des README à l'étiquette `v0.3.0-preview.4`, paragraphe « Status and limitations » du README, exemple de version locale de `CONTRIBUTING.md` et section datée de `CHANGELOG.md` dans un seul commit. Aucune limite du README racine n'est levée par la préversion : ses limites (l'adoption d'une solution existante, PostgreSQL seule base, les effets externes sans boîte d'envoi, Gemini CLI au niveau de repli, les garde-fous qui ne sont pas une frontière de sécurité) restent, PB-129 à PB-136 n'en touchant aucune, et ce qu'ils livrent est déjà dit par « What you get » (PB-130, PB-137) et par la section « Limitations » de `docs/item-templates.md`. Aucune règle à déplacer dans `AnalyzerReleases.Shipped.md` : `Unshipped.md` ne tient que son en-tête, et `## Release 0.3.0` couvre les préversions de 0.3.0. Reste l'étiquette, après la CI verte de ce commit et l'accord du mainteneur. Prévu, comme PB-128 : `Directory.Build.props` à `0.3.0-preview.4`, les lignes d'installation des README, les liens des README à l'étiquette `v0.3.0-preview.4`, le paragraphe « Status and limitations » du README, l'exemple de version locale de `CONTRIBUTING.md` et la section datée de `CHANGELOG.md` dans un seul commit, sa CI verte. Le README racine retire des limites ce que la préversion livre. L'étiquette annotée `v0.3.0-preview.4`, l'approbation de l'environnement `nuget`, `verify` et la release GitHub n'ont lieu qu'après l'accord du mainteneur. Ottawa se met ensuite à niveau sur les paquets publiés. Depuis l'arbitrage 32 (07/12/2026), l'étiquette attend PB-140 et PB-141, et se pose sur la tête de `main` après PB-141.
 
 **Acceptation**
 
 ```text
 scripts/verify-published.sh 0.3.0-preview.4 <dossier> --clean
+```
+
+### Arbitrage validé le 07/12/2026, avant l'étiquette de `0.3.0-preview.4`
+
+Avant de poser l'étiquette, le journal de Ghostline (`ghostline/docs/hardslice-friction.md`) a été relu. Quatre entrées y restaient ouvertes, dont deux du 17/11/2026 qu'aucun arbitrage n'avait vues. Celle du 07/11/2026 « moving to the packages published on NuGet.org » est fermée par PB-113. Validé par le mainteneur le 07/12/2026 : la recommandation ci-dessous, pour que la préversion qui mène l'API générée en production ne la livre pas avec deux défauts visibles dès le premier déploiement.
+
+32. **Fin de `0.3.0-preview.4` (PB-140 et PB-141).** PB-139 est déjà réservé au cadrage de la boîte d'envoi.
+    1. L'API générée hors de Development (entrée du 07/11/2026 « nothing for running the generated API outside Development »). PB-130 en a fait l'image : `Dockerfile` en Release, `chmod -R a+rX`, runtime `aspnet:10.0` avec les fuseaux horaires et ICU, port de `PORT`. Restent deux défauts. `appsettings.json` ne règle aucun niveau de `Logging` : hors de Development, EF Core écrit chaque commande SQL au niveau `Information`, celles des commandes récurrentes comprises, ce que Ghostline a vu dès la première requête. L'image runtime n'a pas `libgssapi-krb5-2`, et Npgsql le signale à chaque connexion. Décision : les niveaux de `Logging` dans `appsettings.json` et la bibliothèque dans l'image, chacun vérifié sur un conteneur lancé (PB-140).
+    2. Vont en section 9, sur un seul cas réel chacune : un objet valeur calculé sur des collections par un service du module (entrée du 17/11/2026 « hardslice-value-object for a rule computed over collections »), et le changement d'une règle qui a calculé des agrégats déjà stockés (entrée du 17/11/2026 « nothing documents the change of a rule that stored aggregates were computed with »). Ni l'une ni l'autre ne touche ce que la préversion livre.
+    3. PB-141 revalide les paquets après PB-140 et pousse `main`. L'étiquette de PB-138 se pose ensuite sur la tête de `main`, après l'accord du mainteneur.
+
+Critères communs à PB-140 et PB-141 : ceux de PB-129 à PB-138, avec Ghostline à la place d'Ottawa. Le statut de chaque ticket nomme l'entrée de Ghostline qu'il ferme et le contournement que Ghostline peut retirer. Aucun ticket ne modifie le dépôt Ghostline.
+
+### PB-140 : Régler les niveaux de journalisation de l'API générée et compléter son image pour Npgsql
+
+Statut : à faire. Fermera le reste de l'entrée « nothing for running the generated API outside Development » de `ghostline/docs/hardslice-friction.md` (arbitrage 32, point 1), dont PB-130 a fait l'image.
+
+**Résultat observable**
+
+Une solution générée par `hardslice-api`, lancée hors de Development, dans son image comme par `dotnet run --environment Production`, n'écrit pas les commandes SQL d'EF Core à chaque requête ni à chaque cycle d'une commande récurrente, et garde les journaux de l'application au niveau `Information`. Son conteneur se connecte à PostgreSQL sans avertissement de Npgsql sur `libgssapi_krb5.so.2`.
+
+**Constat**
+
+Ghostline, 07/11/2026, image de sa roadmap 2.9 : sans `appsettings.json` qui règle `Logging`, le niveau par défaut `Information` journalise chaque commande de `Microsoft.EntityFrameworkCore.Database.Command`, cycles de collecte compris, dès la première requête du test de l'image. Npgsql journalise à chaque connexion que `libgssapi_krb5.so.2` manque dans l'image runtime. Ghostline a écrit un `appsettings.json` avec ses niveaux et installé `libgssapi-krb5-2` dans son `Dockerfile`. Le template de `0.3.0-preview.4` a un `appsettings.json` (limite de débit et en-têtes transférés, PB-129) sans `Logging`, et un `Dockerfile` sans la bibliothèque.
+
+**Périmètre**
+
+- Reproduire d'abord les deux défauts sur une solution générée depuis `main` : son image construite, lancée contre un PostgreSQL jetable, une requête qui lit la base, et les journaux du conteneur lus. Un défaut qui ne se reproduit pas n'est pas corrigé : le statut dit ce qui a été vu, avec la version de Npgsql.
+- `appsettings.json` de `hardslice-api`, dans les deux variantes : une section `Logging` dont les niveaux valent dans tout environnement, `Default` à `Information`, `Microsoft.AspNetCore` et `Microsoft.EntityFrameworkCore.Database.Command` à `Warning`. Le ticket tranche si `appsettings.Development.json` remet les commandes SQL à `Information`, et l'écrit dans son statut.
+- `Dockerfile` de `hardslice-api` : `libgssapi-krb5-2` installé dans l'étape runtime, avant `USER`, sans les listes d'apt, avec un commentaire qui dit pourquoi. Ou Npgsql réglé pour ne pas tenter GSS, si le ticket le juge meilleur, choix écrit dans le statut avec sa raison.
+- `docs/deploying.md` de la solution générée, s'il parle des journaux ou de l'image.
+- Une ligne de `CHANGELOG.md` sous `0.3.0-preview.4`, qui dit que `appsettings.json` et `Dockerfile` sont des fichiers de l'application, qui arrivent dans une solution existante par la fusion en trois voies de `dotnet hardslice upgrade`.
+
+**Cas vérifiés**
+
+- `TemplatePackageTests` : les niveaux de `Logging` d'`appsettings.json` et la bibliothèque du `Dockerfile`, dans les deux variantes, rouges avant le ticket.
+- À la main, décrit dans le statut : l'image d'une solution générée, son conteneur lancé contre PostgreSQL, ses journaux sans commande SQL ni avertissement de Npgsql après une requête qui lit la base.
+- Les groupes `sample` et `blank` : la solution générée construit son image et passe son check.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank
+```
+
+### PB-141 : Revalider les paquets après PB-140
+
+Statut : à faire. Comme PB-137, sans l'essai de mise à niveau d'Ottawa : README du paquet de templates à jour de PB-140 s'il décrit les fichiers changés, paquets reconstruits par `scripts/pack-local.sh`, `scripts/verify-published.sh` sur eux, CI de `ci/pb-140` lue et son rouge corrigé dans un commit qui finit par son ticket, puis la CI de `ci/pb-141` verte sur chaque groupe et `main` poussé. Le statut de PB-138 dit alors le commit où poser l'étiquette `v0.3.0-preview.4`. N'étiquette rien et ne publie rien.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+CI de ci/pb-141, chaque groupe vert
+scripts/verify-published.sh <version du pack> <dossier> --source artifacts/packages
 ```
 
 ## 8. Incréments suivants
@@ -5617,5 +5673,7 @@ scripts/verify-published.sh 0.3.0-preview.4 <dossier> --clean
 | Instantané des réponses d'une slice dans `AppFactory` (horloge fixée, limites levées, dossier des instantanés, variable qui les régénère), vu par Ottawa (5.2) | à arbitrer sur un second cas (arbitrage 31) |
 | Méthode `ToQueryString()` générée sur la requête d'une slice, vue par Ottawa (4.2) | à arbitrer sur un second cas : la consigne de PB-136 suffit d'ici là (arbitrage 31) |
 | Option qui ajoute un champ au DTO d'une slice existante, vue par Ottawa (4.8) | à arbitrer avec l'option qui ajoute un champ à un objet valeur (arbitrage 31) |
+| Objet valeur calculé sur des collections par un service du module (constructeur privé, fabrique statique, tests qui lui donnent des listes), vu par Ghostline (17/11/2026) | à arbitrer sur un second cas (arbitrage 32) |
+| Consigne du changement d'une règle qui a calculé des agrégats déjà stockés (valeur de l'ancienne règle dans la migration, recalcul par une commande idempotente, entrées du recalcul encore présentes), vue par Ghostline (17/11/2026) | à arbitrer sur un second cas (arbitrage 32) |
 
 La recherche utilisateur et la mécanique du benchmark ne sont pas des prérequis aux incréments 1 et 2.
