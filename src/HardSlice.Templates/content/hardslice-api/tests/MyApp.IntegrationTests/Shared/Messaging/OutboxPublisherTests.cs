@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
@@ -392,14 +393,16 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
         instance.StartFailure<InvalidOperationException>().Message.ShouldBe(message);
     }
 
-    // Without an after-commit handler, OutboxPublisher stops at once, and nothing reads the outbox.
+    // Without an after-commit handler, OutboxPublisher stops at once, and nothing reads the outbox. The handlers that the modules of
+    // the application register are removed, so that the test holds once it has its first one.
     [Fact]
     public async Task Reads_nothing_of_the_outbox_without_an_after_commit_handler()
     {
         var commands = new OutboxCommands();
         await using var app = new AppFactory(database).KeepHostedService<OutboxPublisher>();
         using var instance = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(commands))));
+            services.RemoveAll<AfterCommitRegistration>()
+                .ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(commands))));
 
         var publisher = instance.Services.GetServices<IHostedService>().OfType<OutboxPublisher>().ShouldHaveSingleItem();
         await publisher.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(30), Token);

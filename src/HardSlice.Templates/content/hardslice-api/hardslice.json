@@ -9,7 +9,9 @@
     "systemCommand": "MyApp.Shared.Messaging.ISystemCommand`1, MyApp",
     "query": "MyApp.Shared.Messaging.IQuery`1, MyApp",
     "requestHandler": "MyApp.Shared.Messaging.IRequestHandler`2, MyApp",
-    "domainEventHandler": "MyApp.Shared.Messaging.IDomainEventHandler`1, MyApp"
+    "domainEventHandler": "MyApp.Shared.Messaging.IDomainEventHandler`1, MyApp",
+    "afterCommitHandler": "MyApp.Shared.Messaging.IAfterCommitHandler`1, MyApp",
+    "externalEffect": "MyApp.Shared.Messaging.IExternalEffect, MyApp"
   },
   "shared": {
     "allowedFolders": ["Messaging", "Persistence", "Behaviors", "Http"]

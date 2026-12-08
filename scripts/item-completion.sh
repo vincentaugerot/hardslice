@@ -8,7 +8,7 @@
 # and the call of Map before 'return endpoints;'. Fails if the instructions do not name the module file or one of these lines:
 # two registrations for hardslice-command, the handler and the validator, or the handler alone of a command without parameters,
 # one for hardslice-query, the handler, or two with --result filtered or summary, the handler and the validator of its filters, and one for
-# hardslice-event, the handler of its reaction, which has no endpoint to map, as a system command of hardslice-command
+# hardslice-event, the handler of its reaction or, with --after-commit, its AddAfterCommitHandler, which has no endpoint to map, as a system command of hardslice-command
 # --endpoint none has none. A recurring command of hardslice-command --every has two, its handler and its AddRecurringCommand,
 # and no endpoint.
 register_slice() {
@@ -33,8 +33,8 @@ register_slice() {
   if [[ "$template" == hardslice-query && "$output" == *"register the handler and the validator by their contracts:"* ]]; then
     expected_registrations=2
   fi
-  module_file="$(sed -n 's/^Manual instructions: Register the \(slice\|reaction\) in \(src\/.*Module\.cs\):$/\2/p' <<< "$output")"
-  lines="$(grep -E '^            \.(AddScoped<(IRequestHandler|IValidator|IDomainEventHandler)|AddRecurringCommand)<' <<< "$output" || true)"
+  module_file="$(sed -n 's/^Manual instructions: Register the \(slice\|reaction\|effect\) in \(src\/.*Module\.cs\):$/\2/p' <<< "$output")"
+  lines="$(grep -E '^            \.(AddScoped<(IRequestHandler|IValidator|IDomainEventHandler)|AddRecurringCommand|AddAfterCommitHandler)<' <<< "$output" || true)"
   mapping="$(grep -E '^        [A-Za-z0-9]+Endpoint\.Map\(group\);$' <<< "$output" || true)"
   if [[ -z "$module_file" || ! -f "$app/$module_file" || "$(grep -c . <<< "$lines")" != "$expected_registrations" ||
     ( "$without_endpoint" == true && -n "$mapping" ) || ( "$without_endpoint" == false && -z "$mapping" ) ]]; then

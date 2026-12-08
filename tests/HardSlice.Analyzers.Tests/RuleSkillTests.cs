@@ -28,6 +28,7 @@ public sealed partial class RuleSkillTests
         ["HS017"] = "fix-architecture-violation",
         ["HS018"] = "add-slice",
         ["HS019"] = "add-domain-event",
+        ["HS020"] = "add-domain-event",
         ["HS900"] = "fix-architecture-violation",
         ["HS901"] = "fix-architecture-violation",
         ["HS902"] = "add-aggregate",

@@ -48,6 +48,9 @@ dotnet_diagnostic.HS016.severity = error
 # Off: a heuristic, which only the All mode turns on, as a suggestion.
 dotnet_diagnostic.HS019.severity = none
 
+# HS020: a handler inside the transaction of a command, or a query handler, never receives the port of an external effect.
+dotnet_diagnostic.HS020.severity = error
+
 # HS900 to HS902: the contracts that classify types are usable, unambiguous and cover every mapped entity.
 # Reported only when an active rule depends on the classification.
 dotnet_diagnostic.HS900.severity = error

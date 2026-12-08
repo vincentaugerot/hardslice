@@ -46,6 +46,12 @@ internal sealed class DomainModel
 
     public bool IsDomainEventHandler(ITypeSymbol? type) => Implements(type, ContractKeys.DomainEventHandler);
 
+    // A handler of a domain event called after the commit of the command that raised it, the only one that produces an external effect.
+    public bool IsAfterCommitHandler(ITypeSymbol? type) => Implements(type, ContractKeys.AfterCommitHandler);
+
+    // The port of an external effect, such as an e-mail sender, which only an after-commit handler receives.
+    public bool IsExternalEffect(ITypeSymbol? type) => Implements(type, ContractKeys.ExternalEffect);
+
     // Directly or through a base class or a derived interface. A constructed generic type is classified by its definition:
     // Entity<Guid> is an entity when Entity<TId> implements IEntity. The contract itself belongs to no category.
     public bool Implements(ITypeSymbol? type, string key) =>

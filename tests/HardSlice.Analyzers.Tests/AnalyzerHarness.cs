@@ -98,7 +98,7 @@ internal static class AnalyzerHarness
     }
 
     public static ImmutableArray<DiagnosticAnalyzer> Analyzers() =>
-        [new SuppressionJustificationAnalyzer(), new SliceReferenceAnalyzer(), new ClassificationAnalyzer(), new EndpointDatabaseAccessAnalyzer(), new SliceEndpointAnalyzer(), new AsyncUsageAnalyzer(), new SystemClockAnalyzer(), new SliceStructureAnalyzer(), new CommandResponseAnalyzer(), new QueryHandlerTrackingAnalyzer(), new EntityStateAnalyzer(), new AggregateReferenceAnalyzer(), new DomainEventRecordAnalyzer(), new DomainEventNameAnalyzer()];
+        [new SuppressionJustificationAnalyzer(), new SliceReferenceAnalyzer(), new ClassificationAnalyzer(), new EndpointDatabaseAccessAnalyzer(), new SliceEndpointAnalyzer(), new AsyncUsageAnalyzer(), new SystemClockAnalyzer(), new SliceStructureAnalyzer(), new CommandResponseAnalyzer(), new QueryHandlerTrackingAnalyzer(), new EntityStateAnalyzer(), new AggregateReferenceAnalyzer(), new DomainEventRecordAnalyzer(), new DomainEventNameAnalyzer(), new ExternalEffectAnalyzer()];
 
     public const string ConfigurationPath = "/solution/hardslice.json";
 

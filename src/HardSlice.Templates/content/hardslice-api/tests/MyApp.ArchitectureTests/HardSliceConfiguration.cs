@@ -19,10 +19,11 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
     // The only version of the format these tests read, as the analyzers of the same version.
     public const int Version = 1;
 
-    private static readonly string[] ContractKeys = ["entity", "aggregateRoot", "domainEvent", "command", "systemCommand", "query", "requestHandler", "domainEventHandler"];
+    private static readonly string[] ContractKeys = ["entity", "aggregateRoot", "domainEvent", "command", "systemCommand", "query", "requestHandler", "domainEventHandler", "afterCommitHandler", "externalEffect"];
 
-    // Keys a file may leave out: an application without work in the background declares no system command.
-    private static readonly string[] OptionalContractKeys = ["systemCommand"];
+    // Keys a file may leave out: an application without work in the background declares no system command, and one generated
+    // before the outbox declares neither the after-commit handlers nor the ports of the external effects.
+    private static readonly string[] OptionalContractKeys = ["systemCommand", "afterCommitHandler", "externalEffect"];
 
     private static readonly Lazy<HardSliceConfiguration> Solution =
         new(() => Load(Path.Combine(Application.SolutionRoot, FileName)));
@@ -98,7 +99,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
     private static Dictionary<string, string> ReadContracts(JsonElement root)
     {
         if (!root.TryGetProperty("contracts", out var contracts))
-            throw Invalid("'contracts' is missing: it declares the types that classify entities, aggregate roots, domain events, commands, system commands, queries, request handlers and domain event handlers.", ContractsRule);
+            throw Invalid("'contracts' is missing: it declares the types that classify entities, aggregate roots, domain events, commands, system commands, queries, request handlers, domain event handlers, after-commit handlers and the ports of external effects.", ContractsRule);
         ExpectObjectWithKeys(contracts, "'contracts'", ContractKeys, ContractsRule);
 
         var values = new Dictionary<string, string>();

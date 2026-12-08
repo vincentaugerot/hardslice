@@ -1,7 +1,8 @@
 namespace MyApp.ArchitectureTests;
 
-// HS013: every command with parameters has a validator. HS014: every command handler and every domain event handler, which
-// changes state inside the transaction of a command, has tests at the path of its slice.
+// HS013: every command with parameters has a validator. HS014: every command handler, every domain event handler, which
+// changes state inside the transaction of a command, and every after-commit handler, which produces an external effect after its
+// commit, has tests at the path of its slice.
 // Queries only read: they are out of both rules, but their slices still have tests (HS018).
 public sealed class CommandTests
 {
@@ -62,6 +63,25 @@ public sealed class CommandTests
                 + "Every domain event handler has at least one test at the path of its slice. "
                 + $"Fix: add an integration test in '{TestSources.PathOf(Tests.IntegrationTests, folder)}' that sends a command whose aggregate raises "
                 + $"'{Name(domainEvent)}' and checks what the handler changed. Skill: add-slice. Doc: 'docs/rules/HS014.md'.");
+    }
+
+    // An after-commit handler produces the external effect of an event once its command has committed: its test replaces the port
+    // of the effect with a fake, sends the command, then publishes the outbox with PublishOutboxAsync.
+    [Fact]
+    public void After_commit_handlers_have_tests_at_the_path_of_their_slice()
+    {
+        Violations.ShouldBeNone(
+            from handler in Application.WebAssembly.GetTypes()
+            let domainEvent = RequestTypes.EventHandledAfterCommitBy(handler)
+            where domainEvent is not null
+            let location = Location.Of(handler.Namespace)
+            let folder = FolderOf(handler)
+            where !Tests.HasTestsIn(folder, recursive: location.Slice is not null)
+            select $"HS014: after-commit handler '{Name(handler)}' {location.Describe()} has no test in {Tests.Describe(folder)}. "
+                + "Every after-commit handler has at least one test at the path of its slice. "
+                + $"Fix: add an integration test in '{TestSources.PathOf(Tests.IntegrationTests, folder)}' that replaces the port of its effect with a fake, "
+                + $"sends a command whose aggregate raises '{Name(domainEvent)}', publishes the outbox with app.PublishOutboxAsync() and checks the effect. "
+                + "Skill: add-slice. Doc: 'docs/rules/HS014.md'.");
     }
 
     // The folder of a type below 'src/<App>/', read from its namespace: 'Features/Orders/PlaceOrder' for a type of that slice or below.

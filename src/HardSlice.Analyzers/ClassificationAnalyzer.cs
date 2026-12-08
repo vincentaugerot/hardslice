@@ -22,7 +22,7 @@ public sealed class ClassificationAnalyzer : DiagnosticAnalyzer
     // A rule of another analyzer that reads the DomainModel adds its line here.
     private static readonly ImmutableArray<(string RuleId, ImmutableArray<string> Contracts)> ContractsByRule =
     [
-        (SliceStructureAnalyzer.DiagnosticId, [ContractKeys.Command, ContractKeys.SystemCommand, ContractKeys.Query, ContractKeys.RequestHandler, ContractKeys.DomainEventHandler]),
+        (SliceStructureAnalyzer.DiagnosticId, [ContractKeys.Command, ContractKeys.SystemCommand, ContractKeys.Query, ContractKeys.RequestHandler, ContractKeys.DomainEventHandler, ContractKeys.AfterCommitHandler]),
         (CommandResponseAnalyzer.DiagnosticId, [ContractKeys.Entity, ContractKeys.Command, ContractKeys.RequestHandler]),
         (QueryHandlerTrackingAnalyzer.DiagnosticId, [ContractKeys.Entity, ContractKeys.Query, ContractKeys.RequestHandler]),
         (EntityStateAnalyzer.DiagnosticId, [ContractKeys.Entity]),
@@ -30,6 +30,7 @@ public sealed class ClassificationAnalyzer : DiagnosticAnalyzer
         (DomainEventRecordAnalyzer.DiagnosticId, [ContractKeys.DomainEvent]),
         (SystemClockAnalyzer.DiagnosticId, [ContractKeys.Entity]),
         (DomainEventNameAnalyzer.DiagnosticId, [ContractKeys.DomainEvent]),
+        (ExternalEffectAnalyzer.DiagnosticId, [ContractKeys.RequestHandler, ContractKeys.DomainEventHandler, ContractKeys.ExternalEffect]),
         (AmbiguityId, [ContractKeys.Entity, ContractKeys.AggregateRoot, ContractKeys.DomainEvent]),
         (UnclassifiedEntityId, [ContractKeys.Entity, ContractKeys.AggregateRoot])
     ];
@@ -38,7 +39,7 @@ public sealed class ClassificationAnalyzer : DiagnosticAnalyzer
     // it is on: the Minimum mode turns them off, and a solution with its own messaging declares no command nor query.
     // Elsewhere it checks them only when their contracts are usable.
     private static readonly ImmutableArray<string> MessagingRules =
-        [SliceStructureAnalyzer.DiagnosticId, CommandResponseAnalyzer.DiagnosticId, QueryHandlerTrackingAnalyzer.DiagnosticId];
+        [SliceStructureAnalyzer.DiagnosticId, CommandResponseAnalyzer.DiagnosticId, QueryHandlerTrackingAnalyzer.DiagnosticId, ExternalEffectAnalyzer.DiagnosticId];
 
     private static readonly ImmutableArray<string> RequestContracts = [ContractKeys.Command, ContractKeys.Query];
 

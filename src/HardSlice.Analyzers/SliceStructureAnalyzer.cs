@@ -12,7 +12,8 @@ namespace HardSlice.Analyzers;
 // HS004: a slice '<AssemblyName>.Features.<Module>.<Slice>' has exactly one entry. Either one request named after it,
 // '<Slice>Command' or '<Slice>Query', its handler '<Slice>Handler' and its static endpoint '<Slice>Endpoint', the validator
 // of its request, if any, being '<Slice>Validator'; or, for a reaction slice, one domain event handler '<Slice>Handler'
-// that handles one event, without request nor endpoint. No request, handler or request validator lives outside a slice,
+// that handles one event, without request nor endpoint, and for an effect slice, one after-commit handler, declared by the
+// optional contract 'afterCommitHandler', in the same way. No request, handler or request validator lives outside a slice,
 // and the folder 'Features/<Module>/<Slice>/' of the project and the namespace of the slice hold the same types. Requests
 // and handlers are recognized by the contracts of hardslice.json, validators by IValidator<T> of FluentValidation. A handler
 // or a validator of another slice is left to HS016. A system command, declared by the optional contract 'systemCommand', is
@@ -33,6 +34,10 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
     private const string OutsideRule = "A request, its handler and its validator belong to the slice of their use case.";
 
     private const string OutsideReactionRule = "A domain event handler belongs to a reaction slice of its own.";
+
+    private const string EffectRule = "An effect slice holds one after-commit handler named after it, and no request nor endpoint.";
+
+    private const string OutsideEffectRule = "An after-commit handler belongs to an effect slice of its own.";
 
     private const string FolderRule = "The folder and the namespace of a slice hold the same types.";
 
@@ -167,8 +172,8 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
                     Report(
                         context,
                         files.FirstLocation(eventHandler),
-                        $"slice '{slice}' declares domain event handler '{eventHandler.Name}' besides request '{request.Name}'",
-                        ReactionRule,
+                        $"slice '{slice}' declares {messaging.Role(eventHandler)} '{eventHandler.Name}' besides request '{request.Name}'",
+                        messaging.IsAfterCommitHandler(eventHandler) ? EffectRule : ReactionRule,
                         ReactionFix(messaging, eventHandler, module));
                 }
 
@@ -302,8 +307,8 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
                 Report(
                     context,
                     location,
-                    $"domain event handler '{type.Name}' of {messaging.DescribeEvents(type)} is declared in {where}, outside any slice",
-                    OutsideReactionRule,
+                    $"{messaging.Role(type)} '{type.Name}' of {messaging.DescribeEvents(type)} is declared in {where}, outside any slice",
+                    messaging.IsAfterCommitHandler(type) ? OutsideEffectRule : OutsideReactionRule,
                     ReactionFix(messaging, type, path?.FirstOrDefault(), assemblyName));
             }
 
@@ -434,8 +439,8 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
             ?.OriginalDefinition;
     }
 
-    // A slice without request whose entry is a domain event handler: one handler named after the slice, for one event,
-    // and no endpoint. Validators and other types are free, as in any slice.
+    // A slice without request whose entry is a domain event handler, or an after-commit handler for an effect slice: one handler
+    // named after the slice, for one event, and no endpoint. Validators and other types are free, as in any slice.
     private static void AnalyzeReaction(
         SymbolAnalysisContext context,
         Messaging messaging,
@@ -448,27 +453,41 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
     {
         var expected = sliceName + "Handler";
         var handler = eventHandlers.FirstOrDefault(candidate => candidate.Name == expected) ?? eventHandlers[0];
+        var effect = messaging.IsAfterCommitHandler(handler);
+        var rule = effect ? EffectRule : ReactionRule;
         if (handler.Name != expected)
-            Report(context, files.FirstLocation(handler), $"slice '{slice}' declares '{handler.Name}'", ReactionRule, $"rename the domain event handler to '{expected}'");
+            Report(context, files.FirstLocation(handler), $"slice '{slice}' declares '{handler.Name}'", rule, $"rename the {messaging.Role(handler)} to '{expected}'");
 
         foreach (var extra in eventHandlers.Where(candidate => !SymbolEqualityComparer.Default.Equals(candidate, handler)))
         {
-            Report(
-                context,
-                files.FirstLocation(extra),
-                $"slice '{slice}' declares a second domain event handler, '{extra.Name}', besides '{handler.Name}'",
-                ReactionRule,
-                ReactionFix(messaging, extra, module));
+            var fault = messaging.Role(extra) == messaging.Role(handler)
+                ? $"slice '{slice}' declares a second {messaging.Role(extra)}, '{extra.Name}', besides '{handler.Name}'"
+                : $"slice '{slice}' declares {messaging.Role(extra)} '{extra.Name}' besides {messaging.Role(handler)} '{handler.Name}'";
+            Report(context, files.FirstLocation(extra), fault, rule, ReactionFix(messaging, extra, module));
         }
 
-        foreach (var eventHandler in eventHandlers.Where(candidate => messaging.HandledEventCount(candidate) > 1))
+        // Inside the transaction and after its commit at once: two entries, which never share a slice.
+        foreach (var both in eventHandlers.Where(candidate => messaging.IsBothHandlers(candidate)))
+        {
+            Report(
+                context,
+                files.FirstLocation(both),
+                $"'{both.Name}' of slice '{slice}' is both a domain event handler and an after-commit handler",
+                rule,
+                "keep one contract in this handler: what changes state inside the transaction stays in a reaction slice, "
+                    + "and the external effect after the commit goes to an effect slice of its own");
+        }
+
+        foreach (var eventHandler in eventHandlers.Where(candidate => messaging.HandledEventCount(candidate) > 1 && !messaging.IsBothHandlers(candidate)))
         {
             Report(
                 context,
                 files.FirstLocation(eventHandler),
-                $"domain event handler '{eventHandler.Name}' of slice '{slice}' handles {messaging.DescribeEvents(eventHandler)}",
-                ReactionRule,
-                "keep one event in this handler and react to each other event in a reaction slice of its own");
+                $"{messaging.Role(eventHandler)} '{eventHandler.Name}' of slice '{slice}' handles {messaging.DescribeEvents(eventHandler)}",
+                rule,
+                messaging.IsAfterCommitHandler(eventHandler)
+                    ? "keep one event in this handler and produce the effect of each other event in an effect slice of its own"
+                    : "keep one event in this handler and react to each other event in a reaction slice of its own");
         }
 
         foreach (var endpoint in checkedTypes.Where(type => type.Name.EndsWith("Endpoint", StringComparison.Ordinal)))
@@ -476,16 +495,19 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
             Report(
                 context,
                 files.FirstLocation(endpoint),
-                $"reaction slice '{slice}' declares endpoint '{endpoint.Name}'",
-                ReactionRule,
-                $"remove '{endpoint.Name}' and its call from '{module}Module': a domain event triggers the reaction; an HTTP entry point is a command slice of its own");
+                effect ? $"effect slice '{slice}' declares endpoint '{endpoint.Name}'" : $"reaction slice '{slice}' declares endpoint '{endpoint.Name}'",
+                rule,
+                effect
+                    ? $"remove '{endpoint.Name}' and its call from '{module}Module': the commit of the command that raised the event triggers the effect; an HTTP entry point is a command slice of its own"
+                    : $"remove '{endpoint.Name}' and its call from '{module}Module': a domain event triggers the reaction; an HTTP entry point is a command slice of its own");
         }
     }
 
     // Into a reaction slice of its own: the one its name gives, 'AuditBookingConfirmed' for 'AuditBookingConfirmedHandler',
-    // or one named after what it does, such as 'NotifyOnBookingConfirmed'.
+    // or one named after what it does, such as 'NotifyOnBookingConfirmed'. An after-commit handler goes to an effect slice.
     private static string ReactionFix(Messaging messaging, INamedTypeSymbol eventHandler, string? module, string? assemblyName = null)
     {
+        var kind = messaging.IsAfterCommitHandler(eventHandler) ? "an effect slice" : "a reaction slice";
         module ??= "<Module>";
         var named = eventHandler.Name.Length > "Handler".Length && eventHandler.Name.EndsWith("Handler", StringComparison.Ordinal);
         var reaction = named
@@ -495,8 +517,8 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
             ? $"'{FeaturesFolder}/{module}/{reaction}/'"
             : $"'{module}/{reaction}': folder '{FeaturesFolder}/{module}/{reaction}/', namespace '{assemblyName}.{FeaturesFolder}.{module}.{reaction}'";
         return named
-            ? $"move '{eventHandler.Name}' into a reaction slice of its own, {where}"
-            : $"move '{eventHandler.Name}' into a reaction slice of its own, named after what it does, such as {where}, renamed '<Reaction>Handler'";
+            ? $"move '{eventHandler.Name}' into {kind} of its own, {where}"
+            : $"move '{eventHandler.Name}' into {kind} of its own, named after what it does, such as {where}, renamed '<Reaction>Handler'";
     }
 
     private static string MoveFix(string? module, string useCase, string name, string expectedName, string? assemblyName, string? companions)
@@ -524,7 +546,10 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
 
         return $"declare the command '{sliceName}Command', which implements '{messaging.Command.ToDisplayString(DisplayFormat)}', "
             + $"or the query '{sliceName}Query', which implements '{messaging.Query.ToDisplayString(DisplayFormat)}', "
-            + $"or, for a reaction to a domain event, the handler '{sliceName}Handler', which implements '{messaging.EventHandler.ToDisplayString(DisplayFormat)}'; "
+            + $"or, for a reaction to a domain event, the handler '{sliceName}Handler', which implements '{messaging.EventHandler.ToDisplayString(DisplayFormat)}'"
+            + (messaging.AfterCommitHandler is { } afterCommit
+                ? $", or '{afterCommit.ToDisplayString(DisplayFormat)}' for an external effect after the commit; "
+                : "; ")
             + $"types the slices of the module share belong to namespace '{assemblyName}.{FeaturesFolder}.{module}'";
     }
 
@@ -589,6 +614,7 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
             Query = query;
             _handler = handler;
             EventHandler = eventHandler;
+            AfterCommitHandler = model.Contract(ContractKeys.AfterCommitHandler);
             _validator = validator;
             // Without the token of the compilation start: the IDE reuses this start for analyses canceled by their own token,
             // and a Lazy would keep the exception of a canceled evaluation for the whole compilation.
@@ -607,6 +633,9 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
         public INamedTypeSymbol? Validator => _validator;
 
         public INamedTypeSymbol EventHandler { get; }
+
+        // The optional contract of the handlers called after the commit of the command that raised their event.
+        public INamedTypeSymbol? AfterCommitHandler { get; }
 
         public static Messaging? Create(DomainModel model, Compilation compilation) =>
             model.Contract(ContractKeys.Command) is { } command
@@ -640,19 +669,33 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
 
         public bool HasHandler(INamedTypeSymbol request) => _handledRequests.Value.Contains(request.OriginalDefinition);
 
-        // A concrete class that implements the domainEventHandler contract, for an event or a type parameter.
+        // A concrete class that implements the domainEventHandler contract, or the afterCommitHandler contract, for an event or a
+        // type parameter: the entry of a reaction slice, or of an effect slice.
         public bool IsEventHandler(INamedTypeSymbol type) =>
-            type is { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false } && _model.IsDomainEventHandler(type);
+            type is { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false }
+            && (_model.IsDomainEventHandler(type) || _model.IsAfterCommitHandler(type));
 
-        public int HandledEventCount(INamedTypeSymbol type) => DomainModel.Implementations(type, EventHandler).Count();
+        // An after-commit handler, and not a domain event handler: the entry of an effect slice.
+        public bool IsAfterCommitHandler(INamedTypeSymbol type) => _model.IsAfterCommitHandler(type) && !_model.IsDomainEventHandler(type);
 
-        // The events a concrete domain event handler handles, by their definition.
-        public ImmutableArray<INamedTypeSymbol> HandledEvents(INamedTypeSymbol type) => Arguments(type, EventHandler, domainEvent => true);
+        public bool IsBothHandlers(INamedTypeSymbol type) => _model.IsAfterCommitHandler(type) && _model.IsDomainEventHandler(type);
+
+        // "domain event handler" or "after-commit handler".
+        public string Role(INamedTypeSymbol type) => IsAfterCommitHandler(type) ? "after-commit handler" : "domain event handler";
+
+        public int HandledEventCount(INamedTypeSymbol type) => EventImplementations(type).Count();
+
+        // The events a concrete domain event handler or after-commit handler handles, by their definition.
+        public ImmutableArray<INamedTypeSymbol> HandledEvents(INamedTypeSymbol type) =>
+            Arguments(type, EventHandler, domainEvent => true)
+                .Concat(AfterCommitHandler is null ? Enumerable.Empty<INamedTypeSymbol>() : Arguments(type, AfterCommitHandler, domainEvent => true))
+                .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+                .ToImmutableArray();
 
         // "'BookingConfirmed'", or "2 events, 'BookingConfirmed' and 'BookingCancelled'".
         public string DescribeEvents(INamedTypeSymbol type)
         {
-            var names = DomainModel.Implementations(type, EventHandler)
+            var names = EventImplementations(type)
                 .Select(implementation => $"'{implementation.TypeArguments[0].ToDisplayString(DisplayFormat)}'")
                 .Distinct()
                 .ToArray();
@@ -663,6 +706,10 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
                 _ => $"{names.Length} events, {string.Join(", ", names.Take(names.Length - 1))} and {names[names.Length - 1]}"
             };
         }
+
+        private IEnumerable<INamedTypeSymbol> EventImplementations(INamedTypeSymbol type) =>
+            DomainModel.Implementations(type, EventHandler)
+                .Concat(AfterCommitHandler is null ? Enumerable.Empty<INamedTypeSymbol>() : DomainModel.Implementations(type, AfterCommitHandler));
 
         // 'IRequestHandler<ArchiveBookingCommand, bool>'.
         public string HandlerContract(INamedTypeSymbol request)

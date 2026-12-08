@@ -25,6 +25,7 @@ public sealed class AnalysisModeTests
         ("HS015", "none", "error", "error"),
         ("HS016", "error", "error", "error"),
         ("HS019", "none", "none", "suggestion"),
+        ("HS020", "none", "error", "error"),
         ("HS900", "error", "error", "error"),
         ("HS901", "error", "error", "error"),
         ("HS902", "error", "error", "error")
@@ -107,6 +108,7 @@ public sealed class AnalysisModeTests
         ["HS015"] = ([("Features/Bookings/ListBookings/ListBookings.cs", SliceEndpointOutsideItsGroup)], Configuration),
         ["HS016"] = (CrossSliceReference(), Configuration),
         ["HS019"] = ([("Domain/Bookings/Events/ConfirmBooking.cs", EventNamedAsACommand)], Configuration),
+        ["HS020"] = ([("Features/Bookings/ConfirmBooking/ConfirmBooking.cs", CommandHandlerThatSendsAnEmail)], Configuration),
         ["HS900"] = ([], null),
         ["HS901"] = ([AmbiguousType()], Configuration),
         ["HS902"] = ([("Features/Rooms/RoomConfiguration.cs", UnclassifiedEntity)], Configuration)
@@ -262,6 +264,25 @@ public sealed class AnalysisModeTests
             {
                 public static int Count(Task<int> count) => count.Result;
             }
+        }
+        """;
+
+    // A complete slice whose command handler receives an SMTP client: an e-mail inside the transaction of the command.
+    private const string CommandHandlerThatSendsAnEmail =
+        """
+        using System.Net.Mail;
+        using MyApp.Shared.Messaging;
+
+        namespace MyApp.Features.Bookings.ConfirmBooking
+        {
+            public sealed record ConfirmBookingCommand : ICommand<bool>;
+
+            internal sealed class ConfirmBookingHandler(SmtpClient smtp) : IRequestHandler<ConfirmBookingCommand, bool>
+            {
+                public string Host => smtp.Host ?? "";
+            }
+
+            internal static class ConfirmBookingEndpoint;
         }
         """;
 

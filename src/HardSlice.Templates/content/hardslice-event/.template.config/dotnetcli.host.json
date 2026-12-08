@@ -12,6 +12,10 @@
     "ReactionOnly": {
       "longName": "reaction-only",
       "shortName": ""
+    },
+    "AfterCommit": {
+      "longName": "after-commit",
+      "shortName": ""
     }
   }
 }

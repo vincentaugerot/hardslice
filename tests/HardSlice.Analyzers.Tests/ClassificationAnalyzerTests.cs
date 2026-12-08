@@ -499,7 +499,7 @@ public sealed class ClassificationAnalyzerTests
         diagnostic.Location.ShouldBe(Location.None);
         diagnostic.GetMessage().ShouldBe(
             "hardslice.json was not found in '/solution/src/MyApp' or above it. "
-            + "The contracts of hardslice.json classify the types checked by HS004, HS005, HS006, HS007, HS008, HS009, HS010, HS901 and HS902. "
+            + "The contracts of hardslice.json classify the types checked by HS004, HS005, HS006, HS007, HS008, HS009, HS010, HS020, HS901 and HS902. "
             + "Fix: restore hardslice.json at the solution root from version control. Skill: fix-architecture-violation. Doc: 'docs/rules/HS900.md'.");
     }
 
@@ -717,7 +717,7 @@ public sealed class ClassificationAnalyzerTests
         (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldBeEmpty();
     }
 
-    // Only HS004 to HS006 need the handler contract: HS900 stays silent while they are off.
+    // Only HS004 to HS006 and HS020 need the handler contract: HS900 stays silent while they are off.
     [Fact]
     public async Task Does_not_report_a_contract_no_active_rule_needs()
     {
@@ -726,14 +726,14 @@ public sealed class ClassificationAnalyzerTests
         var application = CompileApplication(CompileDomain().ToMetadataReference());
 
         (await AnalyzeAllAsync(
-                WithSeverities(application, ("HS004", ReportDiagnostic.Suppress), ("HS005", ReportDiagnostic.Suppress), ("HS006", ReportDiagnostic.Suppress)),
+                WithSeverities(application, ("HS004", ReportDiagnostic.Suppress), ("HS005", ReportDiagnostic.Suppress), ("HS006", ReportDiagnostic.Suppress), ("HS020", ReportDiagnostic.Suppress)),
                 configuration))
             .ShouldBeEmpty();
         (await AnalyzeAllAsync(application, configuration)).ShouldHaveSingleItem().GetMessage().ShouldStartWith(
-            "hardslice.json declares no contract 'contracts.requestHandler'. The contracts of hardslice.json classify the types checked by HS004, HS005 and HS006. ");
+            "hardslice.json declares no contract 'contracts.requestHandler'. The contracts of hardslice.json classify the types checked by HS004, HS005, HS006 and HS020. ");
     }
 
-    // Only HS004 needs the domain event handler contract, to recognize reaction slices.
+    // Only HS004, to recognize reaction slices, and HS020, to check their handlers, need the domain event handler contract.
     [Fact]
     public async Task Reports_a_missing_domain_event_handler_contract_while_HS004_is_active()
     {
@@ -741,9 +741,9 @@ public sealed class ClassificationAnalyzerTests
         configuration.ShouldNotContain("domainEventHandler");
         var application = CompileApplication(CompileDomain().ToMetadataReference());
 
-        (await AnalyzeAllAsync(WithSeverities(application, ("HS004", ReportDiagnostic.Suppress)), configuration)).ShouldBeEmpty();
+        (await AnalyzeAllAsync(WithSeverities(application, ("HS004", ReportDiagnostic.Suppress), ("HS020", ReportDiagnostic.Suppress)), configuration)).ShouldBeEmpty();
         (await AnalyzeAllAsync(application, configuration)).ShouldHaveSingleItem().GetMessage().ShouldBe(
-            "hardslice.json declares no contract 'contracts.domainEventHandler'. The contracts of hardslice.json classify the types checked by HS004. "
+            "hardslice.json declares no contract 'contracts.domainEventHandler'. The contracts of hardslice.json classify the types checked by HS004 and HS020. "
             + "Fix: restore hardslice.json from version control; it declares \"domainEventHandler\": \"MyApp.Shared.Messaging.IDomainEventHandler`1, MyApp\". "
             + "Skill: fix-architecture-violation. Doc: 'docs/rules/HS900.md'.");
     }
@@ -763,6 +763,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS008", ReportDiagnostic.Suppress),
                     ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
+                    ("HS020", ReportDiagnostic.Suppress),
                     ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
@@ -777,6 +778,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS008", ReportDiagnostic.Suppress),
                     ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
+                    ("HS020", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
             .ShouldHaveSingleItem().GetMessage().ShouldContain("checked by HS901.");
@@ -789,6 +791,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS007", ReportDiagnostic.Suppress),
                     ("HS008", ReportDiagnostic.Suppress),
                     ("HS009", ReportDiagnostic.Suppress),
+                    ("HS020", ReportDiagnostic.Suppress),
                     ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
@@ -802,6 +805,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS008", ReportDiagnostic.Suppress),
                     ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
+                    ("HS020", ReportDiagnostic.Suppress),
                     ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
@@ -815,6 +819,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS008", ReportDiagnostic.Suppress),
                     ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
+                    ("HS020", ReportDiagnostic.Suppress),
                     ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
@@ -828,6 +833,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS008", ReportDiagnostic.Suppress),
                     ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
+                    ("HS020", ReportDiagnostic.Suppress),
                     ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
@@ -841,6 +847,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS008", ReportDiagnostic.Suppress),
                     ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
+                    ("HS020", ReportDiagnostic.Suppress),
                     ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
@@ -854,6 +861,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS007", ReportDiagnostic.Suppress),
                     ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
+                    ("HS020", ReportDiagnostic.Suppress),
                     ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
@@ -867,6 +875,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS007", ReportDiagnostic.Suppress),
                     ("HS008", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
+                    ("HS020", ReportDiagnostic.Suppress),
                     ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
@@ -882,6 +891,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS008", ReportDiagnostic.Suppress),
                     ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
+                    ("HS020", ReportDiagnostic.Suppress),
                     ("HS019", ReportDiagnostic.Info),
                     ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),

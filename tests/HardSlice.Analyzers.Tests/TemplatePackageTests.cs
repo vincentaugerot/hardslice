@@ -2158,10 +2158,12 @@ public sealed class TemplatePackageTests
     public void Event_item_template_declares_a_record_and_a_reaction_that_stays_in_the_transaction()
     {
         var root = EventTemplateRoot(FindRepositoryRoot());
-        var domainEvent = File.ReadAllLines(Path.Combine(root, "src", "MyApp.Domain", "ModuleName", "Events", "EventName.cs"));
-        var reaction = File.ReadAllLines(Path.Combine(root, "src", "MyApp", "Features", "ReactionModule", "ReactionSlice", "ReactionSlice.cs"));
-        var test = File.ReadAllText(
-            Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ReactionModule", "ReactionSlice", "ReactionSliceTests.cs"));
+        var domainEvent = AfterCommitBranch(File.ReadAllText(Path.Combine(root, "src", "MyApp.Domain", "ModuleName", "Events", "EventName.cs")), afterCommit: false)
+            .Split('\n');
+        var reaction = AfterCommitBranch(
+            File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ReactionModule", "ReactionSlice", "ReactionSlice.cs")), afterCommit: false).Split('\n');
+        var test = AfterCommitBranch(File.ReadAllText(
+            Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ReactionModule", "ReactionSlice", "ReactionSliceTests.cs")), afterCommit: false);
 
         domainEvent.ShouldContain("namespace MyApp.Domain.ModuleName.Events;");
         domainEvent.ShouldContain("public sealed record EventName(Guid Id) : IDomainEvent;");
@@ -2174,6 +2176,124 @@ public sealed class TemplatePackageTests
         test.ShouldContain("Assert.Fail(\"TODO(hardslice): ");
     }
 
+    // PB-143: with --after-commit, the event carries its stable name, the slice holds an after-commit handler alone (HS004),
+    // internal (HS016), and its test replaces the port with a fake, sends the command, publishes the outbox, and reads the event
+    // back from its message. Without --reaction, --after-commit is refused.
+    [Fact]
+    public void Event_item_template_generates_with_after_commit_an_effect_slice_and_its_test_and_refuses_it_without_a_reaction()
+    {
+        var root = EventTemplateRoot(FindRepositoryRoot());
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        using var host = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "dotnetcli.host.json")));
+        var config = template.RootElement;
+        var domainEvent = AfterCommitBranch(File.ReadAllText(Path.Combine(root, "src", "MyApp.Domain", "ModuleName", "Events", "EventName.cs")), afterCommit: true);
+        var effect = AfterCommitBranch(
+            File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ReactionModule", "ReactionSlice", "ReactionSlice.cs")), afterCommit: true);
+        var test = AfterCommitBranch(File.ReadAllText(
+            Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ReactionModule", "ReactionSlice", "ReactionSliceTests.cs")), afterCommit: true);
+
+        host.RootElement.GetProperty("symbolInfo").GetProperty("AfterCommit").GetProperty("longName").GetString().ShouldBe("after-commit");
+        var symbols = config.GetProperty("symbols");
+        symbols.GetProperty("AfterCommit").GetProperty("datatype").GetString().ShouldBe("bool");
+        symbols.GetProperty("AfterCommit").GetProperty("defaultValue").GetString().ShouldBe("false");
+        symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("(HasReaction || !AfterCommit)");
+        symbols.GetProperty("EventStableName").GetProperty("replaces").GetString().ShouldBe("EventStableName");
+        symbols.GetProperty("HandlerStableName").GetProperty("replaces").GetString().ShouldBe("HandlerStableName");
+        foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
+            File.ReadAllText(file).ShouldNotContain("DomainEventName", customMessage: file);
+        // members.member-invited and members.send-invitation, once the casing generator lowers them.
+        var inputs = new Dictionary<string, string> { ["name"] = "MemberInvited", ["Module"] = "MeetingRooms", ["Reaction"] = "Members/SendInvitation" };
+        Evaluated(symbols, "EventStableWords", inputs).ShouldBe("Meeting-Rooms.Member-Invited");
+        Evaluated(symbols, "HandlerStableWords", inputs).ShouldBe("Members.Send-Invitation");
+        // The sourceName EventName would rewrite DomainEventName and AfterCommitRegistration.EventName: generated symbols write them.
+        // Their fileRename lets applyFileRenamesToManualInstructions write them in the printed lines too, which replaces alone does not.
+        Evaluated(symbols, "StableNameAttribute", inputs).ShouldBe("DomainEventName");
+        Evaluated(symbols, "StableNameOfEvent", inputs).ShouldBe("EventName");
+        foreach (var symbol in new[] { "StableNameAttribute", "StableNameOfEvent", "EventStableName", "HandlerStableName" })
+            symbols.GetProperty(symbol).GetProperty("fileRename").GetString().ShouldBe(symbols.GetProperty(symbol).GetProperty("replaces").GetString());
+        foreach (var stable in new[] { ("EventStableName", "EventStableWords"), ("HandlerStableName", "HandlerStableWords") })
+        {
+            symbols.GetProperty(stable.Item1).GetProperty("generator").GetString().ShouldBe("casing");
+            symbols.GetProperty(stable.Item1).GetProperty("parameters").GetProperty("source").GetString().ShouldBe(stable.Item2);
+            symbols.GetProperty(stable.Item1).GetProperty("parameters").GetProperty("toLower").GetBoolean().ShouldBeTrue();
+        }
+
+        domainEvent.ShouldContain("[DomainStableNameAttribute(\"EventStableName\")]\npublic sealed record EventName(Guid Id) : IDomainEvent;");
+        AfterCommitBranch(File.ReadAllText(Path.Combine(root, "src", "MyApp.Domain", "ModuleName", "Events", "EventName.cs")), afterCommit: false)
+            .ShouldNotContain("DomainStableNameAttribute");
+        effect.ShouldContain("internal sealed class ReactionSliceHandler : IAfterCommitHandler<EventName>");
+        effect.ShouldContain("public Task Handle(EventName domainEvent, OutboxDelivery delivery, CancellationToken cancellationToken) =>");
+        effect.Split('\n').Count(line => Regex.IsMatch(line, @"^(public|internal) ")).ShouldBe(1);
+        effect.ShouldNotContain("IDomainEventHandler");
+        effect.ShouldNotContain("IMediator ");
+        effect.ShouldContain("TODO(hardslice): implement ReactionSliceHandler: inject the port of the effect");
+        test.ShouldContain("ReplaceThePortOfTheEffect(services, effects)");
+        test.ShouldContain("effects.Calls.ShouldBeEmpty(\"ReactionSliceHandler produced its effect before the publication of the outbox.\");");
+        test.ShouldContain("await app.PublishOutboxAsync(TestContext.Current.CancellationToken)");
+        test.ShouldContain("effect.Key.ShouldBe(published.Id, ");
+        test.ShouldContain("published.HandlerName.ShouldBe(\"HandlerStableName\");");
+        test.ShouldContain("registration.Read(registration.Write(domainEvent)).ShouldBe(domainEvent);");
+        test.ShouldContain("Assert.Fail(\"TODO(hardslice): assert what the effect carries");
+        test.ShouldNotContain("IDomainEventHandler");
+
+        var postActions = config.GetProperty("postActions").EnumerateArray().ToArray();
+        var refusal = postActions.Single(action => action.GetProperty("id").GetString() == "refuseAfterCommitWithoutReaction");
+        refusal.GetProperty("condition").GetString().ShouldBe("(AfterCommit && !HasReaction)");
+        refusal.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!.ShouldStartWith("error: --after-commit makes the slice of --reaction an effect slice");
+        var instructions = postActions.Last().GetProperty("manualInstructions").EnumerateArray()
+            .Where(instruction => instruction.GetProperty("condition").GetString()!.Contains("&& AfterCommit)", StringComparison.Ordinal))
+            .Select(instruction => instruction.GetProperty("text").GetString()!)
+            .ToArray();
+        instructions.Length.ShouldBe(2);
+        instructions.ShouldAllBe(text => text.Contains("\n            .AddAfterCommitHandler<EventName, ReactionSliceHandler>(\"HandlerStableName\")\n", StringComparison.Ordinal));
+        instructions[0].ShouldContain("\n[DomainStableNameAttribute(\"EventStableName\")]\n");
+        postActions.Last().GetProperty("manualInstructions").EnumerateArray()
+            .Where(instruction => !instruction.GetProperty("condition").GetString()!.Contains("AfterCommit", StringComparison.Ordinal))
+            .ShouldAllBe(instruction => instruction.GetProperty("condition").GetString() == "(!HasReaction)");
+    }
+
+    // The branch of a file of hardslice-event with or without --after-commit: the lines of the other branch of each '#if (AfterCommit)'
+    // are dropped, the other directives are kept.
+    private static string AfterCommitBranch(string source, bool afterCommit)
+    {
+        var kept = new List<string>();
+        var depth = 0;
+        int? branchDepth = null;
+        var inAfterCommit = false;
+        foreach (var line in source.Split('\n'))
+        {
+            var directive = line.Trim();
+            if (directive == "#if (AfterCommit)" && branchDepth is null)
+            {
+                depth++;
+                branchDepth = depth;
+                inAfterCommit = true;
+                continue;
+            }
+
+            if (directive.StartsWith("#if ", StringComparison.Ordinal))
+                depth++;
+            else if (directive == "#else" && depth == branchDepth)
+            {
+                inAfterCommit = false;
+                continue;
+            }
+            else if (directive == "#endif")
+            {
+                if (depth-- == branchDepth)
+                {
+                    branchDepth = null;
+                    continue;
+                }
+            }
+
+            if (branchDepth is null || inAfterCommit == afterCommit)
+                kept.Add(line);
+        }
+
+        return string.Join('\n', kept);
+    }
+
     // Every refusal fails the generation, after excluding every file, and says that nothing was created. A name that is not a past
     // fact only warns: HS019 is a suggestion. The last action prints the registration of the reaction, or how to raise the event.
     [Fact]
@@ -2184,7 +2304,7 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(10);
+        refusals.Length.ShouldBe(11);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
@@ -3570,12 +3690,15 @@ public sealed class TemplatePackageTests
         agents.ShouldContain("A command without parameters, an empty record, has none: never an empty validator;");
         agents.ShouldContain("A command handler may read from outside, such as a download or a file, through services its module registers, such as `IHttpClientFactory`");
         agents.ShouldContain("An effect it has outside survives a rollback, so it must stay harmless then");
-        agents.ShouldContain("has no mechanism in this solution yet: tell the user instead of writing it.");
+        // PB-143: an effect that a rollback must cancel is produced after the commit, by an after-commit handler.
+        agents.ShouldContain("never happens in a command, a query or a reaction (HS020): the aggregate raises a domain event, and an after-commit handler produces the effect once the command has committed (`add-domain-event`).");
+        agents.ShouldNotContain("has no mechanism in this solution yet");
         addSlice.ShouldContain("- command without parameters, such as an import that reads its source from the configuration: generated with `--parameters none`, it is an empty record");
         addSlice.ShouldNotContain("delete the validator");
         addSlice.ShouldContain("A command without parameters has no invalid request: its integration tests assert its success, and a failure of the domain");
         addSlice.ShouldContain("- command that reads from outside, such as a download or a file: the handler injects what it needs, registered in `Add<Module>Module`");
-        addSlice.ShouldContain("has no mechanism in this solution yet: stop and tell the user instead of writing it");
+        addSlice.ShouldContain("is never produced by the command: its aggregate raises a domain event, and an after-commit handler produces the effect once the command has committed, as [An external effect after the commit](../add-domain-event/SKILL.md#an-external-effect-after-the-commit)");
+        addSlice.ShouldNotContain("has no mechanism in this solution yet: stop and tell the user instead of writing it;");
     }
 
     // PB-072: a command may save a root early to write its children in bulk after it, through the connection and the transaction of

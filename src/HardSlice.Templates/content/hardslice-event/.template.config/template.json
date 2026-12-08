@@ -9,7 +9,7 @@
   ],
   "identity": "HardSlice.Templates.Event",
   "name": "HardSlice domain event",
-  "description": "A domain event of a module of a hardslice-api solution and, with --reaction, the reaction slice that handles it with its integration tests. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
+  "description": "A domain event of a module of a hardslice-api solution and, with --reaction, the reaction slice that handles it with its integration tests, or with --after-commit too, the effect slice that produces its external effect after the commit of its command. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
   "shortName": "hardslice-event",
   "sourceName": "EventName",
   "preferNameDirectory": false,
@@ -38,6 +38,12 @@
       "datatype": "bool",
       "defaultValue": "false",
       "description": "Creates the reaction slice of --reaction alone, for an event that already exists: the event is left as it is."
+    },
+    "AfterCommit": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "Makes the slice of --reaction an effect slice: an after-commit handler, which the outbox calls once the command that raised the event has committed, to produce an external effect, such as an e-mail, with its integration tests. The event gets its stable name."
     },
     "AppName": {
       "type": "bind",
@@ -111,6 +117,148 @@
       },
       "replaces": "ReactionSlice",
       "fileRename": "ReactionSlice"
+    },
+    "EventWords": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "name",
+        "steps": [
+          {
+            "regex": "(?<=[a-z0-9])([A-Z])",
+            "replacement": "-$1"
+          }
+        ]
+      }
+    },
+    "ModuleWords": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "Module",
+        "steps": [
+          {
+            "regex": "(?<=[a-z0-9])([A-Z])",
+            "replacement": "-$1"
+          }
+        ]
+      }
+    },
+    "EventStableWords": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "ModuleWords"
+          },
+          {
+            "type": "const",
+            "value": "."
+          },
+          {
+            "type": "ref",
+            "value": "EventWords"
+          }
+        ]
+      }
+    },
+    "EventStableName": {
+      "type": "generated",
+      "generator": "casing",
+      "parameters": {
+        "source": "EventStableWords",
+        "toLower": true
+      },
+      "replaces": "EventStableName",
+      "fileRename": "EventStableName"
+    },
+    "StableNameAttribute": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "Module",
+        "steps": [
+          {
+            "regex": "^.*$",
+            "replacement": "DomainEventName"
+          }
+        ]
+      },
+      "replaces": "DomainStableNameAttribute",
+      "fileRename": "DomainStableNameAttribute"
+    },
+    "StableNameOfEvent": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "Module",
+        "steps": [
+          {
+            "regex": "^.*$",
+            "replacement": "EventName"
+          }
+        ]
+      },
+      "replaces": "StableNameOfEvent",
+      "fileRename": "StableNameOfEvent"
+    },
+    "ReactionModuleWords": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "ReactionModuleName",
+        "steps": [
+          {
+            "regex": "(?<=[a-z0-9])([A-Z])",
+            "replacement": "-$1"
+          }
+        ]
+      }
+    },
+    "ReactionSliceWords": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "ReactionSliceName",
+        "steps": [
+          {
+            "regex": "(?<=[a-z0-9])([A-Z])",
+            "replacement": "-$1"
+          }
+        ]
+      }
+    },
+    "HandlerStableWords": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "ReactionModuleWords"
+          },
+          {
+            "type": "const",
+            "value": "."
+          },
+          {
+            "type": "ref",
+            "value": "ReactionSliceWords"
+          }
+        ]
+      }
+    },
+    "HandlerStableName": {
+      "type": "generated",
+      "generator": "casing",
+      "parameters": {
+        "source": "HandlerStableWords",
+        "toLower": true
+      },
+      "replaces": "HandlerStableName",
+      "fileRename": "HandlerStableName"
     },
     "AppIsKnown": {
       "type": "generated",
@@ -272,7 +420,7 @@
     },
     "Accepted": {
       "type": "computed",
-      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && ModuleIsPascalCase && ModuleExists && ReactionIsAccepted && (HasReaction || !ReactionOnly))"
+      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && ModuleIsPascalCase && ModuleExists && ReactionIsAccepted && (HasReaction || !ReactionOnly) && (HasReaction || !AfterCommit))"
     }
   },
   "sources": [
@@ -490,6 +638,25 @@
       "continueOnError": false
     },
     {
+      "id": "refuseAfterCommitWithoutReaction",
+      "condition": "(AfterCommit && !HasReaction)",
+      "description": "Refuses --after-commit without the effect slice to create.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-event.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --after-commit makes the slice of --reaction an effect slice, which produces the external effect of the event after the commit of its command: pass it with --reaction <Module>/<Slice>, the slice named after its effect, such as --reaction ModuleName/SendEventName. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
       "id": "warnNotPastFact",
       "condition": "(Accepted && !NameIsPastFact && !ReactionOnly)",
       "description": "Warns about a name that HS019 does not read as a past fact.",
@@ -514,12 +681,20 @@
           "text": "Raise EventName from the aggregate of module ModuleName that records the fact:\n1. Replace the Id of src/MyApp.Domain/ModuleName/Events/EventName.cs with the values of the fact, such as the identifier of the aggregate.\n2. In the method of the aggregate where the fact happens, add the event to its private list of events:\n_domainEvents.Add(new EventName(...));\nThe pipeline publishes it, inside the transaction of the command, to every IDomainEventHandler<EventName> that a module registers. To generate a reaction slice with its test later, run the template again with --reaction <Module>/<Slice> --reaction-only, which leaves the event as it is. Never pass --force: it would rewrite the event."
         },
         {
-          "condition": "(HasReaction && ReactionOnly)",
+          "condition": "(HasReaction && ReactionOnly && !AfterCommit)",
           "text": "Register the reaction in src/MyApp/Features/ReactionModule/ReactionModuleModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Domain.ModuleName.Events;\nusing MyApp.Features.ReactionModule.ReactionSlice;\nusing MyApp.Shared.Messaging;\n2. In AddReactionModuleModule, register the handler by its contract:\n            .AddScoped<IDomainEventHandler<EventName>, ReactionSliceHandler>()\nThe event src/MyApp.Domain/ModuleName/Events/EventName.cs was left as it is: the reaction does not build until it exists. The pipeline publishes it to ReactionSliceHandler inside the transaction of the command. Complete the reaction and its test, which builds EventName with the values of the fact: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
-          "condition": "(HasReaction && !ReactionOnly)",
+          "condition": "(HasReaction && !ReactionOnly && !AfterCommit)",
           "text": "Register the reaction in src/MyApp/Features/ReactionModule/ReactionModuleModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Domain.ModuleName.Events;\nusing MyApp.Features.ReactionModule.ReactionSlice;\nusing MyApp.Shared.Messaging;\n2. In AddReactionModuleModule, register the handler by its contract:\n            .AddScoped<IDomainEventHandler<EventName>, ReactionSliceHandler>()\nThen raise EventName from the aggregate of module ModuleName that records the fact: replace the Id of src/MyApp.Domain/ModuleName/Events/EventName.cs with the values of the fact, and add the event to the private list of events of the aggregate, in the method where the fact happens. The pipeline publishes it to ReactionSliceHandler inside the transaction of the command. Complete the reaction and its test: each TODO(hardslice): marker fails the check until it is replaced."
+        },
+        {
+          "condition": "(HasReaction && ReactionOnly && AfterCommit)",
+          "text": "Register the effect in src/MyApp/Features/ReactionModule/ReactionModuleModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Domain.ModuleName.Events;\nusing MyApp.Features.ReactionModule.ReactionSlice;\nusing MyApp.Shared.Messaging;\n2. In AddReactionModuleModule, register the handler under its stable name, which never changes once a message is written under it:\n            .AddAfterCommitHandler<EventName, ReactionSliceHandler>(\"HandlerStableName\")\n3. Unless it already has one, give the event its stable name in src/MyApp.Domain/ModuleName/Events/EventName.cs, on the line above its record:\n[DomainStableNameAttribute(\"EventStableName\")]\nThe event was left as it is otherwise: the effect does not build until it exists, and the application refuses to start while it has no stable name. In the transaction of each command that raises it, the outbox writes a message for ReactionSliceHandler, and calls it once the command has committed. Declare the port of the effect, such as IEmailSender : IExternalEffect, in the public contract of module ReactionModule, with its adapter registered by the module. Complete the effect and its test, which replaces the port with a fake: each TODO(hardslice): marker fails the check until it is replaced. The skill add-domain-event details the effect after the commit."
+        },
+        {
+          "condition": "(HasReaction && !ReactionOnly && AfterCommit)",
+          "text": "Register the effect in src/MyApp/Features/ReactionModule/ReactionModuleModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Domain.ModuleName.Events;\nusing MyApp.Features.ReactionModule.ReactionSlice;\nusing MyApp.Shared.Messaging;\n2. In AddReactionModuleModule, register the handler under its stable name, which never changes once a message is written under it:\n            .AddAfterCommitHandler<EventName, ReactionSliceHandler>(\"HandlerStableName\")\nThen raise EventName from the aggregate of module ModuleName that records the fact: replace the Id of src/MyApp.Domain/ModuleName/Events/EventName.cs with the values of the fact, keeping its stable name EventStableName, and add the event to the private list of events of the aggregate, in the method where the fact happens. In the transaction of each command that raises it, the outbox writes a message for ReactionSliceHandler, and calls it once the command has committed. Declare the port of the effect, such as IEmailSender : IExternalEffect, in the public contract of module ReactionModule, with its adapter registered by the module. Complete the effect and its test, which replaces the port with a fake: each TODO(hardslice): marker fails the check until it is replaced. The skill add-domain-event details the effect after the commit."
         }
       ],
       "continueOnError": true

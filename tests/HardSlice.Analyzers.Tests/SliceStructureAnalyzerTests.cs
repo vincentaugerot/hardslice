@@ -57,6 +57,11 @@ public sealed class SliceStructureAnalyzerTests
             {
                 Task Handle(TEvent domainEvent, CancellationToken cancellationToken);
             }
+
+            public interface IAfterCommitHandler<in TEvent>
+            {
+                Task Handle(TEvent domainEvent, Guid key, CancellationToken cancellationToken);
+            }
             """);
 
     // ArchiveBooking, a complete command slice: each test replaces one part of it.
@@ -332,6 +337,205 @@ public sealed class SliceStructureAnalyzerTests
                 + "Fix: move 'Auditor' into a reaction slice of its own, named after what it does, such as '<Module>/NotifyOnBookingCancelled': "
                 + "folder 'Features/<Module>/NotifyOnBookingCancelled/', namespace 'MyApp.Features.<Module>.NotifyOnBookingCancelled', "
                 + "renamed '<Reaction>Handler'. Skill: add-slice. Doc: 'docs/rules/HS004.md'."
+        ], ignoreOrder: true);
+    }
+
+    // PB-143: an effect slice, whose after-commit handler produces the external effect of an event once its command has committed.
+    private const string EffectRule = "An effect slice holds one after-commit handler named after it, and no request nor endpoint.";
+
+    private static readonly string EffectConfiguration = Configuration.Replace(
+        "\"domainEventHandler\": \"MyApp.Shared.Messaging.IDomainEventHandler`1, MyApp\"",
+        "\"domainEventHandler\": \"MyApp.Shared.Messaging.IDomainEventHandler`1, MyApp\",\n    \"afterCommitHandler\": \"MyApp.Shared.Messaging.IAfterCommitHandler`1, MyApp\"");
+
+    private static (string Path, string Source) SendConfirmation(string body) =>
+        ("Features/Bookings/SendConfirmation/SendConfirmation.cs",
+            $$"""
+            using Microsoft.AspNetCore.Routing;
+            using MyApp.Shared.Messaging;
+
+            namespace MyApp.Features.Bookings.SendConfirmation;
+
+            {{body}}
+            """);
+
+    private const string SendConfirmationHandler =
+        """
+        internal sealed class SendConfirmationHandler : IAfterCommitHandler<BookingConfirmed>
+        {
+            public Task Handle(BookingConfirmed domainEvent, Guid key, CancellationToken cancellationToken) => Task.CompletedTask;
+        }
+        """;
+
+    [Fact]
+    public async Task Reports_nothing_on_an_effect_slice_with_its_after_commit_handler()
+    {
+        EffectConfiguration.ShouldContain("afterCommitHandler");
+        await VerifyAsync(
+            EffectConfiguration,
+            [],
+            ArchiveBooking(),
+            BookingEvents,
+            SendConfirmation(SendConfirmationHandler + "\n\ninternal sealed record Confirmation(Guid BookingId);"));
+    }
+
+    // Without the contract, a solution generated before the outbox: the slice has no entry, as before.
+    [Fact]
+    public async Task Does_not_recognize_an_after_commit_handler_without_its_contract()
+    {
+        var diagnostics = await VerifyAsync(
+            BookingEvents,
+            ("Features/Bookings/SendConfirmation/SendConfirmation.cs",
+                """
+                using MyApp.Shared.Messaging;
+
+                namespace MyApp.Features.Bookings.[|SendConfirmation|];
+
+                internal sealed class SendConfirmationHandler : IAfterCommitHandler<BookingConfirmed>
+                {
+                    public Task Handle(BookingConfirmed domainEvent, Guid key, CancellationToken cancellationToken) => Task.CompletedTask;
+                }
+
+                internal static class SendConfirmationEndpoint;
+                """));
+
+        Fixes(diagnostics).ShouldHaveSingleItem().ShouldNotContain("IAfterCommitHandler");
+    }
+
+    [Fact]
+    public async Task Names_the_after_commit_handler_in_the_fix_of_a_slice_without_entry()
+    {
+        var diagnostics = await VerifyAsync(
+            EffectConfiguration,
+            [],
+            ("Features/Bookings/ArchiveBooking/ArchiveBooking.cs",
+                """
+                namespace MyApp.Features.Bookings.[|ArchiveBooking|];
+
+                internal static class ArchiveBookingEndpoint;
+                """));
+
+        Fixes(diagnostics).ShouldHaveSingleItem().ShouldBe(
+            "declare the command 'ArchiveBookingCommand', which implements 'ICommand<TResponse>', "
+            + "or the query 'ArchiveBookingQuery', which implements 'IQuery<TResponse>', "
+            + "or, for a reaction to a domain event, the handler 'ArchiveBookingHandler', which implements 'IDomainEventHandler<TEvent>', "
+            + "or 'IAfterCommitHandler<TEvent>' for an external effect after the commit; "
+            + "types the slices of the module share belong to namespace 'MyApp.Features.Bookings'");
+    }
+
+    [Fact]
+    public async Task Reports_an_after_commit_handler_that_is_not_named_after_its_effect_slice()
+    {
+        var diagnostics = await VerifyAsync(
+            EffectConfiguration,
+            [],
+            BookingEvents,
+            SendConfirmation(
+                """
+                internal sealed class [|SendHandler|] : IAfterCommitHandler<BookingConfirmed>
+                {
+                    public Task Handle(BookingConfirmed domainEvent, Guid key, CancellationToken cancellationToken) => Task.CompletedTask;
+                }
+                """));
+
+        diagnostics.ShouldHaveSingleItem().GetMessage().ShouldBe(
+            "slice 'Bookings/SendConfirmation' declares 'SendHandler'. " + EffectRule
+            + " Fix: rename the after-commit handler to 'SendConfirmationHandler'. Skill: add-slice. Doc: 'docs/rules/HS004.md'.");
+    }
+
+    [Fact]
+    public async Task Reports_an_effect_slice_with_a_second_handler_an_endpoint_or_a_handler_of_two_events()
+    {
+        var diagnostics = await VerifyAsync(
+            EffectConfiguration,
+            [],
+            BookingEvents,
+            SendConfirmation(
+                """
+                internal sealed class [|SendConfirmationHandler|] : IAfterCommitHandler<BookingConfirmed>, IAfterCommitHandler<BookingCancelled>
+                {
+                    public Task Handle(BookingConfirmed domainEvent, Guid key, CancellationToken cancellationToken) => Task.CompletedTask;
+
+                    public Task Handle(BookingCancelled domainEvent, Guid key, CancellationToken cancellationToken) => Task.CompletedTask;
+                }
+
+                internal sealed class [|AuditConfirmationHandler|] : IAfterCommitHandler<BookingConfirmed>
+                {
+                    public Task Handle(BookingConfirmed domainEvent, Guid key, CancellationToken cancellationToken) => Task.CompletedTask;
+                }
+
+                internal sealed class [|NotifyOnBookingConfirmedHandler|] : IDomainEventHandler<BookingConfirmed>
+                {
+                    public Task Handle(BookingConfirmed domainEvent, CancellationToken cancellationToken) => Task.CompletedTask;
+                }
+
+                internal static class [|SendConfirmationEndpoint|]
+                {
+                    public static void Map(RouteGroupBuilder group) { }
+                }
+                """));
+
+        diagnostics.Select(diagnostic => diagnostic.GetMessage()).ShouldBe(
+        [
+            "after-commit handler 'SendConfirmationHandler' of slice 'Bookings/SendConfirmation' handles 2 events, 'BookingConfirmed' and 'BookingCancelled'. " + EffectRule
+                + " Fix: keep one event in this handler and produce the effect of each other event in an effect slice of its own. Skill: add-slice. Doc: 'docs/rules/HS004.md'.",
+            "slice 'Bookings/SendConfirmation' declares a second after-commit handler, 'AuditConfirmationHandler', besides 'SendConfirmationHandler'. " + EffectRule
+                + " Fix: move 'AuditConfirmationHandler' into an effect slice of its own, 'Features/Bookings/AuditConfirmation/'. Skill: add-slice. Doc: 'docs/rules/HS004.md'.",
+            "slice 'Bookings/SendConfirmation' declares domain event handler 'NotifyOnBookingConfirmedHandler' besides after-commit handler 'SendConfirmationHandler'. " + EffectRule
+                + " Fix: move 'NotifyOnBookingConfirmedHandler' into a reaction slice of its own, 'Features/Bookings/NotifyOnBookingConfirmed/'. Skill: add-slice. Doc: 'docs/rules/HS004.md'.",
+            "effect slice 'Bookings/SendConfirmation' declares endpoint 'SendConfirmationEndpoint'. " + EffectRule
+                + " Fix: remove 'SendConfirmationEndpoint' and its call from 'BookingsModule': the commit of the command that raised the event triggers the effect; "
+                + "an HTTP entry point is a command slice of its own. Skill: add-slice. Doc: 'docs/rules/HS004.md'."
+        ]);
+    }
+
+    [Fact]
+    public async Task Reports_an_after_commit_handler_beside_a_request_outside_any_slice_or_that_is_also_a_domain_event_handler()
+    {
+        var diagnostics = await VerifyAsync(
+            EffectConfiguration,
+            [],
+            BookingEvents,
+            ArchiveBooking(endpoint: ArchiveBookingEndpoint +
+                """
+
+
+                internal sealed class [|SendArchiveNoticeHandler|] : IAfterCommitHandler<BookingCancelled>
+                {
+                    public Task Handle(BookingCancelled domainEvent, Guid key, CancellationToken cancellationToken) => Task.CompletedTask;
+                }
+                """),
+            ("Features/Bookings/SendConfirmationHandler.cs",
+                """
+                using MyApp.Shared.Messaging;
+
+                namespace MyApp.Features.Bookings;
+
+                internal sealed class [|SendConfirmationHandler|] : IAfterCommitHandler<BookingConfirmed>
+                {
+                    public Task Handle(BookingConfirmed domainEvent, Guid key, CancellationToken cancellationToken) => Task.CompletedTask;
+                }
+                """),
+            SendConfirmation(
+                """
+                internal sealed class [|SendConfirmationHandler|] : IAfterCommitHandler<BookingConfirmed>, IDomainEventHandler<BookingConfirmed>
+                {
+                    public Task Handle(BookingConfirmed domainEvent, Guid key, CancellationToken cancellationToken) => Task.CompletedTask;
+
+                    public Task Handle(BookingConfirmed domainEvent, CancellationToken cancellationToken) => Task.CompletedTask;
+                }
+                """));
+
+        diagnostics.Select(diagnostic => diagnostic.GetMessage()).ShouldBe(
+        [
+            "slice 'Bookings/ArchiveBooking' declares after-commit handler 'SendArchiveNoticeHandler' besides request 'ArchiveBookingCommand'. " + EffectRule
+                + " Fix: move 'SendArchiveNoticeHandler' into an effect slice of its own, 'Features/Bookings/SendArchiveNotice/'. Skill: add-slice. Doc: 'docs/rules/HS004.md'.",
+            "after-commit handler 'SendConfirmationHandler' of 'BookingConfirmed' is declared in module 'Bookings', outside any slice. "
+                + "An after-commit handler belongs to an effect slice of its own. "
+                + "Fix: move 'SendConfirmationHandler' into an effect slice of its own, 'Bookings/SendConfirmation': "
+                + "folder 'Features/Bookings/SendConfirmation/', namespace 'MyApp.Features.Bookings.SendConfirmation'. Skill: add-slice. Doc: 'docs/rules/HS004.md'.",
+            "'SendConfirmationHandler' of slice 'Bookings/SendConfirmation' is both a domain event handler and an after-commit handler. " + ReactionRule
+                + " Fix: keep one contract in this handler: what changes state inside the transaction stays in a reaction slice, "
+                + "and the external effect after the commit goes to an effect slice of its own. Skill: add-slice. Doc: 'docs/rules/HS004.md'."
         ], ignoreOrder: true);
     }
 

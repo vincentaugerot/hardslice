@@ -25,8 +25,8 @@ public sealed class HardSliceConfigurationTests : IDisposable
         var configuration = HardSliceConfiguration.Current;
 
         configuration.Style.ShouldBe("slices");
-        // systemCommand is optional: a file that leaves it out declares no system command.
-        configuration.Contracts.Keys.Where(key => key != "systemCommand")
+        // systemCommand, afterCommitHandler and externalEffect are optional: a file may leave them out.
+        configuration.Contracts.Keys.Where(key => key is not ("systemCommand" or "afterCommitHandler" or "externalEffect"))
             .ShouldBe(["entity", "aggregateRoot", "domainEvent", "command", "query", "requestHandler", "domainEventHandler"], ignoreOrder: true);
         configuration.SharedFolders.ShouldNotBeEmpty();
     }
@@ -117,6 +117,29 @@ public sealed class HardSliceConfigurationTests : IDisposable
         File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{withSystemCommand.Replace("ISystemCommand`1, MyApp", "ISystemCommand`1")}}, "shared": { "allowedFolders": ["Messaging"] } }""");
         Should.Throw<InvalidOperationException>(() => HardSliceConfiguration.Load(path)).Message
             .ShouldContain("'contracts.systemCommand' is \"MyApp.Shared.Messaging.ISystemCommand`1\", not \"<metadata name>, <assembly>\"");
+    }
+
+    // A solution generated before the outbox declares neither the after-commit handlers nor the ports of the external effects.
+    [Fact]
+    public void The_contracts_of_the_outbox_are_optional_and_checked_when_present()
+    {
+        var path = Path.Combine(_directory, "hardslice.json");
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] } }""");
+        HardSliceConfiguration.Load(path).Contracts.Keys.ShouldNotContain(key => key == "afterCommitHandler" || key == "externalEffect");
+
+        var withOutbox = Contracts.Replace(
+            "\"domainEventHandler\": \"MyApp.Shared.Messaging.IDomainEventHandler`1, MyApp\"",
+            "\"domainEventHandler\": \"MyApp.Shared.Messaging.IDomainEventHandler`1, MyApp\",\n    "
+                + "\"afterCommitHandler\": \"MyApp.Shared.Messaging.IAfterCommitHandler`1, MyApp\",\n    "
+                + "\"externalEffect\": \"MyApp.Shared.Messaging.IExternalEffect, MyApp\"");
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{withOutbox}}, "shared": { "allowedFolders": ["Messaging"] } }""");
+        var contracts = HardSliceConfiguration.Load(path).Contracts;
+        contracts["afterCommitHandler"].ShouldBe("MyApp.Shared.Messaging.IAfterCommitHandler`1, MyApp");
+        contracts["externalEffect"].ShouldBe("MyApp.Shared.Messaging.IExternalEffect, MyApp");
+
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{withOutbox.Replace("IExternalEffect, MyApp", "IExternalEffect")}}, "shared": { "allowedFolders": ["Messaging"] } }""");
+        Should.Throw<InvalidOperationException>(() => HardSliceConfiguration.Load(path)).Message
+            .ShouldContain("'contracts.externalEffect' is \"MyApp.Shared.Messaging.IExternalEffect\", not \"<metadata name>, <assembly>\"");
     }
 
     [Theory]

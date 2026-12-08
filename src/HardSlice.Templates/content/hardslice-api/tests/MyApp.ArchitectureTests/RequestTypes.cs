@@ -5,7 +5,7 @@ using MyApp.Shared.Messaging;
 
 namespace MyApp.ArchitectureTests;
 
-// Commands, command handlers, domain event handlers and validators, identified by the contracts of Shared/Messaging and FluentValidation.
+// Commands, command handlers, domain event handlers, after-commit handlers and validators, identified by the contracts of Shared/Messaging and FluentValidation.
 // A generic validator must accept the command's actual arguments and constraints, including an open command's parameters.
 internal static class RequestTypes
 {
@@ -22,6 +22,12 @@ internal static class RequestTypes
     public static Type? EventHandledBy(Type type) =>
         IsConcrete(type)
             ? GenericArguments(type, typeof(IDomainEventHandler<>)).Select(arguments => arguments[0]).FirstOrDefault()
+            : null;
+
+    // The first domain event a concrete after-commit handler handles, or null when it is no after-commit handler.
+    public static Type? EventHandledAfterCommitBy(Type type) =>
+        IsConcrete(type)
+            ? GenericArguments(type, typeof(IAfterCommitHandler<>)).Select(arguments => arguments[0]).FirstOrDefault()
             : null;
 
     public static IReadOnlyList<Type> ValidatorsIn(IEnumerable<Type> types) =>
