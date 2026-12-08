@@ -26,7 +26,8 @@ public sealed class ApiDocumentTests(PostgresDatabase database)
 
         var endpoints = app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .Select(endpoint => "/" + Regex.Replace(endpoint.RoutePattern.RawText!.Trim('/'), "{([^:}]+):[^}]+}", "{$1}"))
-            .Where(route => route != ApiDocumentServiceCollectionExtensions.DocumentPath && route != ApiHealthCheckServiceCollectionExtensions.HealthPath)
+            .Where(route => route != ApiDocumentServiceCollectionExtensions.DocumentPath && route != ApiHealthCheckServiceCollectionExtensions.HealthPath
+                && route != ApiHealthCheckServiceCollectionExtensions.OutboxHealthPath)
             .Distinct()
             .Order()
             .ToList();

@@ -6,9 +6,10 @@ using Npgsql;
 
 namespace MyApp.Shared.Behaviors;
 
-// One transaction per command: the handler changes aggregates, the handlers of the domain events they raised react,
-// then this behavior saves and commits everything. Any exception, from a handler or from saving, rolls the whole command
-// back. Queries never go through it, and publish no event.
+// One transaction per command: the handler changes aggregates, the handlers of the domain events they raised react, and the
+// outbox receives the messages of their after-commit handlers, then this behavior saves and commits everything, and wakes the
+// publication of the outbox up. Any exception, from a handler or from saving, rolls the whole command back, its outbox messages
+// included. Queries never go through it, and publish no event.
 internal sealed class TransactionBehavior<TCommand, TResponse>(AppDbContext db, DomainEventPublisher domainEvents)
     : IPipelineBehavior<TCommand, TResponse>
     where TCommand : ICommand<TResponse>
@@ -22,6 +23,7 @@ internal sealed class TransactionBehavior<TCommand, TResponse>(AppDbContext db, 
             await domainEvents.PublishAsync(cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            domainEvents.Committed();
             return response;
         }
         catch (Exception exception)

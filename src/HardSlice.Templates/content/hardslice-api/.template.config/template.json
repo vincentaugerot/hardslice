@@ -62,7 +62,8 @@
           "exclude": [
             "src/MyApp.Domain/Bookings/**",
             "src/MyApp/Features/Bookings/**",
-            "src/MyApp/Shared/Persistence/Migrations/**",
+            "src/MyApp/Shared/Persistence/Migrations/*_InitialCreate*",
+            "src/MyApp/Shared/Persistence/Migrations/*_AddBooking*",
             "tests/MyApp.Tests/Domain/Bookings/**",
             "tests/MyApp.Tests/Features/Bookings/**",
             "tests/MyApp.IntegrationTests/Features/Bookings/**"
@@ -109,7 +110,8 @@
           "exclude": [
             "src/MyApp.Domain/Bookings/**",
             "src/MyApp/Features/Bookings/**",
-            "src/MyApp/Shared/Persistence/Migrations/**",
+            "src/MyApp/Shared/Persistence/Migrations/*_InitialCreate*",
+            "src/MyApp/Shared/Persistence/Migrations/*_AddBooking*",
             "tests/MyApp.Tests/Domain/Bookings/**",
             "tests/MyApp.Tests/Features/Bookings/**",
             "tests/MyApp.IntegrationTests/Features/Bookings/**"

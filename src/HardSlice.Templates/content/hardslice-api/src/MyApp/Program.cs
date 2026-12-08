@@ -22,11 +22,14 @@ builder.Services.AddRateLimitingPerAddress();
 builder.Services.AddForwardedHeadersOfKnownProxies();
 // The OpenAPI document of the API, at /openapi/v1.json, from which a client generates its types (Shared/Http).
 builder.Services.AddApiDocument();
-// GET /health, which the host of the image calls before it routes traffic to a deployment (docs/deploying.md).
+// GET /health, which the host of the image calls before it routes traffic to a deployment, and GET /health/outbox, for a monitor
+// (docs/deploying.md).
 builder.Services.AddHealthCheckOfTheApi();
 builder.Services.AddPersistence(builder.Configuration);
 builder.Services.AddMediator();
 builder.Services.AddPipelineBehaviors();
+// The outbox: the external effects of the commands, published to their after-commit handlers once the commands have committed.
+builder.Services.AddOutbox();
 #if (!NoSample)
 builder.Services.AddBookingsModule();
 #endif

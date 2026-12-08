@@ -30,6 +30,12 @@ namespace MyApp.IntegrationTests;
 // The test of the 409 of two commands that change the same aggregate holds the first one before its commit with
 // app.HoldBeforeCommit<TCommand>(), lets the second one commit, then releases the first, which saves nothing and throws
 // ConflictException, answered with 409.
+// The outbox publishes nothing by itself, OutboxPublisher being a hosted service: await app.PublishOutboxAsync() runs one pass of its
+// publication in the flow of the test, by the same code, and returns the messages published, those to attempt again and those that
+// failed for good. It publishes only the messages that the commands of this instance, and of the instances derived from it with
+// WithWebHostBuilder, wrote: a test on the shared database never triggers the effect of another. The test of an after-commit
+// handler replaces the port of its effect with a fake that records its calls, sends the command, checks that nothing went out
+// before the publication, publishes, then checks the effect.
 // A store outside the database that the application registers in Shared/Persistence, such as a file or object store, gets a copy of
 // its own for each instance, given in ConfigureWebHost, such as a temporary folder by builder.UseSetting and deleted with the
 // factory: no test writes to the store of the developer, nor reads what another instance wrote.
@@ -76,6 +82,8 @@ public sealed class AppFactory : WebApplicationFactory<Program>
 
     private readonly CommitHolds _commitHolds = new();
 
+    private readonly OutboxMessagesOfTheInstance _outboxMessages = new();
+
     // Holds the next command TCommand that this instance runs, or an instance derived from it with WithWebHostBuilder: once its
     // handler has returned, before TransactionBehavior publishes its domain events, saves and commits, until the test calls
     // Release() on the hold it returns. await hold.WaitUntilHeldAsync() waits until the command is there, still uncommitted: a
@@ -107,6 +115,9 @@ public sealed class AppFactory : WebApplicationFactory<Program>
             // Registered after the behaviors of the application, so inside TransactionBehavior: between the handler and the commit.
             services.AddSingleton(_commitHolds);
             services.AddScoped(typeof(IPipelineBehavior<,>), typeof(HoldBeforeCommitBehavior<,>));
+            // The ids of the outbox messages that this instance writes, which PublishOutboxAsync publishes.
+            services.AddSingleton(_outboxMessages);
+            services.AddSingleton<IOutboxMonitor>(_outboxMessages);
         });
     }
 
@@ -285,6 +296,61 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         }
     }
 }
+
+// The outbox messages written by the commands of an AppFactory and of the instances derived from it.
+internal sealed class OutboxMessagesOfTheInstance : IOutboxMonitor
+{
+    private readonly HashSet<Guid> _ids = [];
+
+    public void Written(IReadOnlyList<Guid> ids)
+    {
+        lock (_ids)
+            _ids.UnionWith(ids);
+    }
+
+    public Guid[] Ids
+    {
+        get
+        {
+            lock (_ids)
+                return [.. _ids];
+        }
+    }
+}
+
+public static class AppFactoryOutbox
+{
+    // Publishes the outbox messages due now that the commands of the application <app>, an AppFactory or an instance derived from
+    // it with WithWebHostBuilder, wrote, by the code of OutboxPublisher: reservation, after-commit handlers, then the mark of each
+    // message with the changes of its handler. Due now by the TimeProvider of the application: a message attempted again waits for
+    // its delay, which a test on a FakeTimeProvider reaches by advancing it. Returns what became of each message.
+    public static async Task<OutboxPublication> PublishOutboxAsync(this WebApplicationFactory<Program> app, CancellationToken cancellationToken = default)
+    {
+        var ids = app.Services.GetRequiredService<OutboxMessagesOfTheInstance>().Ids;
+        var outcomes = await app.Services.GetRequiredService<OutboxProcessor>().PublishDueAsync(ids, cancellationToken);
+        return new OutboxPublication(
+            Of(OutboxOutcomeKind.Published),
+            Of(OutboxOutcomeKind.Retried),
+            Of(OutboxOutcomeKind.Failed),
+            Of(OutboxOutcomeKind.TakenOver));
+
+        IReadOnlyList<PublishedMessage> Of(OutboxOutcomeKind kind) =>
+            [.. outcomes.Where(outcome => outcome.Kind == kind)
+                .Select(outcome => new PublishedMessage(outcome.Id, outcome.EventName, outcome.HandlerName, outcome.Attempt, outcome.Exception))];
+    }
+}
+
+// What a pass of AppFactory.PublishOutboxAsync did with the messages of its instance: published, failed and attempted again after
+// their delay, failed for good, or taken over by another instance once their lease ended.
+public sealed record OutboxPublication(
+    IReadOnlyList<PublishedMessage> Published,
+    IReadOnlyList<PublishedMessage> Retried,
+    IReadOnlyList<PublishedMessage> Failed,
+    IReadOnlyList<PublishedMessage> TakenOver);
+
+// A message of the outbox, by its id, the key of its delivery, the stable names of its event and its handler, its attempt, and the
+// exception of a failed one.
+public sealed record PublishedMessage(Guid Id, string EventName, string HandlerName, int Attempt, Exception? Exception);
 
 public static class AppFactoryClients
 {

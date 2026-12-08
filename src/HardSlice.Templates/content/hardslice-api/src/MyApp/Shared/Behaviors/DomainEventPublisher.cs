@@ -11,6 +11,9 @@ namespace MyApp.Shared.Behaviors;
 // Each aggregate's events go in the order it raised them, aggregates in the order the context started tracking them, and
 // each event to every handler in registration order. Events raised by a handler are published in turn, round after round,
 // up to MaxDepth rounds: beyond that, the handlers raise events in a loop and the command fails.
+// For each event of each round, and each IAfterCommitHandler<TEvent> of its exact type, it also adds a message to the outbox, under
+// the stable name of the event, which the same save writes and a rollback removes with the command: OutboxPublisher publishes it
+// once the transaction has committed. An event without an after-commit handler writes nothing.
 internal sealed class DomainEventPublisher
 {
     public const int MaxDepth = 8;
@@ -19,12 +22,27 @@ internal sealed class DomainEventPublisher
 
     private readonly AppDbContext _db;
     private readonly IServiceProvider _services;
+    private readonly AfterCommitHandlers _afterCommitHandlers;
+    private readonly TimeProvider _timeProvider;
+    private readonly OutboxSignal _outbox;
+    private readonly IEnumerable<IOutboxMonitor> _monitors;
     private readonly Dictionary<object, int> _trackingOrder = new(ReferenceEqualityComparer.Instance);
+    private readonly List<Guid> _written = [];
 
-    public DomainEventPublisher(AppDbContext db, IServiceProvider services)
+    public DomainEventPublisher(
+        AppDbContext db,
+        IServiceProvider services,
+        AfterCommitHandlers afterCommitHandlers,
+        TimeProvider timeProvider,
+        OutboxSignal outbox,
+        IEnumerable<IOutboxMonitor> monitors)
     {
         _db = db;
         _services = services;
+        _afterCommitHandlers = afterCommitHandlers;
+        _timeProvider = timeProvider;
+        _outbox = outbox;
+        _monitors = monitors;
         _db.ChangeTracker.Tracked += (_, tracked) => _trackingOrder.TryAdd(tracked.Entry.Entity, _trackingOrder.Count);
     }
 
@@ -49,12 +67,39 @@ internal sealed class DomainEventPublisher
                 var dispatcher = Dispatchers.GetOrAdd(domainEvent.GetType(), static type =>
                     (EventDispatcher)Activator.CreateInstance(typeof(EventDispatcher<>).MakeGenericType(type))!);
                 await dispatcher.Dispatch(domainEvent, _services, cancellationToken);
+                WriteOutboxMessages(domainEvent);
             }
         }
     }
 
-    // The events of a failed command are never published: emptied with the rest of its changes.
-    public void Discard() => DequeueAll();
+    // The events of a failed command are never published: emptied with the rest of its changes, its outbox messages included.
+    public void Discard()
+    {
+        DequeueAll();
+        _written.Clear();
+    }
+
+    // Once the transaction has committed: wakes OutboxPublisher up when it wrote outbox messages.
+    public void Committed()
+    {
+        if (_written.Count == 0)
+            return;
+
+        foreach (var monitor in _monitors)
+            monitor.Written([.. _written]);
+        _written.Clear();
+        _outbox.Notify();
+    }
+
+    private void WriteOutboxMessages(IDomainEvent domainEvent)
+    {
+        foreach (var handler in _afterCommitHandlers.For(domainEvent.GetType()))
+        {
+            var message = OutboxMessage.Write(handler.EventName!, handler.HandlerName, handler.Write(domainEvent), _timeProvider.GetUtcNow());
+            _db.Add(message);
+            _written.Add(message.Id);
+        }
+    }
 
     private List<IDomainEvent> DequeueAll() =>
         _db.ChangeTracker.Entries<IAggregateRoot>()

@@ -3879,22 +3879,80 @@ public sealed class TemplatePackageTests
     }
 
     // PB-056: --no-sample leaves out the Bookings module only; the tests of the foundation (transaction, domain events) stay.
+    // PB-142: and the migrations of Bookings only, in both sources: the migration AddOutbox, and the snapshot, stay, their model of
+    // Bookings behind NoSample.
     [Fact]
     public void Api_template_without_the_sample_leaves_out_the_Bookings_module_and_its_migrations_only()
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(templateRoot, ".template.config", "template.json")));
-        var modifier = template.RootElement.GetProperty("sources")[0].GetProperty("modifiers").EnumerateArray()
-            .Single(candidate => candidate.GetProperty("condition").GetString() == "(NoSample)");
+        var migrations = Path.Combine(templateRoot, "src", "MyApp", "Shared", "Persistence", "Migrations");
+        foreach (var source in template.RootElement.GetProperty("sources").EnumerateArray())
+        {
+            var modifier = source.GetProperty("modifiers").EnumerateArray()
+                .Single(candidate => candidate.GetProperty("condition").GetString() == "(NoSample)");
+            var globs = modifier.GetProperty("exclude").EnumerateArray().Select(glob => glob.GetString()!).ToList();
 
-        modifier.GetProperty("exclude").EnumerateArray().Select(glob => glob.GetString()!)
-            .ShouldAllBe(glob => glob.EndsWith("/Bookings/**", StringComparison.Ordinal) || glob == "src/MyApp/Shared/Persistence/Migrations/**");
+            globs.ShouldAllBe(glob => glob.EndsWith("/Bookings/**", StringComparison.Ordinal) || glob.StartsWith("src/MyApp/Shared/Persistence/Migrations/", StringComparison.Ordinal));
+            var excluded = globs.Where(glob => glob.StartsWith("src/MyApp/Shared/Persistence/Migrations/", StringComparison.Ordinal))
+                .SelectMany(glob => Directory.EnumerateFiles(migrations, Path.GetFileName(glob)))
+                .Select(Path.GetFileName)
+                .Order()
+                .ToList();
+            excluded.ShouldBe(Directory.EnumerateFiles(migrations)
+                .Select(Path.GetFileName)
+                .Where(file => file!.Contains("_InitialCreate", StringComparison.Ordinal) || file.Contains("_AddBooking", StringComparison.Ordinal))
+                .Order()
+                .ToList());
+            excluded.ShouldNotContain(file => file!.Contains("AddOutbox", StringComparison.Ordinal) || file.StartsWith("AppDbContextModelSnapshot", StringComparison.Ordinal));
+        }
+
+        foreach (var model in Directory.EnumerateFiles(migrations, "*_AddOutbox.Designer.cs").Append(Path.Combine(migrations, "AppDbContextModelSnapshot.cs")))
+        {
+            var withoutSample = Regex.Replace(File.ReadAllText(model), @"#if \(!NoSample\)[\s\S]*?#endif\n", "");
+            withoutSample.ShouldNotContain("Booking", Case.Insensitive, $"{Path.GetFileName(model)} keeps a model of Bookings outside #if (!NoSample).");
+            withoutSample.ShouldContain("modelBuilder.Entity(\"MyApp.Shared.Persistence.OutboxMessage\"");
+        }
         foreach (var test in new[] { "TransactionBehaviorTests.cs", "DomainEventPublisherTests.cs" })
         {
             var text = File.ReadAllText(Path.Combine(templateRoot, "tests", "MyApp.IntegrationTests", "Shared", "Behaviors", test));
             Regex.Split(text, @"#if \(!NoSample\)[\s\S]*?#endif").ShouldContain(
                 part => part.Contains("[Fact]", StringComparison.Ordinal), $"{test} keeps no test of the foundation without the sample.");
         }
+    }
+
+    // PB-142: docs/deploying.md of the solution requeues a message failed for good with the instruction that the integration tests run.
+    [Fact]
+    public void Deployment_sheet_requeues_a_failed_outbox_message_with_the_instruction_that_the_tests_run()
+    {
+        var template = TemplateRoot(FindRepositoryRoot());
+        var tests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "Shared", "Messaging", "OutboxPublisherTests.cs"));
+        var deploying = File.ReadAllText(Path.Combine(template, "docs", "deploying.md"));
+
+        var requeue = Regex.Match(tests, "internal const string RequeueSql =\\s*\"(?<sql>[^\"]+)\";").Groups["sql"].Value;
+        requeue.ShouldStartWith("UPDATE outbox_messages SET failed_at = NULL");
+        deploying.ShouldContain("\n" + requeue + "\n");
+        deploying.ShouldContain("## The outbox");
+        deploying.ShouldContain("`GET /health/outbox`");
+        foreach (var setting in new[] { "PollInterval", "Lease", "RetryDelay", "MaxRetryDelay", "MaxAttempts", "Retention", "MaxPendingAge" })
+            deploying.ShouldContain($"| `Outbox__{setting}` |");
+    }
+
+    // PB-142: every instant of the outbox is a parameter, from the TimeProvider of the application: no SQL of the code that the template
+    // ships reads the clock of the database, so a test on a FakeTimeProvider moves its attempts, its leases and its purge.
+    [Fact]
+    public void Api_template_sends_no_SQL_that_reads_the_clock_of_the_database()
+    {
+        var source = Path.Combine(TemplateRoot(FindRepositoryRoot()), "src");
+
+        var offenders = Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                && !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(file => Regex.IsMatch(File.ReadAllText(file), @"\bnow\(\)|CURRENT_TIMESTAMP|SYSUTCDATETIME|clock_timestamp|transaction_timestamp", RegexOptions.IgnoreCase))
+            .ToList();
+
+        offenders.ShouldBeEmpty();
+        File.ReadAllText(Path.Combine(source, "MyApp", "Shared", "Persistence", "OutboxClaims.cs")).ShouldContain("FOR UPDATE SKIP LOCKED");
     }
 
     // PB-056: a rule sheet may illustrate a rule with the sample, but never sends the reader to one of its files, which --no-sample removes.
@@ -4221,7 +4279,7 @@ public sealed class TemplatePackageTests
         Directory.GetFiles(Path.Combine(shared, "Http")).Select(Path.GetFileName).Order()
             .ShouldBe([
                 "ApiDocumentServiceCollectionExtensions.cs", "ApiHealthCheckServiceCollectionExtensions.cs", "BadRequestExceptionHandler.cs",
-                "DomainExceptionHandler.cs", "ExplicitOffsetJsonConverter.cs", "ForwardedHeadersServiceCollectionExtensions.cs",
+                "DomainExceptionHandler.cs", "ExplicitOffsetJsonConverter.cs", "ForwardedHeadersServiceCollectionExtensions.cs", "OutboxHealthCheck.cs",
                 "RateLimitingServiceCollectionExtensions.cs", "ValidationExceptionHandler.cs", "ValidationFieldNames.cs"]);
         Directory.GetFiles(Path.Combine(shared, "Behaviors")).Select(File.ReadAllText)
             .ShouldAllBe(text => !text.Contains("IExceptionHandler") && !text.Contains("JsonConverter<"), "Behaviors holds an answer of the HTTP pipeline.");

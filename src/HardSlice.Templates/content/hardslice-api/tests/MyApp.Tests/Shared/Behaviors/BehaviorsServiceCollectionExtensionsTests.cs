@@ -40,10 +40,13 @@ public sealed class BehaviorsServiceCollectionExtensionsTests
             .Select(behavior => behavior.GetType().GetGenericTypeDefinition())
             .ToArray();
 
-    // The transaction behavior needs an AppDbContext, which never connects here.
+    // The transaction behavior needs an AppDbContext, which never connects here, and the outbox, to which it writes the messages of
+    // the after-commit handlers.
     private static ServiceProvider Services() =>
         new ServiceCollection()
             .AddLogging()
+            .AddSingleton(TimeProvider.System)
+            .AddOutbox()
             .AddPersistence(new ConfigurationBuilder()
                 .AddInMemoryCollection([new($"ConnectionStrings:{PersistenceServiceCollectionExtensions.ConnectionStringName}", "Host=localhost")])
                 .Build())
