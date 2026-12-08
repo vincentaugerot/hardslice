@@ -13,6 +13,7 @@ Historique :
 - v2.2 (préparation de v0.2) : classification des types par les contrats applicatifs `IEntity` et `IAggregateRoot`. HS010 et HS011 deviennent des analyseurs HardSlice au lieu de `BannedApiAnalyzers`. HS009 est séparée en contrôle structurel (HS009) et convention de nommage non bloquante (HS019). Diagnostics de configuration HS900 à HS902 et niveaux d'analyse. `check` et `explain` livrés dès v0.2.
 - v2.3 (préparation de v0.3) : les templates d'éléments génèrent sans modifier les fichiers existants et leurs tests échouent tant que l'élément n'est pas complété. Les événements de domaine sont publiés dans la transaction de la commande. Le hook de fin lance la vérification complète si elle tient dans son budget. HS000 porte sur les suppressions écrites dans le code source.
 - v2.4 (préparation de la publication) : la première préversion publiée sur NuGet.org est `0.3.0-preview.1`, qui couvre v0.2 et v0.3. `hardslice.json` porte une version de format. `.agents/` est protégé. La structure générée et les exemples suivent le template livré.
+- v2.5 (boîte d'envoi, `0.3.0-preview.5`) : un effet externe d'une commande passe par la boîte d'envoi, après la validation de sa transaction, au moins une fois, avec une clé d'idempotence (arbitrage 33). Les réactions internes restent dans la transaction. HS020 refuse le port d'un effet externe à tout autre gestionnaire.
 
 ## 1. En une phrase
 
@@ -69,7 +70,8 @@ Sans garde-fous, les agents dégradent une architecture en slices plus vite qu'u
 - Les slices sont regroupées par **module** (`Features/Bookings/`). Entre modules, on passe par un événement de domaine ou le contrat public du module.
 - **Un fichier par slice par défaut**, découpable en plusieurs fichiers dans le même dossier quand elle dépasse environ 200 lignes.
 - Les **requêtes** lisent directement la base avec des projections, sans charger d'agrégat. Les **commandes** passent par les agrégats.
-- Les **événements de domaine** sont publiés à leurs gestionnaires dans la transaction de la commande, sans outbox ni bus. Un gestionnaire vit dans une slice de réaction, modifie les agrégats par le contexte de données, n'envoie aucune requête par le médiateur et ne produit aucun effet externe.
+- Les **événements de domaine** sont publiés à leurs gestionnaires dans la transaction de la commande, sans bus. Un gestionnaire vit dans une slice de réaction, modifie les agrégats par le contexte de données, n'envoie aucune requête par le médiateur et ne produit aucun effet externe.
+- Un **effet externe** d'une commande, tel un e-mail, passe par la **boîte d'envoi** (arbitrage 33, 07/12/2026, qui complète la décision du 31/10/2026). Son gestionnaire après validation vit seul dans une slice d'effet, reçoit le port de l'effet, marqué `IExternalEffect` et déclaré dans le contrat public de son module, et n'est appelé qu'après la validation de la commande, au moins une fois, sans ordre garanti, avec la clé d'idempotence de son message. Il peut modifier les agrégats de son module, validés avec la marque du message. Aucun autre gestionnaire ne reçoit un tel port (HS020). Les réactions internes restent synchrones, dans la transaction.
 
 ## 5. Périmètre
 

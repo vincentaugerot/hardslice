@@ -62,7 +62,7 @@ A dash means the mode turns the rule off: `Minimum` keeps the rules that assume 
 ## Limitations of the generated application
 
 - PostgreSQL is the only database. SQL Server and Aspire orchestration are planned for v1.0.
-- Domain events are published to their handlers inside the transaction of the command, before its commit: no outbox, no publication after commit, no bus and no asynchronous processing. A handler that sends a request through `IMediator` fails at runtime. An external effect inside the transaction is detected only when it goes through a port marked `IExternalEffect`, or `SmtpClient` (HS020).
+- A domain event has two kinds of reactions. A domain event handler runs inside the transaction of the command, before its commit, and its failure cancels the command. An after-commit handler produces an external effect once the command has committed, through the outbox: one message per handler, written in the transaction of the command, then published by a background service of the application, at least once and in no guaranteed order, so the effect passes the key of its message to the external service for its idempotency. There is no bus, and no asynchronous reaction inside the application. A handler that sends a request through `IMediator` fails at runtime. An external effect inside the transaction is detected only when it goes through a port marked `IExternalEffect`, or `SmtpClient` (HS020).
 - The generated application has a Development configuration only: no production settings, authentication or deployment.
 - CI runs on Linux: `scripts/check.ps1` is verified with PowerShell 7 on Linux, not on Windows.
 - The adoption of existing solutions (`dotnet hardslice init`, `map`, `baseline`, `report` and `verify`) is planned for v0.5.
