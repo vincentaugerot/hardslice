@@ -138,6 +138,17 @@ public sealed partial class ReadmeTests
             readme.ShouldContain(expected);
     }
 
+    // PB-145: the page of HardSlice.Templates describes the outbox of PB-142 and the effect slice of PB-143.
+    [Fact]
+    public void Templates_package_readme_describes_the_outbox_and_the_effect_slice()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var readme = File.ReadAllText(Path.Combine(repositoryRoot, "src", "HardSlice.Templates", "README.md"));
+
+        foreach (var expected in new[] { "after-commit handler", "`/health/outbox`", "`--after-commit`", "`app.PublishOutboxAsync()`" })
+            readme.ShouldContain(expected);
+    }
+
     // PB-059: the rules of a version are shipped in the commit that sets it, so that the release tracking reports any later
     // change of their category or default severity (docs/releasing.md).
     [Fact]
