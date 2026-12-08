@@ -2,7 +2,7 @@
 
 Every version of the three packages, `HardSlice.Templates`, `HardSlice.Analyzers` and `HardSlice.Tool`, which always share one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While HardSlice is in preview, a version may change its rules, its template and its commands, but a solution keeps the template and the versions it was generated with.
 
-## [0.3.0-preview.5]
+## [0.3.0-preview.5] - 2026-12-08
 
 The outbox, which two projects waited for to send an e-mail once a command has committed.
 
@@ -154,7 +154,7 @@ The first preview published on NuGet.org. No earlier version was published.
 - Gemini CLI stays at the fallback level, without hooks. Codex runs the hooks only once a human approves them in `/hooks`.
 - The limits of each rule are listed in [docs/rules.md](docs/rules.md).
 
-[0.3.0-preview.5]: https://github.com/vincentaugerot/hardslice/compare/v0.3.0-preview.4...main
+[0.3.0-preview.5]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.5
 [0.3.0-preview.4]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.4
 [0.3.0-preview.3]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.3
 [0.3.0-preview.2]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.2

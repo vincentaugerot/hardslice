@@ -5845,6 +5845,16 @@ CI de ci/pb-145, chaque groupe vert
 scripts/verify-published.sh <version du pack> <dossier> --source artifacts/packages
 ```
 
+### PB-146 : Publier `0.3.0-preview.5`
+
+Statut : en cours le 08/12/2026. Comme PB-138 : `Directory.Build.props` à `0.3.0-preview.5`, les lignes d'installation du README racine, de `docs/getting-started.md` et du README du paquet de templates, les liens des README des trois paquets à l'étiquette `v0.3.0-preview.5`, le paragraphe « Status and limitations » du README, l'exemple de version locale de `CONTRIBUTING.md`, et la section de `CHANGELOG.md` datée du 08/12/2026 avec son lien vers la release, dans un seul commit, sa CI verte. Les limites du README racine ne bougent pas : PB-144 a déjà retiré celle des effets externes. Restent à `0.3.0-preview.4`, à dessein, la version d'où part la mise à niveau vérifiée par le groupe `upgrade` (`outbox_upgrade_version` de `scripts/test-template.sh`) et la ligne de `docs/item-templates.md` qui nomme les solutions générées avant cette version. L'étiquette annotée `v0.3.0-preview.5` se pose sur ce commit, tête de `main`, une fois sa CI et sa performance vertes et après l'accord du mainteneur, puis l'approbation de l'environnement `nuget`, `scripts/verify-published.sh 0.3.0-preview.5 <dossier> --clean` depuis NuGet.org, et la release GitHub en préversion avec la section du changelog. Ottawa vs Gatineau se met ensuite à niveau sur les paquets publiés, pour l'e-mail de confirmation de sa liste d'attente, et Brenier Demo Location consomme la boîte d'envoi publiée.
+
+**Acceptation**
+
+```text
+scripts/verify-published.sh 0.3.0-preview.5 <dossier> --clean
+```
+
 ## 8. Incréments suivants
 
 | Incrément | Résultat produit | Contenu principal | Acceptation globale |
