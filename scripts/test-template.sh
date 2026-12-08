@@ -2719,6 +2719,10 @@ public sealed class ProbeIsolationTests(PostgresDatabase database)
     private const string Removed =
         "AppFactory removed the hosted service ProbeHostedService of the application: a test that needs it calls KeepHostedService<ProbeHostedService>() on its AppFactory";
 
+    // PB-142: the publisher of the outbox, a hosted service of Shared/Messaging, is removed too.
+    private const string RemovedOutbox =
+        "AppFactory removed the hosted service OutboxPublisher of the application: a test that needs it calls KeepHostedService<OutboxPublisher>() on its AppFactory";
+
     [Fact]
     public async Task Reads_no_user_secret_and_starts_no_hosted_service_of_the_application()
     {
@@ -2732,7 +2736,7 @@ public sealed class ProbeIsolationTests(PostgresDatabase database)
         configuration["Probe:Secret"].ShouldBeNull();
         configuration.GetConnectionString("Database").ShouldBe(database.ConnectionString);
         app.Services.GetServices<IHostedService>().OfType<ProbeHostedService>().ShouldBeEmpty();
-        logs.Where(line => line.StartsWith("AppFactory removed", StringComparison.Ordinal)).ShouldBe([Removed]);
+        logs.Where(line => line.StartsWith("AppFactory removed", StringComparison.Ordinal)).ShouldBe([RemovedOutbox, Removed], ignoreOrder: true);
     }
 
     [Fact]
@@ -2745,7 +2749,7 @@ public sealed class ProbeIsolationTests(PostgresDatabase database)
 
         await service.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         app.Services.GetRequiredService<IConfiguration>()["Probe:Secret"].ShouldBeNull();
-        logs.ShouldNotContain(line => line.StartsWith("AppFactory removed", StringComparison.Ordinal));
+        logs.Where(line => line.StartsWith("AppFactory removed", StringComparison.Ordinal)).ShouldBe([RemovedOutbox]);
     }
 
     private static void Capture(IWebHostBuilder builder, ConcurrentQueue<string> logs) =>

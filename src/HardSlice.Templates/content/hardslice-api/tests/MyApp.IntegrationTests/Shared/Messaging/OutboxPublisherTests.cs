@@ -259,15 +259,17 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
         (await MessageAsync(publishedBySecond.Id)).PublishedAt.ShouldBe(TestInstants.Start.AddMinutes(5));
     }
 
+    // One message per probe: the handler writes its probe, and two instances that handled two messages of the same probe at once
+    // would meet its concurrency token, one of them attempted again after its delay.
     [Fact]
     public async Task Publishes_each_message_once_when_two_instances_publish_at_the_same_time()
     {
-        var ids = Enumerable.Range(0, 12).Select(_ => Guid.NewGuid()).ToList();
+        var ids = Enumerable.Range(0, 24).Select(_ => Guid.NewGuid()).ToList();
         await using var test = await AppAsync(services => services.AddAfterCommitHandler<OutboxProbeTouched, RecordingOutboxHandler>(RecordingOutboxHandler.Name));
         var app = test.App;
         var script = test.Script;
         foreach (var id in ids)
-            await SendAsync(app, new TouchOutboxProbe(id, Events: 2));
+            await SendAsync(app, new TouchOutboxProbe(id));
         var first = app.WithWebHostBuilder(_ => { });
         var second = app.WithWebHostBuilder(_ => { });
         _ = (first.Services, second.Services);
@@ -275,6 +277,7 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
         var publications = await Task.WhenAll(first.PublishOutboxAsync(Token), second.PublishOutboxAsync(Token));
 
         var published = publications.SelectMany(publication => publication.Published).Select(message => message.Id).ToList();
+        publications.SelectMany(publication => publication.Retried).ShouldBeEmpty();
         published.Count.ShouldBe(24);
         published.Distinct().Count().ShouldBe(24);
         script.Calls.Select(call => call.Delivery.Key).Distinct().Count().ShouldBe(24);

@@ -59,7 +59,15 @@ public sealed class DemoScriptTests
             File.ReadAllText(Path.Combine(root, "app/Program.cs")).ShouldBe(
                 "using A;\nusing B;\n\nAddRateLimiting();\nAddPersistence();\nAddCatalogModule();\n\nUseExceptionHandler();\nUseRateLimiter();\n\nMapCatalogModule();\n\nRun();\n");
 
-            Write(root, "generated/Program.cs", "using A;\n\nAddPersistence();\nAddOtherModule();\n\nUseExceptionHandler();\n\nRun();\n");
+            // PB-145: the template of PB-142 adds AddOutbox() after the line where two recorded runs registered their module.
+            Write(root, "generated/Program.cs", "using A;\n\nAddPersistence();\nAddOutbox();\n\nUseExceptionHandler();\n\nRun();\n");
+            (exitCode, output) = Bash($"set -euo pipefail\nsource scripts/demo-common.sh\nmerge_template_changes '{root}/run' '{root}/generated' '{root}/app'");
+
+            exitCode.ShouldBe(0, output);
+            File.ReadAllText(Path.Combine(root, "app/Program.cs")).ShouldBe(
+                "using A;\n\nAddPersistence();\nAddCatalogModule();\nAddOutbox();\n\nUseExceptionHandler();\n\nMapCatalogModule();\n\nRun();\n");
+
+            Write(root, "generated/Program.cs", "using A;\n\nAddPersistence(configuration);\n\nUseExceptionHandler();\n\nRun();\n");
             (exitCode, output) = Bash($"set -euo pipefail\nsource scripts/demo-common.sh\nmerge_template_changes '{root}/run' '{root}/generated' '{root}/app'");
 
             exitCode.ShouldNotBe(0);

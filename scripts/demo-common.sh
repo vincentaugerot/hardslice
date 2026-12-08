@@ -62,7 +62,8 @@ apply_overlay() {
 # A recorded change replaces the whole file, as the agent wrote it over the template of its run. When the template later changes a
 # file that the agent changed too, such as the registrations of Program.cs, <run>/changes.base/<path> holds that file as the
 # template of the run generated it, and the edits of the agent are merged into the file that the template generates today, in
-# <generated_app>, instead of replacing it. A conflict fails: the run then needs a base closer to its edits.
+# <generated_app>, instead of replacing it. Two insertions at the same place keep both. Any other conflict fails: the run then needs
+# a base closer to its edits.
 merge_template_changes() {
   local run_dir="$1"
   local generated_app="$2"
@@ -73,9 +74,25 @@ merge_template_changes() {
     [[ -f "$run_dir/changes/$path" ]] || fail "$run_dir/changes.base/$path: the run did not change $path."
     [[ -f "$generated_app/$path" ]] || fail "$run_dir/changes.base/$path: the template no longer generates $path."
     git merge-file -p -L recorded -L "template of the run" -L "template of today" \
-      "$run_dir/changes/$path" "$run_dir/changes.base/$path" "$generated_app/$path" > "$app/$path" ||
+      "$run_dir/changes/$path" "$run_dir/changes.base/$path" "$generated_app/$path" > "$app/$path" && continue
+    # Two insertions at the same place, such as the registration of a module after the line where the template adds its own,
+    # keep both, the lines of the agent first: a conflict on a line of the template of the run still fails.
+    insertions_only "$run_dir/changes/$path" "$run_dir/changes.base/$path" "$generated_app/$path" &&
+      git merge-file -p --union "$run_dir/changes/$path" "$run_dir/changes.base/$path" "$generated_app/$path" > "$app/$path" ||
       fail "$run_dir: the edits of the agent to $path conflict with what the template changed since its run."
   done < <(cd "$run_dir/changes.base" && find . -type f | sed 's|^[.]/||' | LC_ALL=C sort)
+}
+
+# True when every conflict of the three-way merge of <ours> and <theirs> from <base> leaves the base empty: both sides insert lines
+# at the same place, and neither changes nor removes a line of the base.
+insertions_only() {
+  { git merge-file -p --diff3 -L ours -L base -L theirs "$1" "$2" "$3" || true; } |
+    awk '
+      /^\|\|\|\|\|\|\| base$/ { in_base = 1; next }
+      /^=======$/ && in_base { in_base = 0; next }
+      in_base { changed = 1 }
+      END { exit changed }
+    '
 }
 
 is_ignored_runtime_path() {
