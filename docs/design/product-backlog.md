@@ -5855,6 +5855,50 @@ Statut : fait le 09/12/2026. Commit de version `04ffb89`, CI et performance vert
 scripts/verify-published.sh 0.3.0-preview.5 <dossier> --clean
 ```
 
+### PB-147 : Ne pas relancer la vérification de fin quand rien de ce qu'elle lit n'a changé
+
+Statut : fait le 10/12/2026, en local seulement, sur `main` (commit de travail `f625fed`), rien n'est poussé, étiqueté ni publié. Les tests de `PassedCheckTests` (17) échouaient à 8 sur 17 sans le changement de `AgentHook` (les fins sans changement et hors du périmètre lançaient la vérification). `dotnet build --no-restore` sans avertissement, `dotnet test --no-build` vert (1681 tests), et `scripts/test-template.sh --only sample-hooks` vert, avec sa nouvelle sonde : dans le dépôt git de la solution, une fin de Codex passe la vérification, la suivante après un changement de `docs/decisions.md` seul laisse finir sans elle, et un fichier non suivi de `src/` qui lit l'horloge la relance et bloque sur HS010. Le build de la sonde n'écrit aucun fichier que git voit dans le périmètre : l'empreinte relue après la vérification est celle d'avant, et l'enregistrement a lieu dès la première fin. Le groupe complet de la CI (`ci/pb-147`) reste à lancer par le mainteneur, avec la mesure de performance.
+
+**Résultat observable**
+
+Dans un arbre de travail git, le hook de fin de tour (`hook claude Stop`, `hook codex Stop`, `hook copilot agentStop`) ne relance pas la vérification complète quand rien de ce qu'elle lit n'a changé depuis qu'elle est passée sur la solution : l'agent finit aussitôt, avec `HardSlice: nothing that the check reads changed since it last passed.` pour Claude Code et Codex. Dès qu'un fichier lu change, ou que la dernière vérification a échoué, elle tourne comme avant.
+
+**Constat**
+
+Le mainteneur, sur Brenier Demo Location, 10/12/2026 : le hook de fin lance `CheckMode.Full` (build, tests unitaires, d'architecture et d'intégration sur PostgreSQL par Testcontainers, plusieurs minutes sur Brenier) à chaque fin de tour, même quand l'agent n'a touché que le front Angular (`web/`), la documentation, ou rien du tout (une question, une réponse). L'utilisateur attend des minutes à chaque tour une vérification dont le résultat ne peut pas avoir changé. La décision de PB-045 (`docs/performance/analyzers.md`) supposait une vérification de 20 s sur la fixture : sur une application réelle, avec ses tests d'intégration, elle dépasse de loin le budget de 60 s.
+
+**Décision**
+
+- Une empreinte de ce que la vérification lit, calculée avant elle : la version de l'outil, les fichiers de build des dossiers au-dessus de la solution (`Directory.Build.props`, `Directory.Build.targets`, `Directory.Build.rsp`, `Directory.Packages.props`, `Directory.Solution.props`, `Directory.Solution.targets`, `global.json`, `nuget.config` dans ses trois casses), les fichiers que git voit (`git ls-files --cached --others --exclude-standard -z`), par leur chemin et leur contenu, un fichier suivi supprimé compris, à la racine de la solution, dans `.config/`, `scripts/`, `.hardslice/` et, en entier, dans chaque dossier de premier niveau qui tient un projet du `.slnx` (pour Brenier : `src/`, `tests/`, `packages/`), et les marqueurs `TODO(hardslice):` que `check` cherche dans `src/` et `tests/`, même dans un fichier que git ignore. Tout le reste est hors du périmètre (pour Brenier : `web/`, `e2e/`, `docs/`, `deploy/`, `.github/`, `.claude/`).
+- Ce que `check` lit d'autre a été relu : `RestoreState` et `AnalyzerVersion` lisent les fichiers de la racine, du `.slnx` et les `obj/project.assets.json` que le build réécrit, les tests d'architecture lisent `hardslice.json` (racine) et les sources de `tests/` (entrées de HS014). Les fiches `docs/rules/` ne sont lues par aucune étape : elles restent hors du périmètre.
+- Conservatrice : hors d'un arbre de travail git, quand git échoue, quand le `.slnx` n'est pas du XML valide ou nomme un projet hors de la racine, quand git liste un dossier (sous-module) ou qu'un fichier ne se lit pas, pas d'empreinte, et la vérification tourne. Un projet à la racine met toute la solution dans le périmètre.
+- L'enregistrement : un fichier `passed-<16 chiffres de l'empreinte de la racine>.txt` par solution, dans le dossier d'état du hook, à côté des comptes de `StopRetries`, commun aux trois CLI. Après une vérification qui passe, l'empreinte relue après elle, pour qu'un fichier écrit par le build hors du périmètre (le document OpenAPI que le build Debug de Brenier écrit dans `web/openapi/`) ne la change pas, mais seulement quand elle est celle lue avant : un fichier du périmètre changé pendant la vérification, par l'utilisateur ou un autre agent, n'a peut-être pas été vu, et rien n'est enregistré. Une vérification qui échoue retire l'enregistrement. Les relances de `StopRetries` ne changent pas.
+- Les commandes git de l'empreinte passent par un `ProcessRunner` à elles, jamais par le lanceur des étapes : les tests qui simulent les étapes lisent un vrai dépôt git, et ceux d'avant, hors de git, ne voient aucune commande de plus.
+- Le texte de `AGENTS.md` et de `.claude/CLAUDE.md` générés ne change pas : la vérification complète tourne toujours avant que l'agent rende la main sur un code qu'elle n'a pas vu passer.
+
+**Périmètre**
+
+- `src/HardSlice.Tool/PassedCheck.cs` (empreinte et enregistrement) et `AgentHook.BeforeHandingBack`, l'aide de `hook` de `Cli.Usage`.
+- `tests/HardSlice.Tool.Tests/PassedCheckTests.cs`, sur une solution temporaire dans un vrai dépôt git.
+- Une sonde du groupe `sample-hooks` de `scripts/test-template.sh`, dans le dépôt git de `probe_pre_commit_and_ci`.
+- `docs/agent-loop.md`, `docs/agents/support.md`, `docs/performance/analyzers.md`, le README de `HardSlice.Tool` et la section `[Unreleased]` de `CHANGELOG.md`.
+
+**Cas vérifiés**
+
+- Une seconde fin sans changement ne lance pas la vérification et laisse finir l'agent avec le nouveau message, pour les trois CLI (Copilot CLI sans message).
+- Un fichier d'un dossier de projet modifié ou ajouté, un fichier suivi supprimé, un fichier de la racine modifié ou ajouté, un script modifié, un marqueur dans un fichier que git ignore relancent la vérification.
+- Un changement dans `web/`, `docs/` ou `e2e/` seul ne la relance pas.
+- Une vérification qui échoue n'est jamais retenue : la fin suivante la relance, même revenue à l'état qui passait.
+- Un fichier écrit par le build hors du périmètre garde l'enregistrement, un fichier du périmètre changé pendant la vérification l'empêche.
+- Hors d'un dépôt git, la vérification tourne à chaque fin, et rien n'est enregistré.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-hooks
+```
+
 ## 8. Incréments suivants
 
 | Incrément | Résultat produit | Contenu principal | Acceptation globale |
