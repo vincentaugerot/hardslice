@@ -25,7 +25,7 @@ Each hook runs `dotnet hardslice hook <cli> <event>`, which reads the payload of
 |---|---|---|---|
 | before an edit | the list of protected files | none | the edit is refused with the reason and a pointer to "Forbidden" of `AGENTS.md` |
 | after the edit of a `.cs` file | the check of `scripts/check.sh --build` | 10 s | the errors of the build reach the agent, which fixes them. Those of the edited files come in full, those of the other files only as a count, since the next edits of a change may fix them. When no error is in an edited file, every error comes in full |
-| the end of a turn | the check of `scripts/check.sh` | 60 s | the agent goes on with the failure. After three relaunches for the same failure, or eight in a session, it hands back and says that the check fails. A missing or mismatched protected HardSlice file, which only a maintainer can fix, reaches the agent once in the session, which then hands back and tells the user what a maintainer must do |
+| the end of a turn | the check of `scripts/check.sh`, unless nothing that it reads changed since it last passed | 60 s | the agent goes on with the failure. After three relaunches for the same failure, or eight in a session, it hands back and says that the check fails. A missing or mismatched protected HardSlice file, which only a maintainer can fix, reaches the agent once in the session, which then hands back and tells the user what a maintainer must do |
 
 | CLI | Configuration | Before an edit | After an edit | End of a turn | Answer |
 |---|---|---|---|---|---|
@@ -34,6 +34,8 @@ Each hook runs `dotnet hardslice hook <cli> <event>`, which reads the payload of
 | Copilot CLI | `.github/hooks/hardslice.json` | `preToolUse` on `edit`, `create` | `postToolUse` on `edit`, `create` | `agentStop` | JSON with code 0: `permissionDecision`, `additionalContext`, `decision: "block"` |
 
 When the end check passes, Claude Code and Codex show the user `HardSlice: the check passed.`: the agent wrote its last message before the check ran. Copilot CLI has no message for the user: it finishes without a word.
+
+In a git work tree, the end hook does not run the check again when nothing that it reads changed since it last passed on the solution, as after a turn that answered a question or changed only the documentation or a front end. Claude Code and Codex then show the user `HardSlice: nothing that the check reads changed since it last passed.` What the check reads is every file that git sees, tracked or untracked but not ignored, by its path and its content, a deleted one included, at the root of the solution, in `.config/`, `scripts/` and `.hardslice/`, and in every top-level folder that holds a project of the `.slnx`, such as `src/`, `tests/` or `packages/`, with the build files of the folders above the solution (`Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config` and the like), the `TODO(hardslice):` markers, even in a file that git ignores, and the version of the tool. Any other folder, such as `web/`, `docs/` or `.github/`, is outside. A check that fails is never remembered, and one during which a file of that scope changed is not either. Outside git, or when git fails, the end hook runs the check every time. The record lives beside the counts of the relaunches, in `hardslice/hooks` of the local application data of the user, one file per solution.
 
 The budgets hold on a generated solution with 20 extra modules of 10 slices each, as [measured](performance/analyzers.md) on every push to `main`.
 
@@ -92,6 +94,6 @@ The solution also runs the check before each commit and in CI, both with `script
 - Gemini CLI has no hooks adapter: it stays at the fallback level, without a trial possible on a personal Google account.
 - Codex skips its hooks until a human approves them in `/hooks`.
 - Copilot CLI ends a turn after eight blocks in a row, whatever the hook says, and cuts the errors handed after an edit at 10 KB.
-- The end hook runs the full check at the end of every turn, even one that changed nothing.
+- Outside a git work tree, the end hook runs the full check at the end of every turn, even one that changed nothing. In one, a file that the build reads outside the files that git sees in the folders of the projects, such as a file that git ignores or one that a project includes from another folder, does not run it again.
 - The pre-commit hook checks the working tree, not the commit alone, and is skipped by `git commit --no-verify`.
 - The CI of the solution runs on GitHub Actions only, its push trigger on `main` only. Azure Pipelines is planned for v1.0. A pull request runs its own version of `.github/workflows/hardslice.yml`, and anyone who can label it can set `hardslice-approved`, which then also approves every commit pushed to it afterwards: only the protection of the branch (required checks, code owners), planned for v1.0, makes these checks binding. The local guards stop accidental drift, but they are not a security boundary.

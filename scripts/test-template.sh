@@ -2421,6 +2421,41 @@ CODE
   fi
   echo "    pre-commit: a compliant commit passes the check and is accepted"
 
+  # PB-147: in a git work tree, the end hook does not run the check again while nothing that it reads changed since it passed: a
+  # change of docs/ keeps it, an untracked file of a project folder runs it again.
+  run_hook codex Stop "$(codex_payload Stop "" false)"
+  if [[ "$hook_status" != 0 || -n "$hook_error" || "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: the check passed."}' ]]; then
+    printf '%s\n' "$hook_error" >&2
+    echo "error: the Stop hook of Codex did not pass the check on the committed solution (code $hook_status)." >&2
+    exit 1
+  fi
+  printf 'The rooms open at eight.\n' >> "$app/docs/decisions.md"
+  run_hook codex Stop "$(codex_payload Stop "" false)"
+  if [[ "$hook_status" != 0 || -n "$hook_error" ||
+    "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: nothing that the check reads changed since it last passed."}' ]]; then
+    printf '%s\n' "$hook_error" >&2
+    cat "$work/hook-output" >&2
+    echo "error: the Stop hook of Codex ran the check again after a change of docs/ alone (code $hook_status)." >&2
+    exit 1
+  fi
+  cat > "$app/$domain_file" <<CODE
+namespace $app_name.Domain.$module;
+
+public static class RoomOpening
+{
+    public static bool IsOpenToday() => DateTime.Today.DayOfWeek != DayOfWeek.Sunday;
+}
+CODE
+  run_hook codex Stop "$(codex_payload Stop "" false)"
+  if [[ "$hook_status" != 2 || "$hook_error" != *"error HS010: 'RoomOpening.IsOpenToday'"* ]]; then
+    printf '%s\n' "$hook_error" >&2
+    echo "error: the Stop hook of Codex did not run the check again after an untracked file of src/ (code $hook_status)." >&2
+    exit 1
+  fi
+  rm "${app:?}/${domain_file:?}"
+  app_git checkout --quiet -- docs/decisions.md
+  echo "    end hook in git: a change of docs/ alone lets the agent finish without the check, an untracked file of src/ runs it again"
+
   printf '# A change of the check\n' >> "$app/scripts/check.sh"
   app_git commit --quiet --no-verify --all --message "Change the check"
   run_protected_files_job false

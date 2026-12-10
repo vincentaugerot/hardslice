@@ -6,7 +6,7 @@ namespace HardSlice.Tool;
 // The hooks of the coding agents, one command per CLI and event: dotnet hardslice hook <cli> <event>, which reads the payload of
 // the CLI on its standard input (docs/agents/support.md). Each CLI hands the answer to its agent its own way (HookCli): before an
 // edit, the hook refuses a protected file; after the edit of a .cs file, the agent reads the errors of the build; before the agent
-// hands back, the full check runs and its failure keeps the agent working.
+// hands back, the full check runs, unless nothing that it reads changed since it last passed, and its failure keeps the agent working.
 internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, TextWriter output, TextWriter error, Func<string, string?> environment, string stateDirectory)
 {
     public int Run(string eventName, TextReader input, string currentDirectory)
@@ -160,17 +160,30 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
     // Before the agent hands back, the full check runs, and its failure keeps the agent working: at most StopRetries.Max
     // relaunches for the same failure and StopRetries.SessionMax in the session, after which the agent tells the user that the
     // check fails. A failure that only a maintainer can fix, on a protected HardSlice file of the solution, is reported once.
+    // PB-147: when nothing that the check reads changed since it last passed, as after a turn that answered a question or changed
+    // only the front end or the documentation, the check does not run again. The git commands that read the fingerprint are never
+    // steps of the check: they run on git itself, even when the runner of the steps is replaced.
     private int BeforeHandingBack(JsonElement payload, string currentDirectory)
     {
         var retries = new StopRetries(stateDirectory, cli.Name, cli.SessionId(payload) ?? "unknown");
+        var passedCheck = new PassedCheck(new ProcessRunner(environment), stateDirectory, currentDirectory);
+        var fingerprint = passedCheck.Fingerprint();
+        if (fingerprint is not null && passedCheck.PassedOn(fingerprint))
+        {
+            retries.Forget();
+            return cli.LetFinish(PassedCheck.NothingChanged, output);
+        }
+
         var (exitCode, failure, _, stoppedOnProtectedFile) = Check(currentDirectory, CheckMode.Full);
         if (exitCode == 0)
         {
             // The agent wrote its last message before this check: only the user can learn that it passed.
+            passedCheck.Passed(fingerprint);
             retries.Forget();
             return cli.LetFinish("HardSlice: the check passed.", output);
         }
 
+        passedCheck.Forget();
         var stopHookActive = StopHookActive(payload);
         if (stoppedOnProtectedFile)
             return ForAMaintainer(retries, failure, stopHookActive);

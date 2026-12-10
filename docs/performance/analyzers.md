@@ -8,7 +8,7 @@ This report measures what the `HardSlice.Analyzers` rules add to a real build, a
 - **Scenarios**: A (an incremental build after a change inside a slice), B (after a change of the public API of an aggregate, which rebuilds the domain and its dependents) and C (a full rebuild). Each is measured with and without the analyzers, five times after a warm-up, alternating. D is the check after an edit (`scripts/check.sh --build`) on the fixture, and E the full check before an agent hands back (`scripts/check.sh`, integration tests included) on the application with Bookings alone.
 - **Thresholds**, on the median: A at most 10 s in total and 1 s of overhead, B at most 20 s and 2 s, C at most 15 % of overhead, D within the 10 s budget of the hook after an edit, and E within the 60 s budget of the end hook.
 - **Latest verdict** (3 November 2026, 4 cores): every threshold holds. The analyzers add about 0.2 s to A and B, and about 11 % to the full rebuild C. D takes about 5 s and E about 20 s.
-- **Decision**: since the full check fits the 60 s budget, the end hook runs it as is, and no reduced check of the touched slices is shipped.
+- **Decision**: since the full check fits the 60 s budget, the end hook runs it as is, and no reduced check of the touched slices is shipped. In a git work tree, it skips the check when nothing that the check reads changed since it last passed (PB-147).
 
 Ce rapport mesure ce que les analyseurs de `HardSlice.Analyzers` ajoutent à un build réel, et fixe les seuils qu'ils doivent respecter (PB-019). Il mesure aussi les vérifications que lancent les hooks des agents, contre leurs budgets (PB-045). Chaque ticket de règle y enregistre sa mesure.
 
@@ -112,7 +112,7 @@ Les seuils des analyseurs sont ceux de PB-019.
 
 Arbitrage de l'incrément v0.3 : la vérification complète, `dotnet hardslice check`, reste le seul verdict. Le hook après édition lance `scripts/check.sh --build`. Le hook avant de rendre la main lance `scripts/check.sh` tel quel si la mesure de `check` complet sur une application générée avec Bookings tient en 60 s, et sinon une vérification réduite aux slices touchées, `--affected`.
 
-Mesure du 31/10/2026 sur la machine locale (4 cœurs, voir la dernière mesure ci-dessous) : `scripts/check.sh` complet en 18,61 s de médiane (scénario E), `scripts/check.sh --build` en 4,86 s sur la fixture (scénario D), loin des budgets. Décision : le hook de fin lance `scripts/check.sh`. `--affected` n'est pas livré, et `check.sh` refuse tout argument autre que `--build`. Le job `performance` mesure les deux sur `ubuntu-latest` à chaque exécution : un dépassement stable du budget de E rouvre la décision et le ticket qui livrerait `--affected`.
+Mesure du 31/10/2026 sur la machine locale (4 cœurs, voir la dernière mesure ci-dessous) : `scripts/check.sh` complet en 18,61 s de médiane (scénario E), `scripts/check.sh --build` en 4,86 s sur la fixture (scénario D), loin des budgets. Décision : le hook de fin lance `scripts/check.sh`. `--affected` n'est pas livré, et `check.sh` refuse tout argument autre que `--build`. Le job `performance` mesure les deux sur `ubuntu-latest` à chaque exécution : un dépassement stable du budget de E rouvre la décision et le ticket qui livrerait `--affected`. Depuis PB-147, dans un arbre de travail git, le hook de fin ne relance pas la vérification quand rien de ce qu'elle lit n'a changé depuis qu'elle est passée : une fin de tour sans changement du code ne coûte plus E.
 
 ## Dernière mesure
 

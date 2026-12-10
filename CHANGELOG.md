@@ -2,6 +2,12 @@
 
 Every version of the three packages, `HardSlice.Templates`, `HardSlice.Analyzers` and `HardSlice.Tool`, which always share one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While HardSlice is in preview, a version may change its rules, its template and its commands, but a solution keeps the template and the versions it was generated with.
 
+## [Unreleased]
+
+### Changed
+
+- In a git work tree, the hook before an agent hands back, `dotnet hardslice hook claude Stop`, `hook codex Stop` and `hook copilot agentStop`, no longer runs the full check when nothing that it reads changed since it last passed on the solution, as after a turn that answered a question or changed only `web/` or `docs/`: it lets the agent finish with `HardSlice: nothing that the check reads changed since it last passed.` What it reads is the version of the tool, the build files of the folders above the solution, the files that git sees, tracked or untracked but not ignored, by their path and their content, at the root of the solution, in `.config/`, `scripts/`, `.hardslice/` and every top-level folder that holds a project of the `.slnx`, and the `TODO(hardslice):` markers. A check that fails is never remembered. Outside git, the hook runs the check every time, as before. A generated solution takes it with the tool of its manifest, and none of its files changes.
+
 ## [0.3.0-preview.5] - 2026-12-08
 
 The outbox, which two projects waited for to send an e-mail once a command has committed.
