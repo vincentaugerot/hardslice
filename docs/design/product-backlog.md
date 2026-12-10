@@ -5857,7 +5857,7 @@ scripts/verify-published.sh 0.3.0-preview.5 <dossier> --clean
 
 ### PB-147 : Ne pas relancer la vérification de fin quand rien de ce qu'elle lit n'a changé
 
-Statut : fait le 10/12/2026, en local seulement, sur `main` (commit de travail `f625fed`), rien n'est poussé, étiqueté ni publié. Les tests de `PassedCheckTests` (17) échouaient à 8 sur 17 sans le changement de `AgentHook` (les fins sans changement et hors du périmètre lançaient la vérification). `dotnet build --no-restore` sans avertissement, `dotnet test --no-build` vert (1681 tests), et `scripts/test-template.sh --only sample-hooks` vert, avec sa nouvelle sonde : dans le dépôt git de la solution, une fin de Codex passe la vérification, la suivante après un changement de `docs/decisions.md` seul laisse finir sans elle, et un fichier non suivi de `src/` qui lit l'horloge la relance et bloque sur HS010. Le build de la sonde n'écrit aucun fichier que git voit dans le périmètre : l'empreinte relue après la vérification est celle d'avant, et l'enregistrement a lieu dès la première fin. Le groupe complet de la CI (`ci/pb-147`) reste à lancer par le mainteneur, avec la mesure de performance.
+Statut : fait le 10/12/2026, en local seulement, sur `main` (commit de travail `f625fed`), rien n'est poussé, étiqueté ni publié. Les tests de `PassedCheckTests` (17) échouaient à 8 sur 17 sans le changement de `AgentHook` (les fins sans changement et hors du périmètre lançaient la vérification). `dotnet build --no-restore` sans avertissement, `dotnet test --no-build` vert (1681 tests), et `scripts/test-template.sh --only sample-hooks` vert, avec sa nouvelle sonde : dans le dépôt git de la solution, une fin de Codex passe la vérification, la suivante après un changement de `docs/decisions.md` seul laisse finir sans elle, et un fichier non suivi de `src/` qui lit l'horloge la relance et bloque sur HS010. Le build de la sonde n'écrit aucun fichier que git voit dans le périmètre : l'empreinte relue après la vérification est celle d'avant, et l'enregistrement a lieu dès la première fin. CI complète de `ci/pb-147` verte sur tous ses jobs (run 48662361629 : `build`, `demo`, `generated-workflow` et les neuf groupes du template), `main` poussé le 10/12/2026 après l'accord du mainteneur.
 
 **Résultat observable**
 
@@ -5897,6 +5897,16 @@ Le mainteneur, sur Brenier Demo Location, 10/12/2026 : le hook de fin lance `Che
 ```text
 dotnet build --no-restore && dotnet test --no-build
 scripts/test-template.sh --only sample-hooks
+```
+
+### PB-148 : Publier `0.3.0-preview.6`
+
+Statut : en cours le 10/12/2026. Prévu, comme PB-146 : `Directory.Build.props` à `0.3.0-preview.6`, les lignes d'installation du README racine, de `docs/getting-started.md` et du README du paquet de templates, les liens des README des trois paquets à l'étiquette `v0.3.0-preview.6`, le paragraphe « Status and limitations » du README, l'exemple de version locale de `CONTRIBUTING.md`, et la section de `CHANGELOG.md` datée du 10/12/2026 avec son lien vers la release et sa mise à niveau depuis `0.3.0-preview.5`, dans un seul commit, sa CI verte. Puis l'étiquette annotée `v0.3.0-preview.6` sur ce commit, après l'accord du mainteneur (10/12/2026), l'approbation de l'environnement `nuget` par le mainteneur, `verify` vert et la release GitHub en préversion. Le paquet de templates ne change pas depuis `0.3.0-preview.5` : la préversion livre PB-147, qui vit dans l'outil. Brenier Demo Location se met ensuite à niveau sur les paquets publiés.
+
+**Acceptation**
+
+```text
+scripts/verify-published.sh 0.3.0-preview.6 <dossier> --clean
 ```
 
 ## 8. Incréments suivants

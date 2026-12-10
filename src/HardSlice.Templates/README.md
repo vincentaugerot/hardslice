@@ -5,7 +5,7 @@
 This is a preview. It holds the `hardslice-api` solution template: an ASP.NET Core API in vertical slices around a rich domain, persisted in PostgreSQL with EF Core, with a `Bookings` sample module, or empty with `--no-sample`. The API limits the requests of each address on all its endpoints, reads the address of a client behind the proxies that its configuration names, serves its OpenAPI document at `/openapi/v1.json` and its health check at `/health`, and its `Dockerfile` builds its image for production. A command writes the messages of its outbox in its transaction: once it has committed, the outbox publishes each one at least once, with retries, to the after-commit handler that produces an external effect of a domain event, such as an e-mail, with a key for the idempotency of the effect, and `/health/outbox` answers 503 while a message has failed for good.
 
 ```text
-dotnet new install HardSlice.Templates@0.3.0-preview.5
+dotnet new install HardSlice.Templates@0.3.0-preview.6
 dotnet new hardslice-api --name Rooms
 cd Rooms
 bash scripts/check.sh     # macOS, Linux, Git Bash
@@ -34,9 +34,9 @@ Every generated solution references [HardSlice.Analyzers](https://www.nuget.org/
 
 ## Documentation
 
-- [Getting started](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.5/docs/getting-started.md)
-- [Item templates](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.5/docs/item-templates.md)
-- [Agent loop: hooks, protected files and skills](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.5/docs/agent-loop.md)
-- [Rules](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.5/docs/rules.md)
-- [Changelog](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.5/CHANGELOG.md)
+- [Getting started](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.6/docs/getting-started.md)
+- [Item templates](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.6/docs/item-templates.md)
+- [Agent loop: hooks, protected files and skills](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.6/docs/agent-loop.md)
+- [Rules](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.6/docs/rules.md)
+- [Changelog](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.6/CHANGELOG.md)
 - [License (MIT)](https://github.com/vincentaugerot/hardslice/blob/main/LICENSE)
