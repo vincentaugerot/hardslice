@@ -21,7 +21,7 @@ internal sealed class AggregateNameConfiguration : IEntityTypeConfiguration<Aggr
         // aggregate only while its xmin is the one it loaded. A command that changes an aggregate another request changed since it
         // loaded it saves nothing: TransactionBehavior answers it with 409. A shadow property, so that the domain knows nothing of
         // it, which the migration of the aggregate records in the model without creating a column.
-        builder.Property<uint>("Version").IsRowVersion();
+        builder.Property<uint>("RowVersion").IsRowVersion();
 
         builder.Ignore(aggregate => aggregate.DomainEvents);
     }

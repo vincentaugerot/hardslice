@@ -117,7 +117,7 @@ public sealed class HoldBeforeCommitTests(PostgresDatabase database)
             {
                 builder.ToTable("HoldBeforeCommitCounters");
                 builder.HasKey(counter => counter.Id);
-                builder.Property<uint>("Version").IsRowVersion();
+                builder.Property<uint>("RowVersion").IsRowVersion();
             });
         }
     }

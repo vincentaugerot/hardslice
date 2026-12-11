@@ -12,6 +12,10 @@
     "Samples": {
       "longName": "samples",
       "shortName": ""
+    },
+    "Stored": {
+      "longName": "stored",
+      "shortName": ""
     }
   }
 }

@@ -9,7 +9,7 @@
   ],
   "identity": "HardSlice.Templates.ValueObject",
   "name": "HardSlice value object",
-  "description": "A value object of the domain of a module of a hardslice-api solution: a sealed record whose constructor takes the values of --fields and checks their rules, throwing DomainException, and its unit tests. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
+  "description": "A value object of the domain of a module of a hardslice-api solution: a sealed record whose constructor takes the values of --fields and checks their rules, throwing DomainException, and its unit tests. With --stored, for a value object stored in the row of its entity, its constructor is private, for EF Core, and its factory method Of checks the rules. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
   "shortName": "hardslice-value-object",
   "sourceName": "ValueObjectName",
   "preferNameDirectory": false,
@@ -37,6 +37,12 @@
       "type": "parameter",
       "datatype": "text",
       "description": "The class of the samples of the module that the tests of its value objects share, in PascalCase, such as --samples TaxationSamples: tests/<App>.Tests/Domain/<Module>/<Samples>.cs, an internal static class with one method per type of the domain, named after it, such as public static PriceIndex PriceIndex(). The valid value of each field of a type of the domain then calls that method, such as ValidIndex => TaxationSamples.PriceIndex(), and of a list of it a list of that value, so that the valid values of value objects that compose each other agree. The class is created with a TODO(hardslice): marker in each method when it does not exist, and the methods to add to it are printed when it does. The valid value of a base type does not change. Without --samples, each valid value of a type of the domain is a TODO(hardslice): marker of the tests."
+    },
+    "Stored": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "Generates the form of a value object stored in the row of its entity with ComplexProperty: a private constructor, which EF Core reads a stored row through as it is, so that a rule hardened later never refuses a row already stored, and a static factory method Of, which trims each text, reads a blank optional text as none and checks the rules. Its tests build it through Of."
     },
     "AppName": {
       "type": "bind",
@@ -1011,6 +1017,36 @@
       },
       "replaces": "FieldArguments"
     },
+    "FieldStoredArguments": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldsTriples",
+        "steps": [
+          {
+            "regex": ",",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "([^:\u001e]+):string:[^:\u001e]+",
+            "replacement": "$1.Trim()"
+          },
+          {
+            "regex": "([^:\u001e]+):string\\?:[^:\u001e]+",
+            "replacement": "string.IsNullOrWhiteSpace($1) ? null : $1.Trim()"
+          },
+          {
+            "regex": "([^:\u001e]+):[^:\u001e]+:[^:\u001e]+",
+            "replacement": "$1"
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "FieldStoredArguments"
+    },
     "FieldAssignments": {
       "type": "generated",
       "generator": "regex",
@@ -1216,6 +1252,75 @@
         ]
       },
       "replaces": "FieldAssertions"
+    },
+    "HasTextField": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FieldsList",
+        "pattern": "(?:^|,)[A-Za-z0-9]+:string\\??(?:,|$)"
+      }
+    },
+    "FieldPaddedValues": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldsList",
+        "steps": [
+          {
+            "regex": ",",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "([A-Za-z0-9]+):string(?=\u001e|$)",
+            "replacement": "$\" {Valid$1} \""
+          },
+          {
+            "regex": "([A-Za-z0-9]+):string\\?(?=\u001e|$)",
+            "replacement": "\" \""
+          },
+          {
+            "regex": "([A-Za-z0-9]+):[^\u001e\"]+(?=\u001e|$)",
+            "replacement": "Valid$1"
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "FieldPaddedValues"
+    },
+    "FieldTrimAssertions": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldsList",
+        "steps": [
+          {
+            "regex": ",",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "([A-Za-z0-9]+):string(?=\u001e|$)",
+            "replacement": "        value.$1.ShouldBe(Valid$1);\n"
+          },
+          {
+            "regex": "([A-Za-z0-9]+):string\\?(?=\u001e|$)",
+            "replacement": "        value.$1.ShouldBeNull();\n"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:[^\u001e\\n]+(?=\u001e|$)",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ""
+          }
+        ]
+      },
+      "replaces": "FieldTrimAssertions"
     },
     "FieldSamples": {
       "type": "generated",

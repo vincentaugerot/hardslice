@@ -775,7 +775,7 @@ public sealed class TemplatePackageTests
             symbols.GetProperty(symbol).GetProperty("replaces").GetString().ShouldBe(token);
             host.RootElement.GetProperty("symbolInfo").GetProperty(symbol).GetProperty("longName").GetString().ShouldBe(option);
         }
-        symbols.GetProperty("Response").GetProperty("defaultValue").GetString().ShouldBe("id");
+        symbols.GetProperty("Response").TryGetProperty("defaultValue", out _).ShouldBeFalse();
         host.RootElement.GetProperty("symbolInfo").GetProperty("Response").GetProperty("longName").GetString().ShouldBe("response");
         var steps = symbols.GetProperty("ResponseType").GetProperty("parameters").GetProperty("steps").EnumerateArray().ToArray();
         foreach (var (response, written) in new[] { ("id", "Guid"), ("none", "bool"), ("ImportedScheduleDto", "ImportedScheduleDto") })
@@ -805,11 +805,39 @@ public sealed class TemplatePackageTests
         tests.ShouldContain("namespace MyApp.IntegrationTests.Features.ModuleName.CommandName;");
         tests.ShouldContain("    public async Task Holds_a_cycle_back_with_its_reason()");
         tests.ShouldContain("    public async Task Lets_a_cycle_go_and_sends_the_command()");
-        Regex.Count(tests, Regex.Escape("        var cycles = new RecurringCommandCycles<CommandNameCommand, ResponseTypeName>(app);")).ShouldBe(2);
-        Regex.Count(tests, Regex.Escape("        // TODO(hardslice): set up the state in which CommandNameCondition ")).ShouldBe(2);
+        Regex.Count(tests, Regex.Escape("        var cycles = new RecurringCommandCycles<CommandNameCommand, ResponseTypeName>(app);")).ShouldBe(3);
+        Regex.Count(tests, Regex.Escape("        // TODO(hardslice): set up the state in which CommandNameCondition ")).ShouldBe(3);
         tests.ShouldContain("var held = await Should.ThrowAsync<HeldCycleException>(cycles.RunNextAsync());");
         tests.ShouldContain("held.Message.ShouldBe(\"TODO(hardslice): ");
         tests.ShouldContain("(await cycles.NextDueAsync()).ShouldBeGreaterThan(cycles.Clock.GetUtcNow(), ");
+    }
+
+    // PB-158, Brenier 63 and 69: the tests of a condition named RecurringCommandCycles<TCommand, Guid> by default, which a command that
+    // returns its DTO did not compile with. Without --response, they let the compiler read what the command returns from its
+    // declaration, through RecurringCommandCycles.Of. --response still names it. --never-holds-back leaves out the test of a cycle
+    // held back, for a condition that only delays a cycle.
+    [Fact]
+    public void Condition_item_template_reads_the_response_of_the_command_and_leaves_out_the_held_cycle_of_a_condition_that_never_holds_back()
+    {
+        var root = ConditionTemplateRoot(FindRepositoryRoot());
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        using var host = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "dotnetcli.host.json")));
+        var symbols = template.RootElement.GetProperty("symbols");
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameConditionTests.cs"));
+        var condition = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "CommandName", "CommandNameCondition.cs"));
+        var cycles = File.ReadAllText(Path.Combine(TemplateRoot(FindRepositoryRoot()), "tests", "MyApp.IntegrationTests", "RecurringCommandCycles.cs"));
+
+        symbols.GetProperty("ResponseGiven").GetProperty("parameters").GetProperty("source").GetString().ShouldBe("ResponseOrEmpty");
+        symbols.GetProperty("ResponseIsAccepted").GetProperty("value").GetString().ShouldBe("(!ResponseGiven || ResponseIsId || ResponseIsNone || ResponseIsPascalCase)");
+        symbols.GetProperty("NeverHoldsBack").GetProperty("datatype").GetString().ShouldBe("bool");
+        host.RootElement.GetProperty("symbolInfo").GetProperty("NeverHoldsBack").GetProperty("longName").GetString().ShouldBe("never-holds-back");
+        Regex.Count(tests, Regex.Escape("#if (ResponseGiven)\n        var cycles = new RecurringCommandCycles<CommandNameCommand, ResponseTypeName>(app);\n#else\n"
+            + "        var cycles = RecurringCommandCycles.Of(app, (CommandNameCommand command) => command);\n#endif\n")).ShouldBe(3);
+        tests.ShouldContain("#if (!NeverHoldsBack)\n    [Fact]\n    public async Task Holds_a_cycle_back_with_its_reason()");
+        tests[tests.IndexOf("#else\n    // CommandNameCondition never holds", StringComparison.Ordinal)..].ShouldNotContain("Holds_a_cycle_back");
+        condition.ShouldContain("#if (NeverHoldsBack)\n    // Always null: the command is sent at each cycle, once the condition returns.");
+        cycles.ShouldContain("public static class RecurringCommandCycles\n{\n    public static RecurringCommandCycles<TCommand, TResponse> Of<TCommand, TResponse>(\n"
+            + "        AppFactory app,\n        Func<TCommand, ICommand<TResponse>> command,\n");
     }
 
     // PB-094: every refusal fails the generation, after excluding every file, and says that nothing was created. The last action prints
@@ -937,29 +965,29 @@ public sealed class TemplatePackageTests
         var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
         var addAggregate = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-aggregate", "SKILL.md"));
 
-        mapping.ShouldContain("        builder.Property<uint>(\"Version\").IsRowVersion();\n");
+        mapping.ShouldContain("        builder.Property<uint>(\"RowVersion\").IsRowVersion();\n");
         mapping.ShouldContain("TransactionBehavior answers it with 409");
-        aggregate.ShouldNotContain("Version");
+        aggregate.ShouldNotContain("RowVersion");
         context.ShouldContain("SaveRootsOfChangedChildren();\n        return base.SaveChanges(acceptAllChangesOnSuccess);");
         context.ShouldContain("SaveRootsOfChangedChildren();\n        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);");
         context.ShouldContain("foreignKey.PrincipalToDependent is not null");
         context.ShouldContain("root.State = EntityState.Modified;");
         context.ShouldContain("but its mapping has no column besides its key and its concurrency token");
 
-        agents.ShouldContain("Concurrent commands fall in three cases, as `add-slice` details: one that creates an aggregate under a unique key relies on its unique index, whose violation the pipeline answers with 409; one that changes a stored aggregate, its root or only a child, relies on the concurrency token `Version` on `xmin` that `hardslice-aggregate` maps, and a change saved by another request since the load is answered with 409 too, for the caller or the next cycle to retry; a merge that must never fail takes a transaction lock.");
+        agents.ShouldContain("Concurrent commands fall in three cases, as `add-slice` details: one that creates an aggregate under a unique key relies on its unique index, whose violation the pipeline answers with 409; one that changes a stored aggregate, its root or only a child, relies on the concurrency token `RowVersion` on `xmin` that `hardslice-aggregate` maps, and a change saved by another request since the load is answered with 409 too, for the caller or the next cycle to retry; a merge that must never fail takes a transaction lock.");
         addSlice.ShouldNotContain("the index and the 409 cover the others");
         addSlice.ShouldContain("keep it for a merge that must never fail, as the next item says.");
         addSlice.ShouldContain("three cases, each with its own protection. A creation under a unique key relies on the unique index and its 409");
-        addSlice.ShouldContain("A change of a stored aggregate relies on its concurrency token, the shadow property `Version` on `xmin` that `dotnet new hardslice-aggregate` maps");
+        addSlice.ShouldContain("A change of a stored aggregate relies on its concurrency token, the shadow property `RowVersion` on `xmin` that `dotnet new hardslice-aggregate` maps");
         addSlice.ShouldContain("A merge that must never fail, such as a collection that enriches what a concurrent run stored and would lose an observation on a 409, takes the transaction lock");
         addSlice.ShouldContain("[Concurrent changes](../add-aggregate/SKILL.md#concurrent-changes)");
         addAggregate.ShouldContain("## Concurrent changes\n");
-        addAggregate.ShouldContain("Keep the line `builder.Property<uint>(\"Version\").IsRowVersion();`");
+        addAggregate.ShouldContain("Keep the line `builder.Property<uint>(\"RowVersion\").IsRowVersion();`");
         addAggregate.ShouldContain("Its column `xmin` is the concurrency token, which Npgsql never creates");
         addAggregate.ShouldContain("`TransactionBehavior` turns the `DbUpdateConcurrencyException` into a `ConflictException`, answered with 409");
         addAggregate.ShouldContain("The token of the root covers its children held in its collection.");
         addAggregate.ShouldContain("The token never covers a creation");
-        addAggregate.ShouldContain("- Remove the concurrency token `Version` from a mapping");
+        addAggregate.ShouldContain("- Remove the concurrency token `RowVersion` from a mapping");
     }
 
     // PB-093: hardslice-aggregate generates the test of the model that holds its concurrency token, which passes as generated, the
@@ -976,7 +1004,7 @@ public sealed class TemplatePackageTests
         var addAggregate = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-aggregate", "SKILL.md"));
         string[] assertions =
         [
-            "        version.IsShadowProperty().ShouldBeTrue();\n",
+            "        version.IsShadowProperty().ShouldBeTrue(\n",
             "        version.ClrType.ShouldBe(typeof(uint));\n",
             "        version.IsConcurrencyToken.ShouldBeTrue();\n",
             "        version.ValueGenerated.ShouldBe(Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.OnAddOrUpdate);\n",
@@ -985,11 +1013,11 @@ public sealed class TemplatePackageTests
 
         generated.ShouldContain("namespace MyApp.IntegrationTests.Features.ModuleName;");
         generated.ShouldContain("public sealed class AggregateNameConfigurationTests(PostgresDatabase database)");
-        generated.ShouldContain("    public async Task Maps_the_Version_of_AggregateName_on_xmin_as_its_concurrency_token()");
-        generated.ShouldContain("db.Model.FindEntityType(typeof(AggregateName))?.FindProperty(\"Version\");");
+        generated.ShouldContain("    public async Task Maps_the_RowVersion_of_AggregateName_on_xmin_as_its_concurrency_token()");
+        generated.ShouldContain("db.Model.FindEntityType(typeof(AggregateName))?.FindProperty(\"RowVersion\");");
         generated.ShouldNotContain("TODO(hardslice):");
-        sample.ShouldContain("    public async Task Maps_the_Version_of_Booking_on_xmin_as_its_concurrency_token()");
-        sample.ShouldContain("db.Model.FindEntityType(typeof(Booking))?.FindProperty(\"Version\");");
+        sample.ShouldContain("    public async Task Maps_the_RowVersion_of_Booking_on_xmin_as_its_concurrency_token()");
+        sample.ShouldContain("db.Model.FindEntityType(typeof(Booking))?.FindProperty(\"RowVersion\");");
         foreach (var assertion in assertions)
         {
             generated.ShouldContain(assertion);
@@ -1000,11 +1028,39 @@ public sealed class TemplatePackageTests
 
         addAggregate.ShouldContain("and the integration test of its concurrency token in `tests/MyApp.IntegrationTests/Features/<Module>/<Aggregate>ConfigurationTests.cs`");
         addAggregate.ShouldContain("and `<Aggregate>ConfigurationTests` fails without it.");
-        addAggregate.ShouldContain("- An aggregate mapped before its token, by hand or by an earlier template, gets the line `builder.Property<uint>(\"Version\").IsRowVersion();` in its mapping, then a migration of its own");
+        addAggregate.ShouldContain("- An aggregate mapped before its token, by hand or by an earlier template, gets the line `builder.Property<uint>(\"RowVersion\").IsRowVersion();` in its mapping, then a migration of its own");
         addAggregate.ShouldContain("write above it the comment `// xmin is a system column of every PostgreSQL table: Npgsql generates no SQL for it, and this migration only records the concurrency token of <Aggregate>Configuration in the model.`, and add no SQL.");
         addAggregate.ShouldContain("Then add the test that the template generates for a new aggregate");
-        addAggregate.ShouldContain("  public async Task Maps_the_Version_of_<Aggregate>_on_xmin_as_its_concurrency_token()");
+        addAggregate.ShouldContain("  public async Task Maps_the_RowVersion_of_<Aggregate>_on_xmin_as_its_concurrency_token()");
         addAggregate.ShouldContain("The integration test of the 409 comes with the first command that changes the aggregate, as `add-slice` says");
+    }
+
+    // PB-158, Brenier 16 and 53: EF Core maps a property without setter only once the mapping names it, and a migration without its
+    // column passed every test. The generated test of the mapping fails on a public property that the model does not hold, unless the
+    // test lists it in NotStored. The token takes a name that a domain does not use, RowVersion, whose shadow property tells a
+    // property of the same name in the aggregate.
+    [Fact]
+    public void Aggregates_get_a_test_that_every_public_property_is_mapped_and_a_token_named_RowVersion()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var template = TemplateRoot(repositoryRoot);
+        var generated = File.ReadAllText(Path.Combine(AggregateTemplateRoot(repositoryRoot), "tests", "MyApp.IntegrationTests", "Features", "ModuleName",
+            "AggregateNameConfigurationTests.cs"));
+        var sample = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "Features", "Bookings", "BookingConfigurationTests.cs"));
+        var addAggregate = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-aggregate", "SKILL.md"));
+
+        foreach (var (tests, name) in new[] { (generated, "AggregateName"), (sample, "Booking") })
+        {
+            tests.ShouldContain($"    private static readonly string[] NotStored = [nameof({name}.DomainEvents)];\n");
+            tests.ShouldContain($"    public async Task Maps_every_public_property_of_{name}()\n");
+            tests.ShouldContain($"        var unmapped = typeof({name}).GetProperties(BindingFlags.Public | BindingFlags.Instance)\n");
+            tests.ShouldContain("            .Where(name => !mapped.Contains(name) && !NotStored.Contains(name));\n");
+            tests.ShouldContain($"            \"{name} declares a property RowVersion, which takes the place of the concurrency token: rename it after its business meaning, such as Revision.\");\n");
+            tests.ShouldNotContain("\"Version\"");
+        }
+
+        addAggregate.ShouldContain("`RowVersion` is the name of the token: a business version of the aggregate takes another name, such as `Revision`.");
+        addAggregate.ShouldContain("and `<Aggregate>ConfigurationTests` fails on a property it does not map. A property that the table does not store, such as a value computed from the others, is ignored with `builder.Ignore` and listed in `NotStored` of that test.");
     }
 
     // PB-099: a name that a template replaces (an aggregate, an entity, an identifier, a module, a slice, an event, the application)
@@ -1765,8 +1821,12 @@ public sealed class TemplatePackageTests
         slice.ShouldContain(template == "hardslice-command"
             ? $"    public {name}Validator()\n    {{\n        ParameterRules\n    }}\n"
             : $"    public {name}Validator()\n    {{\n#if (HasFilterRules)\n        ParameterRules\n#endif\n");
-        unitTests.ShouldContain($"_validator.TestValidate(new {name}{kind}(ParameterValues))");
-        unitTests.ShouldContain($"var result = _validator.TestValidate(new {name}{kind}(ParameterNulls));\n\n        ParameterMissingAssertions\n");
+        unitTests.ShouldContain($"await ValidateAsync(new {name}{kind}(ParameterValues))");
+        unitTests.ShouldContain($"var result = await ValidateAsync(new {name}{kind}(ParameterNulls));\n\n        ParameterMissingAssertions\n");
+        // PB-158: a validator that receives a service runs its rules of MustAsync, which TestValidate refuses on every case.
+        unitTests.ShouldContain($"_validator.TestValidateAsync({variable}, cancellationToken: TestContext.Current.CancellationToken);");
+        unitTests.ShouldNotContain(".TestValidate(");
+        unitTests.ShouldNotContain("public void ");
     }
 
     // PB-070, PB-105: each listed type has a value of its own in the tests, a C# expression, the text of the query string and of the route, and
@@ -2130,9 +2190,9 @@ public sealed class TemplatePackageTests
         var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "CommandName", "CommandName.cs"));
         slice.ShouldContain("    // .When(command => command.FirstOptionalFieldName is not null, ApplyConditionTo.CurrentValidator).\n");
         var unitTests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Features", "ModuleName", "CommandName", "CommandNameValidatorTests.cs"));
-        unitTests.ShouldContain("#if (!FieldsIsList || HasRequiredFields)\n\n    [Fact]\n    public void Names_every_missing_field()");
-        unitTests.ShouldContain("    public void Accepts_a_command_without_its_optional_fields()\n    {\n        _validator.TestValidate(new CommandNameCommand(ParameterValuesWithoutOptional))");
-        unitTests.ShouldContain("        var result = _validator.TestValidate(new CommandNameCommand(ParameterValuesWithEmptyGuids));\n\n        result.Errors.Select(error => error.PropertyName).ShouldBe([OptionalGuidNames]);");
+        unitTests.ShouldContain("#if (!FieldsIsList || HasRequiredFields)\n\n    [Fact]\n    public async Task Names_every_missing_field()");
+        unitTests.ShouldContain("    public async Task Accepts_a_command_without_its_optional_fields()\n    {\n        (await ValidateAsync(new CommandNameCommand(ParameterValuesWithoutOptional)))");
+        unitTests.ShouldContain("        var result = await ValidateAsync(new CommandNameCommand(ParameterValuesWithEmptyGuids));\n\n        result.Errors.Select(error => error.PropertyName).ShouldBe([OptionalGuidNames]);");
         var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"));
         tests.ShouldContain("#if ((!ParametersIsNone && RejectsMissingFields) || ReceivesFile)\nusing Microsoft.AspNetCore.Http;");
         tests.ShouldContain("#elif (!RejectsMissingFields)\n\n    // Every field of the body is optional, so the request without them is valid");
@@ -2177,8 +2237,8 @@ public sealed class TemplatePackageTests
         var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "QueryName", "QueryName.cs"));
         slice.ShouldContain(".Where(aggregate => query.FirstOptionalFilterName == null || aggregate.FirstOptionalFilterName == query.FirstOptionalFilterName)");
         var unitTests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Features", "ModuleName", "QueryName", "QueryNameValidatorTests.cs"));
-        unitTests.ShouldContain("#if (HasRequiredFilters)\n\n    [Fact]\n    public void Names_every_missing_filter()");
-        unitTests.ShouldContain("        _validator.TestValidate(new QueryNameQuery(ValuesWithoutOptionalFilters))\n            .ShouldNotHaveAnyValidationErrors();");
+        unitTests.ShouldContain("#if (HasRequiredFilters)\n\n    [Fact]\n    public async Task Names_every_missing_filter()");
+        unitTests.ShouldContain("        (await ValidateAsync(new QueryNameQuery(ValuesWithoutOptionalFilters)))\n            .ShouldNotHaveAnyValidationErrors();");
         var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "QueryName", "QueryNameTests.cs"));
         tests.ShouldContain("#if (HasRequiredQueryStringFilters || HasStringRouteFilters)\nusing Microsoft.AspNetCore.Http;");
     }
@@ -2243,7 +2303,7 @@ public sealed class TemplatePackageTests
         tests.ShouldContain("    public async Task Reads_the_first_page_when_the_request_gives_none()");
         tests.ShouldContain("#if (ResultIsSummary || ResultIsPage || ReadsSingleton)\n    // Stores, outside the application, the AggregateName that the query reads in the database <isolated>");
         var unitTests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Features", "ModuleName", "QueryName", "QueryNameValidatorTests.cs"));
-        unitTests.ShouldContain("    public void Refuses_a_page_out_of_range(int page)");
+        unitTests.ShouldContain("    public async Task Refuses_a_page_out_of_range(int page)");
     }
 
     // The value of the generated symbol <symbol> of a template.json for the values <inputs> of its parameters, as the template engine
@@ -2604,7 +2664,7 @@ public sealed class TemplatePackageTests
         tests.ShouldContain("        var response = await app.CreateClient().PostAsync(Route, FormWith(null), TestContext.Current.CancellationToken);");
         tests.ShouldContain("    private static MultipartFormDataContent FormWith(byte[]? content)");
         File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Features", "ModuleName", "CommandName", "CommandNameValidatorTests.cs"))
-            .ShouldContain("    public void Refuses_a_file_beyond_its_limit()");
+            .ShouldContain("    public async Task Refuses_a_file_beyond_its_limit()");
     }
 
     // Every handler reads the aggregate without tracking, and projects it to the DTO of the slice or, for a summary, its group (HS006).
@@ -3384,8 +3444,9 @@ public sealed class TemplatePackageTests
             symbols.GetProperty(token).GetProperty("replaces").GetString().ShouldBe(token);
 
         valueObject.ShouldStartWith("#if (HasOtherModuleField)\nFieldUsings\n\n#endif\nnamespace MyApp.Domain.ModuleName;\n");
-        valueObject.ShouldContain("\npublic sealed record ValueObjectName\n{\n    public ValueObjectName(FieldParameters)\n    {\nFieldRules        // TODO(hardslice): add the rules of the values of ValueObjectName");
-        valueObject.ShouldContain("\nFieldAssignments    }\n\nFieldProperties\n#if (HasListField)\n");
+        valueObject.ShouldContain("\npublic sealed record ValueObjectName\n{\n#if (Stored)\n");
+        valueObject.ShouldContain("\n#else\n    public ValueObjectName(FieldParameters)\n    {\nFieldRules        // TODO(hardslice): add the rules of the values of ValueObjectName");
+        valueObject.ShouldContain("\nFieldAssignments    }\n\nFieldProperties\n#endif\n#if (HasListField)\n");
         valueObject.ShouldEndWith("        return hash.ToHashCode();\n    }\n#endif\n}\n");
         valueObject.ShouldNotContain(" set;");
         valueObject.ShouldNotContain(" init;");
@@ -3467,6 +3528,39 @@ public sealed class TemplatePackageTests
         foreach (var (symbol, value) in expected)
             if (symbol == refusedBy || refusedBy.Length == 0 || symbol == "FieldsAreWellFormed")
                 Evaluated(symbols, symbol, inputs).ShouldBe(value, $"{symbol} of --fields {list}");
+    }
+
+    // PB-158, Brenier 33: --stored generates the form of a value object stored in the row of its entity, which add-aggregate
+    // recommends: a private constructor that EF Core reads a stored row through without the rules, so that a rule hardened later never
+    // refuses a row already stored, and a factory method Of that trims each text, reads a blank optional text as none and checks the
+    // rules. Its tests build it through Of, and one test proves the trimming. Without --stored, the form does not change.
+    [Fact]
+    public void Value_object_item_template_generates_a_private_constructor_and_a_factory_method_Of_with_stored()
+    {
+        var root = ValueObjectTemplateRoot(FindRepositoryRoot());
+        using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        using var host = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "dotnetcli.host.json")));
+        var symbols = config.RootElement.GetProperty("symbols");
+        var valueObject = File.ReadAllText(Path.Combine(root, "src", "MyApp.Domain", "ModuleName", "ValueObjectName.cs"));
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Domain", "ModuleName", "ValueObjectNameTests.cs"));
+        var inputs = new Dictionary<string, string> { ["Fields"] = "Name:string,Email:string?,Rate:decimal,Tags:string[],Ceiling:Taxation.Money?" };
+
+        symbols.GetProperty("Stored").GetProperty("datatype").GetString().ShouldBe("bool");
+        symbols.GetProperty("Stored").GetProperty("defaultValue").GetString().ShouldBe("false");
+        host.RootElement.GetProperty("symbolInfo").GetProperty("Stored").GetProperty("longName").GetString().ShouldBe("stored");
+        Evaluated(symbols, "FieldStoredArguments", inputs).ShouldBe("name.Trim(), string.IsNullOrWhiteSpace(email) ? null : email.Trim(), rate, tags, ceiling");
+        Evaluated(symbols, "HasTextField", inputs).ShouldBe("true");
+        Evaluated(symbols, "HasTextField", new Dictionary<string, string> { ["Fields"] = "Rate:decimal,Tags:string[]" }).ShouldBe("false");
+        Evaluated(symbols, "FieldPaddedValues", inputs).ShouldBe("$\" {ValidName} \", \" \", ValidRate, ValidTags, ValidCeiling");
+        Evaluated(symbols, "FieldTrimAssertions", inputs).ShouldBe("        value.Name.ShouldBe(ValidName);\n        value.Email.ShouldBeNull();\n");
+        valueObject.ShouldContain("#if (Stored)\n    // The constructor of EF Core, which reads a stored row through it as it is, one parameter per property, named after it: a rule\n"
+            + "    // hardened later never refuses a row already stored. The domain builds each ValueObjectName with Of.\n    private ValueObjectName(FieldParameters)\n    {\nFieldAssignments    }\n");
+        valueObject.ShouldContain("    public static ValueObjectName Of(FieldParameters)\n    {\nFieldRules        // TODO(hardslice): ");
+        valueObject.ShouldContain("        return new(FieldStoredArguments);\n    }\n#else\n    public ValueObjectName(FieldParameters)\n");
+        tests.ShouldContain("#if (Stored && HasTextField)\n    // Of trims each text, and reads a blank optional text as none.\n    [Fact]\n"
+            + "    public void Of_trims_each_text_and_reads_a_blank_optional_text_as_none()\n    {\n        var value = Create(FieldPaddedValues);\n\nFieldTrimAssertions    }\n");
+        tests.ShouldContain("#if (Stored)\n    private static ValueObjectName Create(FieldParameters) =>\n        ValueObjectName.Of(FieldArguments);\n#else\n"
+            + "    private static ValueObjectName Create(FieldParameters) =>\n        new(FieldArguments);\n#endif\n");
     }
 
     // PB-121: a field <Type>[] is taken as an IEnumerable<Type>, copied into a read-only list held as an IReadOnlyList<Type>, and
@@ -3687,7 +3781,7 @@ public sealed class TemplatePackageTests
         symbols.GetProperty("SampleSignatures").GetProperty("fileRename").GetString().ShouldBe("SampleSignatures");
         symbols.GetProperty("SamplesUsed").GetProperty("value").GetString().ShouldBe("(HasSamples && HasSampleType)");
 
-        tests.ShouldEndWith("        new(FieldArguments);\n\n#if (SamplesUsed)\nFieldValuesFromSamples}\n#else\nFieldSamples}\n#endif\n");
+        tests.ShouldEndWith("        new(FieldArguments);\n#endif\n\n#if (SamplesUsed)\nFieldValuesFromSamples}\n#else\nFieldSamples}\n#endif\n");
         samples.ShouldStartWith("using MyApp.Domain.ModuleName;\n#if (HasOtherModuleField)\nFieldUsings\n#endif\n\nnamespace MyApp.Tests.Domain.ModuleName;\n");
         samples.ShouldEndWith("\ninternal static class SamplesClassName\n{\nSampleMethods}\n");
         // The place of the class and the form of its samples, in add-aggregate.
@@ -4669,7 +4763,7 @@ public sealed class TemplatePackageTests
         MarkdownLines(agents).ShouldBeLessThan(150);
 
         var neverChanges = Section(addAggregate, headings[0]);
-        neverChanges.ShouldContain("- Keep the line `builder.Property<uint>(\"Version\").IsRowVersion();` of its mapping and `<Aggregate>ConfigurationTests` as generated.");
+        neverChanges.ShouldContain("- Keep the line `builder.Property<uint>(\"RowVersion\").IsRowVersion();` of its mapping and `<Aggregate>ConfigurationTests` as generated.");
         neverChanges.ShouldContain("The token and its test of the model cover the first method that changes the aggregate later");
         neverChanges.ShouldContain("- The integration test of the 409 waits for that first method");
 

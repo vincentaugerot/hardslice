@@ -9,7 +9,10 @@ using MyApp.Shared.Messaging;
 namespace MyApp.ArchitectureTests;
 
 // The compiled application as the architecture tests see it. ArchUnitNET reads each type's dependencies, method bodies
-// included, and folds compiler-generated types (lambdas, async state machines) into the type that declares them.
+// included, and folds compiler-generated types (lambdas, async state machines) into the type that declares them. The types that
+// the compiler generates and the parameters of their generic methods, such as the inline array of a call to a params
+// ReadOnlySpan<T> overload (<PrivateImplementationDetails>.InlineArrayElementRef<TBuffer, TElement>), belong to no module: no
+// test reads them, as a type of the application or as a type it uses.
 internal static class Application
 {
     public static readonly Assembly DomainAssembly = typeof(DomainException).Assembly;
@@ -35,15 +38,21 @@ internal static class Application
         .ToLookup(dependency => dependency.Source, dependency => dependency.Target));
 
     public static IEnumerable<IType> TypesOf(Assembly assembly) =>
-        Architecture.Value.Types.Where(type => type.Assembly.FullName == assembly.FullName);
+        Architecture.Value.Types.Where(type => type.Assembly.FullName == assembly.FullName && !IsCompilerGenerated(type));
 
     // Each type the given type uses, once, other than itself.
     public static IEnumerable<ReferencedType> TypesUsedBy(IType type) =>
         type.Dependencies
+            .Where(dependency => !IsCompilerGenerated(dependency.Target))
             .Select(dependency => ReferencedType.From(dependency.Target))
             .Concat(Catches.Value[ReferencedType.From(type)])
             .Where(target => target != ReferencedType.From(type))
             .Distinct();
+
+    // A type that the compiler generates, or a generic parameter, which is no type of a module: ArchUnitNET gives one of a method
+    // of <PrivateImplementationDetails> without namespace nor assembly.
+    private static bool IsCompilerGenerated(IType type) =>
+        type is GenericParameter || type.IsCompilerGenerated || type.Name.StartsWith('<');
 
     public static bool IsDeclaredIn(ReferencedType type, Assembly assembly) => type.AssemblyFullName == assembly.FullName;
 

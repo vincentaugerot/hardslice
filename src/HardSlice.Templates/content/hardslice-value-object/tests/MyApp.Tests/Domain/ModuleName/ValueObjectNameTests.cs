@@ -16,11 +16,26 @@ public sealed class ValueObjectNameTests
 FieldAssertions        value.ShouldBe(Valid());
     }
 
+#if (Stored && HasTextField)
+    // Of trims each text, and reads a blank optional text as none.
+    [Fact]
+    public void Of_trims_each_text_and_reads_a_blank_optional_text_as_none()
+    {
+        var value = Create(FieldPaddedValues);
+
+FieldTrimAssertions    }
+
+#endif
 FieldRefusalTests    // A valid ValueObjectName, built anew at each call from the valid value of each field below.
     private static ValueObjectName Valid() => Create(FieldValidNames);
 
+#if (Stored)
+    private static ValueObjectName Create(FieldParameters) =>
+        ValueObjectName.Of(FieldArguments);
+#else
     private static ValueObjectName Create(FieldParameters) =>
         new(FieldArguments);
+#endif
 
 #if (SamplesUsed)
 FieldValuesFromSamples}

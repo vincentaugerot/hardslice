@@ -9,7 +9,7 @@
   ],
   "identity": "HardSlice.Templates.Condition",
   "name": "HardSlice condition of a recurring command",
-  "description": "The condition of a command that AddRecurringCommand sends, new or existing: <Command>Condition in the folder of its slice, which implements IRecurringCommandCondition<<Command>Command> and decides before each cycle whether the command is sent, and its integration tests, which hold a cycle back with its reason and let one go. It prints the line that registers it after the handler, in the module. --response names what the command returns when it is not a Guid. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
+  "description": "The condition of a command that AddRecurringCommand sends, new or existing: <Command>Condition in the folder of its slice, which implements IRecurringCommandCondition<<Command>Command> and decides before each cycle whether the command is sent, and its integration tests, which hold a cycle back with its reason and let one go, or only let one go with --never-holds-back. The tests read what the command returns from its declaration, and --response names it. It prints the line that registers it after the handler, in the module. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
   "shortName": "hardslice-condition",
   "preferNameDirectory": false,
   "tags": {
@@ -36,9 +36,14 @@
     "Response": {
       "type": "parameter",
       "datatype": "text",
-      "defaultValue": "id",
-      "description": "What the command returns, the second type argument of its AddRecurringCommand: id (a Guid, by default), none (a bool) or the PascalCase name of the DTO that its slice declares, such as ImportedScheduleDto.",
+      "description": "What the command returns, the second type argument of its AddRecurringCommand, which the tests read from the declaration of the command without it: id (a Guid), none (a bool) or the PascalCase name of the DTO that its slice declares, such as ImportedScheduleDto.",
       "fileRename": "ResponseOption"
+    },
+    "NeverHoldsBack": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "A condition that never holds the command back, such as one that delays the cycle at start until another module has written what the command reads: its tests let a cycle go, without the test of a cycle held back."
     },
     "AppName": {
       "type": "bind",
@@ -77,12 +82,20 @@
         "fallbackVariableName": "Unbound"
       }
     },
+    "ResponseOrEmpty": {
+      "type": "generated",
+      "generator": "coalesce",
+      "parameters": {
+        "sourceVariableName": "Response",
+        "fallbackVariableName": "Unbound"
+      }
+    },
     "ResponseType": {
       "type": "generated",
       "generator": "regex",
       "replaces": "ResponseTypeName",
       "parameters": {
-        "source": "Response",
+        "source": "ResponseOrEmpty",
         "steps": [
           {
             "regex": "^id$",
@@ -93,6 +106,15 @@
             "replacement": "bool"
           }
         ]
+      }
+    },
+    "ResponseGiven": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "ResponseOrEmpty",
+        "pattern": "."
       }
     },
     "AppIsKnown": {
@@ -226,24 +248,24 @@
     },
     "ResponseIsId": {
       "type": "computed",
-      "value": "(Response == \"id\")"
+      "value": "(ResponseOrEmpty == \"id\")"
     },
     "ResponseIsNone": {
       "type": "computed",
-      "value": "(Response == \"none\")"
+      "value": "(ResponseOrEmpty == \"none\")"
     },
     "ResponseIsPascalCase": {
       "type": "generated",
       "generator": "regexMatch",
       "datatype": "bool",
       "parameters": {
-        "source": "Response",
+        "source": "ResponseOrEmpty",
         "pattern": "^[A-Z][A-Za-z0-9]*$"
       }
     },
     "ResponseIsAccepted": {
       "type": "computed",
-      "value": "(ResponseIsId || ResponseIsNone || ResponseIsPascalCase)"
+      "value": "(!ResponseGiven || ResponseIsId || ResponseIsNone || ResponseIsPascalCase)"
     },
     "ModuleIsAccepted": {
       "type": "computed",

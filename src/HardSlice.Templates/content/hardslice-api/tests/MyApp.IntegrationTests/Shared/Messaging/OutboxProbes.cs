@@ -75,7 +75,7 @@ internal sealed class OutboxProbeModelCustomizer(ModelCustomizerDependencies dep
             builder.HasKey(probe => probe.Id);
             builder.Property(probe => probe.Id).ValueGeneratedNever();
             builder.Property(probe => probe.Note);
-            builder.Property<uint>("Version").IsRowVersion();
+            builder.Property<uint>("RowVersion").IsRowVersion();
         });
     }
 }

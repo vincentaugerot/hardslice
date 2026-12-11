@@ -6,20 +6,26 @@ namespace MyApp.Tests.Features.ModuleName.QueryName;
 // One test per rule of the validator: change them with the filters of the query.
 public sealed class QueryNameValidatorTests
 {
+    // A validator that receives a service, such as a reader of the database for a rule of MustAsync, gets here a fake of that service,
+    // a class of this file that implements it with the answers that the tests need.
     private readonly QueryNameValidator _validator = new();
 
+    // TestValidateAsync runs the asynchronous rules too, which TestValidate refuses with an AsyncValidatorInvokedSynchronouslyException.
+    private Task<TestValidationResult<QueryNameQuery>> ValidateAsync(QueryNameQuery query) =>
+        _validator.TestValidateAsync(query, cancellationToken: TestContext.Current.CancellationToken);
+
     [Fact]
-    public void Accepts_a_complete_query()
+    public async Task Accepts_a_complete_query()
     {
-        _validator.TestValidate(new QueryNameQuery(ParameterValues))
+        (await ValidateAsync(new QueryNameQuery(ParameterValues)))
             .ShouldNotHaveAnyValidationErrors();
     }
 #if (HasRequiredFilters)
 
     [Fact]
-    public void Names_every_missing_filter()
+    public async Task Names_every_missing_filter()
     {
-        var result = _validator.TestValidate(new QueryNameQuery(ParameterNulls));
+        var result = await ValidateAsync(new QueryNameQuery(ParameterNulls));
 
         ParameterMissingAssertions
     }
@@ -28,9 +34,9 @@ public sealed class QueryNameValidatorTests
 
     // An optional filter has no rule of presence: the query without it is valid.
     [Fact]
-    public void Accepts_a_query_without_its_optional_filters()
+    public async Task Accepts_a_query_without_its_optional_filters()
     {
-        _validator.TestValidate(new QueryNameQuery(ValuesWithoutOptionalFilters))
+        (await ValidateAsync(new QueryNameQuery(ValuesWithoutOptionalFilters)))
             .ShouldNotHaveAnyValidationErrors();
     }
 #endif
@@ -38,9 +44,9 @@ public sealed class QueryNameValidatorTests
 
     // An optional identifier may be left out, never given empty.
     [Fact]
-    public void Refuses_an_optional_identifier_given_empty()
+    public async Task Refuses_an_optional_identifier_given_empty()
     {
-        var result = _validator.TestValidate(new QueryNameQuery(ValuesWithEmptyGuids));
+        var result = await ValidateAsync(new QueryNameQuery(ValuesWithEmptyGuids));
 
         result.Errors.Select(error => error.PropertyName).ShouldBe([OptionalGuidNames]);
     }
@@ -51,9 +57,9 @@ public sealed class QueryNameValidatorTests
     [Theory]
     [InlineData(0)]
     [InlineData(int.MaxValue / QueryNameHandler.PageSize + 1)]
-    public void Refuses_a_page_out_of_range(int page)
+    public async Task Refuses_a_page_out_of_range(int page)
     {
-        var result = _validator.TestValidate(new QueryNameQuery(ParameterValues) with { Page = page });
+        var result = await ValidateAsync(new QueryNameQuery(ParameterValues) with { Page = page });
 
         result.ShouldHaveValidationErrorFor(query => query.Page);
     }

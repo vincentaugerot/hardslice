@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -10,6 +11,9 @@ namespace MyApp.IntegrationTests.Features.Bookings;
 public sealed class BookingConfigurationTests(PostgresDatabase database)
 {
     private static readonly DateTimeOffset Start = TestInstants.Start;
+
+    // The public properties of Booking that its table does not store, which BookingConfiguration ignores with builder.Ignore.
+    private static readonly string[] NotStored = [nameof(Booking.DomainEvents)];
 
     [Fact]
     public async Task Database_rejects_an_empty_period_even_when_bypassing_the_domain()
@@ -77,18 +81,42 @@ public sealed class BookingConfigurationTests(PostgresDatabase database)
     // The concurrency token of BookingConfiguration, read from the model of AppDbContext. Without it, a command that changes a booking
     // that another request changed since it loaded it overwrites that change without error. CancelBookingTests covers the 409 itself.
     [Fact]
-    public async Task Maps_the_Version_of_Booking_on_xmin_as_its_concurrency_token()
+    public async Task Maps_the_RowVersion_of_Booking_on_xmin_as_its_concurrency_token()
     {
         await using var db = database.CreateDbContext();
 
-        var version = db.Model.FindEntityType(typeof(Booking))?.FindProperty("Version");
+        var version = db.Model.FindEntityType(typeof(Booking))?.FindProperty("RowVersion");
 
-        version.ShouldNotBeNull("BookingConfiguration maps no concurrency token: keep builder.Property<uint>(\"Version\").IsRowVersion();.");
-        version.IsShadowProperty().ShouldBeTrue();
+        version.ShouldNotBeNull("BookingConfiguration maps no concurrency token: keep builder.Property<uint>(\"RowVersion\").IsRowVersion();.");
+        version.IsShadowProperty().ShouldBeTrue(
+            "Booking declares a property RowVersion, which takes the place of the concurrency token: rename it after its business meaning, such as Revision.");
         version.ClrType.ShouldBe(typeof(uint));
         version.IsConcurrencyToken.ShouldBeTrue();
         version.ValueGenerated.ShouldBe(Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.OnAddOrUpdate);
         version.GetColumnName().ShouldBe("xmin");
+    }
+
+    // Every public property of Booking is stored, or listed in NotStored. EF Core maps by itself a property with a setter, even a
+    // private one, and a collection of child entities, but a property without setter, as HS007 wants them, only once
+    // BookingConfiguration names it: without this test, a migration that leaves out its column passes every other test.
+    [Fact]
+    public async Task Maps_every_public_property_of_Booking()
+    {
+        await using var db = database.CreateDbContext();
+        var entity = db.Model.FindEntityType(typeof(Booking)).ShouldNotBeNull();
+        var mapped = entity.GetProperties().Select(property => property.Name)
+            .Concat(entity.GetComplexProperties().Select(property => property.Name))
+            .Concat(entity.GetNavigations().Select(navigation => navigation.Name))
+            .Concat(entity.GetSkipNavigations().Select(navigation => navigation.Name))
+            .ToHashSet();
+
+        var unmapped = typeof(Booking).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Select(property => property.Name)
+            .Where(name => !mapped.Contains(name) && !NotStored.Contains(name));
+
+        unmapped.ShouldBeEmpty(
+            "BookingConfiguration maps none of these properties of Booking: name each one, such as "
+            + "builder.Property(booking => booking.Status), then add the migration, or list in NotStored one that the table does not store.");
     }
 
     // Domain events describe what happened during one use case: they are not stored with the booking.
