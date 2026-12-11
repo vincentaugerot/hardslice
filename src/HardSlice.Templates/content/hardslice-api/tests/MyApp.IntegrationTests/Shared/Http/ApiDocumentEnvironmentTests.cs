@@ -1,7 +1,7 @@
-using System.Net;
-using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -23,19 +23,26 @@ public sealed class ApiDocumentEnvironmentTests
         var logs = new RecordedLogs();
         await using var app = Application(ApiDocumentEnvironment.Name, logs);
 
-        var response = await app.CreateClient().GetAsync(ApiDocumentServiceCollectionExtensions.DocumentPath, TestContext.Current.CancellationToken);
+        var paths = await DocumentPathsAsync(app);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var document = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
-        var endpoints = app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
-            .Select(endpoint => endpoint.RoutePattern.RawText!)
-            .Where(route => route != ApiDocumentServiceCollectionExtensions.DocumentPath && !route.StartsWith(ApiHealthCheckServiceCollectionExtensions.HealthPath, StringComparison.Ordinal))
-            .Distinct()
-            .ToList();
-        document["paths"]!.AsObject().Count.ShouldBe(endpoints.Count);
+        paths.Count.ShouldBe(Endpoints(app).Count);
         app.Services.GetRequiredService<IHostEnvironment>().IsApiDocument().ShouldBeTrue();
         app.Services.GetServices<IHostedService>().Select(service => service.GetType().Name).ShouldBe(["GenericWebHostService"]);
         logs.Lines.Where(line => line.Level >= LogLevel.Warning).Select(line => $"{line.Category}: {line.Message}").ShouldBeEmpty();
+    }
+
+    // A FallbackPolicy that refuses a caller without a session, as docs/rules/HS015.md proposes, refuses an anonymous request of the
+    // document too: the build never sends one, it reads the document from the services of the application.
+    [Fact]
+    public async Task Describes_every_endpoint_under_a_fallback_policy_that_refuses_every_caller()
+    {
+        await using var app = Application(ApiDocumentEnvironment.Name, new RecordedLogs(), services => services
+            .AddAuthorizationBuilder()
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAssertion(_ => false).Build()));
+
+        var paths = await DocumentPathsAsync(app);
+
+        paths.Count.ShouldBe(Endpoints(app).Count);
     }
 
     // The same application in any other environment validates its options and builds its singletons at start: only ApiDocument leaves
@@ -48,7 +55,23 @@ public sealed class ApiDocumentEnvironmentTests
         Should.Throw<Exception>(() => app.CreateClient());
     }
 
-    private static WebApplicationFactory<Program> Application(string environment, RecordedLogs logs) =>
+    // The paths of the document, read as the build reads it, from the services of the application and never through an HTTP request,
+    // which the authorization of the application may refuse: v1 is the name of the document of AddApiDocument, at DocumentPath.
+    private static async Task<List<string>> DocumentPathsAsync(WebApplicationFactory<Program> app)
+    {
+        var document = await app.Services.GetRequiredKeyedService<IOpenApiDocumentProvider>("v1")
+            .GetOpenApiDocumentAsync(TestContext.Current.CancellationToken);
+        return [.. document.Paths.Keys];
+    }
+
+    // The routes of the endpoints that the document describes: all but the document itself and the health check.
+    private static List<string> Endpoints(WebApplicationFactory<Program> app) =>
+        [.. app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Select(endpoint => endpoint.RoutePattern.RawText!)
+            .Where(route => route != ApiDocumentServiceCollectionExtensions.DocumentPath && !route.StartsWith(ApiHealthCheckServiceCollectionExtensions.HealthPath, StringComparison.Ordinal))
+            .Distinct()];
+
+    private static WebApplicationFactory<Program> Application(string environment, RecordedLogs logs, Action<IServiceCollection>? configure = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment(environment);
@@ -62,6 +85,7 @@ public sealed class ApiDocumentEnvironmentTests
                     .ValidateOnStart();
                 services.AddHostedService<ServiceThatNeedsTheDatabase>();
                 services.AddSingletonBuiltAtStart<StoreBuiltAtStart>(_ => throw new InvalidOperationException("The store reads the database."));
+                configure?.Invoke(services);
             });
         });
 
