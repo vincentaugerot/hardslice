@@ -377,11 +377,12 @@ remove_image_probe() {
 }
 
 # PB-130: the image of a solution that run_documented_path has migrated, as its docs/deploying.md describes it. docker build . from a
-# copy of the solution, which alone takes a nuget.config and the HardSlice.Analyzers of the local feed, since the image restores from
+# copy of the solution, which alone takes a nuget.config and the HardSlice packages of the local feed, since the image restores from
 # its build context only. The runtime has the time zones and ICU, runs under a user without privileges, and listens on the port of
-# PORT. The migrations of production are applied first with dotnet ef database update --connection, to a database of their own in the
-# PostgreSQL of the scenario, which the container reaches on a network of the probe: GET /health answers Healthy, then, with the
-# sample, a booking is confirmed. Last, a violation of HS010 fails docker build: the image builds with the analyzers, as the check.
+# PORT. The migrations of production are applied first by /app/migrate, the bundle of EF Core of the image, run as the pre-deploy
+# command of a host runs it, in place of the CMD (PB-159), to a database of their own in the PostgreSQL of the scenario, which the
+# containers reach on a network of the probe: GET /health answers Healthy, then, with the sample, a booking is confirmed. Last, a
+# violation of HS010 fails docker build: the image builds with the analyzers, as the check.
 # Without docker, it says so and builds nothing.
 probe_container_image() {
   local app="$1"
@@ -409,7 +410,7 @@ probe_container_image() {
   done
   mkdir -p "$context/.hardslice-feed"
   (cd "$app" && tar -c --exclude=bin --exclude=obj --exclude=TestResults .) | tar -x -C "$context"
-  cp "$work/feed/HardSlice.Analyzers.$hardslice_version.nupkg" "$context/.hardslice-feed/"
+  cp "$work/feed/HardSlice.Analyzers.$hardslice_version.nupkg" "$work/feed/HardSlice.Tool.$hardslice_version.nupkg" "$context/.hardslice-feed/"
   cat > "$context/nuget.config" <<'CONFIG'
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
@@ -439,17 +440,33 @@ CONFIG
     exit 1
   fi
 
-  database="${lower//-/_}_production"
-  connection_string="Host=127.0.0.1;Port=$postgres_port;Database=$database;Username=postgres;Password=postgres"
-  echo "==> Applying the migrations of production of $app_name before its deployment, as its docs/deploying.md documents it"
-  (cd "$app" && dotnet ef database update --project "src/$app_name" --connection "$connection_string")
+  if [[ "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image_tag")" != null ]]; then
+    echo "error: the image of $app_name has an ENTRYPOINT, which a host that runs /app/migrate before a deployment would keep before it." >&2
+    exit 1
+  fi
 
-  echo "==> Running the image of $app_name on the port of PORT, on its database of production"
+  database="${lower//-/_}_production"
+  connection_string="Host=postgres;Port=5432;Database=$database;Username=postgres;Password=postgres"
   image_network="hardslice-probe-$lower-$$"
   docker network create "$image_network" > /dev/null
   docker network connect --alias postgres "$image_network" "$postgres_container"
+  docker exec "$postgres_container" psql --quiet --username postgres --command "CREATE DATABASE $database" > /dev/null
+  echo "==> Applying the migrations of production of $app_name before its deployment with /app/migrate, as its docs/deploying.md documents it"
+  if ! docker run --rm --network "$image_network" --env "ConnectionStrings__Database=$connection_string" "$image_tag" /app/migrate > "$build_log" 2>&1; then
+    cat "$build_log" >&2
+    echo "error: /app/migrate of the image of $app_name did not migrate its database of production." >&2
+    exit 1
+  fi
+  if ! docker run --rm --network "$image_network" --env "ConnectionStrings__Database=$connection_string" "$image_tag" /app/migrate > "$build_log" 2>&1 ||
+    ! grep -Fq "No migrations were applied. The database is already up to date." "$build_log"; then
+    cat "$build_log" >&2
+    echo "error: /app/migrate of the image of $app_name did not pass on a database already migrated." >&2
+    exit 1
+  fi
+
+  echo "==> Running the image of $app_name on the port of PORT, on its database of production"
   image_container="$(docker run --detach --network "$image_network" --env PORT=5000 --publish 127.0.0.1::5000 \
-    --env "ConnectionStrings__Database=Host=postgres;Port=5432;Database=$database;Username=postgres;Password=postgres" "$image_tag")"
+    --env "ConnectionStrings__Database=$connection_string" "$image_tag")"
   for _ in $(seq 60); do
     api_url="http://127.0.0.1:$(docker port "$image_container" 5000/tcp 2> /dev/null | head -n 1 | sed 's/.*://')"
     [[ "$(curl --silent "$api_url/health" 2> /dev/null || true)" != Healthy ]] || break
@@ -501,7 +518,7 @@ CONFIG
   fi
   remove_image_probe
   rm -rf "${context:?}"
-  echo "    docker build . of $app_name: Healthy on the port of PORT, GET /health/outbox without message, on its migrated database of production, refused on HS010"
+  echo "    docker build . of $app_name: a CMD without ENTRYPOINT, migrated by /app/migrate, Healthy on the port of PORT, GET /health/outbox without message, refused on HS010"
 }
 
 # Group sample: the solution as generated, its check scripts, its tools and the getting started path.
@@ -2415,6 +2432,73 @@ run_protected_files_job() {
   workflow_output="$(APPROVED="$approved" "$repo_root/scripts/generated-workflow.sh" run "$app" protected-files 2>&1)" || workflow_status=$?
 }
 
+# Runs the job check of .github/workflows/hardslice.yml on the last commit of the repository of the solution, for the event and the
+# commit before the push that it is given. Keeps its output in workflow_output.
+run_check_job() {
+  workflow_status=0
+  workflow_output="$(EVENT="$1" BEFORE="$2" "$repo_root/scripts/generated-workflow.sh" run "$app" check 2>&1)" || workflow_status=$?
+}
+
+# PB-159, Brenier 2 and 20: the job check passes without the check when a push or a pull request changes only the paths of
+# ci.pathsIgnore in hardslice.json, docs/** in the template, and runs it on any other change, when a push brings a change of
+# src/ before a change of docs/, on the first push of a branch, and without ci.pathsIgnore. For the probe, scripts/check.sh says
+# that it ran, outside every commit: the job reads the files changed between two commits. The repository is left at <baseline>.
+probe_ci_paths_ignore() {
+  local baseline="$1" documented
+  if [[ "$(jq --compact-output '.ci' "$app/hardslice.json")" != '{"pathsIgnore":["docs/**"]}' ]]; then
+    echo "error: the hardslice.json of $app_name does not set ci.pathsIgnore to [\"docs/**\"]." >&2
+    exit 1
+  fi
+  printf '#!/usr/bin/env bash\necho "The check ran."\n' > "$app/scripts/check.sh"
+  expect_check_job() {
+    local ran="$1" description="$2"
+    if [[ "$workflow_status" != 0 ]] ||
+      { [[ "$ran" == true ]] && ! grep -Fxq "The check ran." <<< "$workflow_output"; } ||
+      { [[ "$ran" == false ]] && { grep -Fxq "The check ran." <<< "$workflow_output" ||
+        ! grep -Fq "::notice::Only paths of ci.pathsIgnore in hardslice.json changed (docs/**): the check did not run." <<< "$workflow_output"; }; }; then
+      printf '%s\n' "$workflow_output" >&2
+      echo "error: the job check of the workflow of $app_name $([[ "$ran" == true ]] && echo "did not run" || echo "ran") the check $description (code $workflow_status)." >&2
+      exit 1
+    fi
+  }
+
+  mkdir -p "$app/docs/decisions"
+  printf '# Opening hours\n' > "$app/docs/decisions/opening.md"
+  app_git add docs/decisions/opening.md
+  app_git commit --quiet --no-verify --message "Record the opening hours"
+  documented="$(app_git rev-parse HEAD)"
+  run_check_job push "$baseline"
+  expect_check_job false "on a push that changes docs/ alone"
+  run_check_job pull_request ""
+  expect_check_job false "on a pull request that changes docs/ alone"
+  run_check_job push 0000000000000000000000000000000000000000
+  expect_check_job true "on the first push of a branch"
+  run_check_job push ""
+  expect_check_job true "without the commit before the push"
+
+  printf '# Decisions\n' > "$app/README.md"
+  app_git add README.md
+  app_git commit --quiet --no-verify --message "Add a README"
+  run_check_job push "$documented"
+  expect_check_job true "on a push that changes a file outside docs/"
+  printf '# Closing hours\n' > "$app/docs/decisions/closing.md"
+  app_git add docs/decisions/closing.md
+  app_git commit --quiet --no-verify --message "Record the closing hours"
+  run_check_job push "$documented"
+  expect_check_job true "on a push of two commits, a change outside docs/ before a change of docs/"
+  run_check_job pull_request ""
+  expect_check_job false "on the merge commit of a pull request whose first parent holds every change but docs/"
+
+  jq 'del(.ci)' "$app/hardslice.json" > "$work/hardslice.json.probe"
+  mv "$work/hardslice.json.probe" "$app/hardslice.json"
+  run_check_job pull_request ""
+  expect_check_job true "without ci.pathsIgnore in hardslice.json"
+
+  app_git reset --quiet --hard "$baseline"
+  rm -rf "${app:?}/docs/decisions"
+  echo "    CI: the job check passes without the check on a push or a pull request that changes docs/ alone, and runs it on any other change, on the first push of a branch and without ci.pathsIgnore"
+}
+
 # PB-048: the pre-commit hook of .githooks/ and the CI of .github/workflows/hardslice.yml, which both run scripts/check.sh without argument.
 # In a temporary git repository of the solution, the hook turned on with the commands of AGENTS.md refuses a commit that breaks HS010
 # and accepts a compliant one; the job protected-files of the workflow fails on a change of scripts/check.sh until a maintainer
@@ -2458,6 +2542,7 @@ probe_pre_commit_and_ci() {
     echo "error: the job protected-files of the workflow passed while git diff failed (code $workflow_status)." >&2
     exit 1
   fi
+  probe_ci_paths_ignore "$baseline"
   (cd "$app" && chmod +x .githooks/pre-commit && git config core.hooksPath .githooks)
 
   domain_file="src/$app_name.Domain/$module/RoomOpening.cs"
@@ -9227,14 +9312,15 @@ probe_upgrade() {
       exit 1
     fi
   done
-  # PB-152: hardslice.json gains the keys of the current template, the prefix of the routes among them, and keeps the values of the
-  # solution: its folders of Shared, then those of the template that it lacks, Http and Monitoring, whose files the upgrade adds.
+  # PB-152: hardslice.json gains the keys of the current template, the prefix of the routes and, since PB-159, the paths that the CI
+  # ignores among them, and keeps the values of the solution: its folders of Shared, then those of the template that it lacks, Http
+  # and Monitoring, whose files the upgrade adds.
   if ! python3 - "$fresh/hardslice.json" "$app/hardslice.json" <(git -C "$app" show HEAD:hardslice.json) <<'PY'
 import json, sys
 fresh, upgraded, before = (json.load(open(path, encoding="utf-8")) for path in sys.argv[1:4])
 folders = before["shared"]["allowedFolders"]
 fresh["shared"]["allowedFolders"] = folders + [folder for folder in fresh["shared"]["allowedFolders"] if folder not in folders]
-sys.exit(0 if upgraded == fresh and "routes" in upgraded and "Monitoring" in upgraded["shared"]["allowedFolders"] else 1)
+sys.exit(0 if upgraded == fresh and "routes" in upgraded and upgraded["ci"]["pathsIgnore"] == ["docs/**"] and "Monitoring" in upgraded["shared"]["allowedFolders"] else 1)
 PY
   then
     diff "$fresh/hardslice.json" "$app/hardslice.json" >&2 || true

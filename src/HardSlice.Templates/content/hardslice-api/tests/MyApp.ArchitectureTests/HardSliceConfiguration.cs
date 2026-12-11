@@ -6,9 +6,11 @@ namespace MyApp.ArchitectureTests;
 // hardslice.json at the solution root: the version of its format, the architecture style, the contracts that classify types
 // (read by the analyzers, HS900), the prefix of the routes of the modules and the folders Shared may contain (HS017). '$schema'
 // is accepted for editors. 'routes' is optional: dotnet new hardslice-module puts its prefix before the route of a new module,
-// through the property HardSliceRoutePrefix of Directory.Build.targets, and a file without it has none.
+// through the property HardSliceRoutePrefix of Directory.Build.targets, and a file without it has none. 'ci' is optional too:
+// 'ci.pathsIgnore' lists the git pathspecs in glob form, such as "docs/**", whose change alone lets the job check of
+// .github/workflows/hardslice.yml pass without running the check, and a file without it runs the check on every change.
 // A missing or invalid file fails the architecture tests instead of silently falling back to defaults.
-internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDictionary<string, string> Contracts, IReadOnlyList<string> SharedFolders, string RoutePrefix = "")
+internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDictionary<string, string> Contracts, IReadOnlyList<string> SharedFolders, string RoutePrefix = "", IReadOnlyList<string>? PathsIgnoredByCi = null)
 {
     public const string FileName = "hardslice.json";
 
@@ -54,13 +56,14 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
                 throw Invalid("the root must be a JSON object.");
             // Checked before the keys: a file of a later version may hold keys that this version does not know.
             ReadVersion(root);
-            ExpectObject(root, "the root", "$schema", "version", "style", "contracts", "routes", "shared");
+            ExpectObject(root, "the root", "$schema", "version", "style", "contracts", "routes", "shared", "ci");
 
             if (!root.TryGetProperty("style", out var style) || style.ValueKind != JsonValueKind.String || style.GetString() != "slices")
                 throw Invalid("'style' must be \"slices\", the only architecture style these tests check.");
 
             var contracts = ReadContracts(root);
             var prefix = ReadRoutePrefix(root);
+            var pathsIgnore = ReadPathsIgnore(root);
 
             if (!root.TryGetProperty("shared", out var shared))
                 throw Invalid("'shared' is missing: it lists the folders Shared may contain.");
@@ -79,7 +82,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
                 names.Add(folder.GetString()!);
             }
 
-            return new HardSliceConfiguration(style.GetString()!, contracts, names, prefix);
+            return new HardSliceConfiguration(style.GetString()!, contracts, names, prefix, pathsIgnore);
         }
     }
 
@@ -138,6 +141,30 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
         return prefix.GetString()!;
     }
 
+    // The paths whose change alone skips the check in CI, each a pattern of a git pathspec in glob form, relative to the root,
+    // such as "docs/**" or "**/*.md": never absolute, never above the root, never a magic of git such as ":(exclude)".
+    private static IReadOnlyList<string> ReadPathsIgnore(JsonElement root)
+    {
+        if (!root.TryGetProperty("ci", out var ci))
+            return [];
+        ExpectObject(ci, "'ci'", "pathsIgnore");
+
+        if (!ci.TryGetProperty("pathsIgnore", out var paths) || paths.ValueKind != JsonValueKind.Array)
+            throw Invalid("'ci.pathsIgnore' must be an array of paths relative to the root, such as [\"docs/**\"], or [] to run the check in CI on every change.");
+
+        var patterns = new List<string>();
+        foreach (var path in paths.EnumerateArray())
+        {
+            if (path.ValueKind != JsonValueKind.String || !PathPattern().IsMatch(path.GetString()!) || path.GetString()!.Split('/').Contains(".."))
+                throw Invalid($"'ci.pathsIgnore' contains {path.GetRawText()}, which is not a path relative to the root of the solution, such as \"docs/**\".");
+            if (patterns.Contains(path.GetString()!))
+                throw Invalid($"'ci.pathsIgnore' lists \"{path.GetString()}\" twice.");
+            patterns.Add(path.GetString()!);
+        }
+
+        return patterns;
+    }
+
     // Unknown keys are rejected: a misspelled key would otherwise be ignored without notice.
     private static void ExpectObject(JsonElement element, string name, params string[] keys) =>
         ExpectObjectWithKeys(element, name, keys, SharedRule);
@@ -164,6 +191,10 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
     // "" or "/api", "/api/v1": the words of a route of dotnet new hardslice-module, each after a slash, none at the end.
     [GeneratedRegex("^(/[a-z0-9]+(-[a-z0-9]+)*)*$")]
     private static partial Regex RoutePrefixValue();
+
+    // A relative path of git, '*', '?', '[...]' and '**' included: no leading '/', ':' or '!', no backslash, no control character.
+    [GeneratedRegex(@"^[^/:!\\\p{Cc}][^\\\p{Cc}]*$")]
+    private static partial Regex PathPattern();
 
     // A metadata name ('MyApp.Shared.Messaging.ICommand`1'), a comma, then the simple name of its declaring assembly.
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(`[0-9]+)?([.+][A-Za-z_][A-Za-z0-9_]*(`[0-9]+)?)*, [A-Za-z_][A-Za-z0-9_.-]*$")]

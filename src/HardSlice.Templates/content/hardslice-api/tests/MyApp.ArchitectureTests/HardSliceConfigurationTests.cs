@@ -142,6 +142,44 @@ public sealed class HardSliceConfigurationTests : IDisposable
             .ShouldContain("'contracts.externalEffect' is \"MyApp.Shared.Messaging.IExternalEffect\", not \"<metadata name>, <assembly>\"");
     }
 
+    // PB-159: the paths whose change alone skips the check in CI, optional, so that a file written before it runs the check on every change.
+    [Fact]
+    public void The_paths_ignored_by_the_ci_are_optional_and_read_when_present()
+    {
+        var path = Path.Combine(_directory, "hardslice.json");
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] } }""");
+        HardSliceConfiguration.Load(path).PathsIgnoredByCi.ShouldBe([]);
+
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] }, "ci": { "pathsIgnore": [] } }""");
+        HardSliceConfiguration.Load(path).PathsIgnoredByCi.ShouldBe([]);
+
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] }, "ci": { "pathsIgnore": ["docs/**", "**/*.md", "web/e2e/[a-z]*.ts"] } }""");
+        HardSliceConfiguration.Load(path).PathsIgnoredByCi.ShouldBe(["docs/**", "**/*.md", "web/e2e/[a-z]*.ts"]);
+    }
+
+    [Theory]
+    [InlineData("""{ "pathsIgnore": ["docs/**"], "paths": [] }""", "unknown key 'paths' in 'ci'")]
+    [InlineData("""{ }""", "'ci.pathsIgnore' must be an array")]
+    [InlineData("""{ "pathsIgnore": "docs/**" }""", "'ci.pathsIgnore' must be an array")]
+    [InlineData("""[]""", "'ci' must be a JSON object")]
+    [InlineData("""{ "pathsIgnore": ["/docs/**"] }""", "'ci.pathsIgnore' contains \"/docs/**\", which is not a path relative")]
+    [InlineData("""{ "pathsIgnore": [":(exclude)src/**"] }""", "'ci.pathsIgnore' contains \":(exclude)src/**\", which is not a path relative")]
+    [InlineData("""{ "pathsIgnore": ["docs/../src/**"] }""", "'ci.pathsIgnore' contains \"docs/../src/**\", which is not a path relative")]
+    [InlineData("""{ "pathsIgnore": ["docs\\**"] }""", "which is not a path relative")]
+    [InlineData("""{ "pathsIgnore": [""] }""", "'ci.pathsIgnore' contains \"\", which is not a path relative")]
+    [InlineData("""{ "pathsIgnore": [42] }""", "'ci.pathsIgnore' contains 42, which is not a path relative")]
+    [InlineData("""{ "pathsIgnore": ["docs/**", "docs/**"] }""", "'ci.pathsIgnore' lists \"docs/**\" twice")]
+    public void A_malformed_ci_object_fails_explicitly(string ci, string reason)
+    {
+        var path = Path.Combine(_directory, "hardslice.json");
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] }, "ci": {{ci}} }""");
+
+        var message = Should.Throw<InvalidOperationException>(() => HardSliceConfiguration.Load(path)).Message;
+
+        message.ShouldStartWith("hardslice.json: ");
+        message.ShouldContain(reason);
+    }
+
     // PB-152: the prefix of the routes of the modules, optional, so that a file written before it keeps its meaning.
     [Fact]
     public void The_route_prefix_is_optional_and_read_when_present()

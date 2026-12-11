@@ -46,6 +46,52 @@ public sealed class CheckCommandTests
         error.ShouldBeEmpty();
     }
 
+    // PB-159, Brenier 4: a test project that the solution adds, such as packages/Chassis.Tests, runs after the architecture tests,
+    // in the order of the .slnx. A project whose name does not end with Tests, such as a library of test helpers, does not.
+    [Fact]
+    public void The_full_check_runs_every_other_test_project_of_the_solution_in_the_order_of_the_slnx()
+    {
+        using var solution = new TemporarySolution();
+        solution.WriteProjects([
+            ("src/Demo/Demo.csproj", true),
+            ("packages/Chassis/Chassis.csproj", true),
+            .. solution.TestProjects.Select(project => (project, true)),
+            ("packages/Chassis.Tests/Chassis.Tests.csproj", true),
+            ("tests/Demo.TestSupport/Demo.TestSupport.csproj", true),
+            ("tests/Demo.ContractTests/Demo.ContractTests.csproj", true),
+        ]);
+        var runner = new FakeRunner();
+
+        var (exitCode, output, _) = Check(runner, solution.Root);
+
+        exitCode.ShouldBe(0);
+        runner.Commands.ShouldBe([
+            ListTemplates, Build, UnitTests, ArchitectureTests,
+            "dotnet test --project packages/Chassis.Tests/Chassis.Tests.csproj --no-build",
+            "dotnet test --project tests/Demo.ContractTests/Demo.ContractTests.csproj --no-build",
+            ContainerRuntime, IntegrationTests,
+        ]);
+        Lines(output).ShouldContain("==> Running the tests of packages/Chassis.Tests/Chassis.Tests.csproj");
+    }
+
+    [Fact]
+    public void A_failing_test_project_of_the_solution_fails_the_check_before_the_integration_tests()
+    {
+        using var solution = new TemporarySolution();
+        solution.WriteProjects([
+            .. solution.TestProjects.Select(project => (project, true)),
+            ("packages/Chassis.Tests/Chassis.Tests.csproj", true),
+        ]);
+        var chassisTests = "dotnet test --project packages/Chassis.Tests/Chassis.Tests.csproj --no-build";
+        var runner = new FakeRunner().Failing(chassisTests, 2);
+
+        var (exitCode, output, _) = Check(runner, solution.Root);
+
+        exitCode.ShouldBe(1);
+        runner.Commands.ShouldBe([ListTemplates, Build, UnitTests, ArchitectureTests, chassisTests]);
+        output.ShouldNotContain("Check passed");
+    }
+
     [Fact]
     public void Check_fails_after_every_step_while_a_TODO_hardslice_marker_is_left_and_names_each_file_and_line()
     {

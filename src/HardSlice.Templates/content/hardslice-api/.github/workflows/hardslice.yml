@@ -1,7 +1,8 @@
 name: HardSlice
 
 # The check of the solution, scripts/check.sh without argument, on every push to main and every pull request: the verdict that
-# AGENTS.md, the hooks of the agents and the pre-commit hook of .githooks/ give before it. A pull request also fails while it
+# AGENTS.md, the hooks of the agents and the pre-commit hook of .githooks/ give before it. A push or a pull request that changes only
+# the paths of ci.pathsIgnore in hardslice.json, docs/** by default, passes without it. A pull request also fails while it
 # changes a protected file, listed in "Forbidden" of AGENTS.md, unless a maintainer adds the label hardslice-approved to it.
 on:
   push:
@@ -31,15 +32,50 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      # The commits that the changed files are read from: the merge commit of a pull request and its first parent, the head of the
+      # base branch, or every commit of main for a push, which may bring several.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
 
+      # ci.pathsIgnore of hardslice.json lists git pathspecs in glob form, such as docs/**. When every file that the push or the pull
+      # request changes matches one of them, the job passes without the check. It still runs, unlike paths-ignore under on, which
+      # would leave a pull request waiting for a required check that never starts. Without the commit before the push, as after a
+      # force push, without ci.pathsIgnore, or when hardslice.json does not read, the check runs.
+      - name: Changed files
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=""
+          if [[ "$EVENT" == pull_request ]]; then
+            base="HEAD^1"
+          elif [[ "$EVENT" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+            base="$BEFORE"
+          fi
+          mapfile -t ignored < <(jq --raw-output '.ci.pathsIgnore // [] | .[]' hardslice.json 2> /dev/null || true)
+          check=true
+          if [[ -n "$base" && ${#ignored[@]} -gt 0 ]] && git rev-parse --quiet --verify "$base^{commit}" > /dev/null; then
+            excludes=()
+            for path in "${ignored[@]}"; do
+              excludes+=(":(glob,exclude)$path")
+            done
+            if git diff --quiet --no-renames "$base" HEAD -- . "${excludes[@]}"; then
+              check=false
+              echo "::notice::Only paths of ci.pathsIgnore in hardslice.json changed (${ignored[*]}): the check did not run."
+            fi
+          fi
+          echo "check=$check" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        if: steps.changes.outputs.check != 'false'
         with:
           global-json-file: global.json
 
       - name: Check
+        if: steps.changes.outputs.check != 'false'
         run: bash scripts/check.sh
 
   # The files of the pull request are those of its merge commit against its first parent, the head of the base branch.

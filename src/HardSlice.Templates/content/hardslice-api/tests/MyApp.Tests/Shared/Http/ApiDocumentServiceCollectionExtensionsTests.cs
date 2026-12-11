@@ -43,6 +43,22 @@ public sealed class ApiDocumentServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void Types_a_date_without_type_as_a_string_null_when_it_may_be_null_and_leaves_a_typed_one_as_it_is()
+    {
+        var at = new OpenApiSchema { Format = "date-time" };
+        var until = new OpenApiSchema { Format = "date-time" };
+        var queried = new OpenApiSchema { Type = JsonSchemaType.String | JsonSchemaType.Null, Format = "date-time" };
+
+        ApiDocumentServiceCollectionExtensions.TypeDatesAsStrings(at, JsonSerializerOptions.Web.GetTypeInfo(typeof(DateTimeOffset)));
+        ApiDocumentServiceCollectionExtensions.TypeDatesAsStrings(until, JsonSerializerOptions.Web.GetTypeInfo(typeof(DateTimeOffset?)));
+        ApiDocumentServiceCollectionExtensions.TypeDatesAsStrings(queried, JsonSerializerOptions.Web.GetTypeInfo(typeof(DateTimeOffset?)));
+
+        at.Type.ShouldBe(JsonSchemaType.String);
+        until.Type.ShouldBe(JsonSchemaType.String | JsonSchemaType.Null);
+        queried.Type.ShouldBe(JsonSchemaType.String | JsonSchemaType.Null);
+    }
+
+    [Fact]
     public void Leaves_out_of_the_required_properties_those_that_JSON_omits_when_they_are_null_or_default()
     {
         var schema = new OpenApiSchema { Required = new HashSet<string> { "year", "note", "count" } };

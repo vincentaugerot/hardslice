@@ -9,13 +9,17 @@ namespace HardSlice.Tool;
 // the prefix of the routes of its modules or the folders of Shared. dotnet hardslice upgrade merges it key by key instead of
 // rewriting it: a key that the template has and the file lacks is added with the value of the template, in the place that the
 // template gives it, and every value of the file is kept, but 'version', the version of the format that the tool of the template
-// reads. A list of names, such as the folders of Shared, keeps each name of the file and gains, after them, each name of the
+// reads. The list of the folders of Shared keeps each name of the file and gains, after them, each name of the
 // template that it lacks: the template writes files in the folders that it allows, as it wrote Shared/Http, which a list kept as
 // it was would refuse (HS017). The result is written in the layout of the template: two spaces per level, an array of values on
 // one line.
 internal static class SettingsMerge
 {
     public const string FileName = "hardslice.json";
+
+    // The only list that gains the names of the template. Any other one, such as 'ci.pathsIgnore' (PB-159), keeps the value of the
+    // solution: a path that a maintainer took out of it never comes back.
+    private const string UnionList = "shared.allowedFolders";
 
     private static readonly JsonDocumentOptions Options = new() { CommentHandling = JsonCommentHandling.Skip, AllowDuplicateProperties = false };
 
@@ -70,7 +74,7 @@ internal static class SettingsMerge
                 value = templateValue;
             else if (solutionValue is JsonObject solutionObject && templateValue is JsonObject templateObject)
                 value = MergeObjects(solutionObject, templateObject, $"{prefix}{key}.", kept);
-            else if (Names(solutionValue) is { } solutionNames && Names(templateValue) is { } templateNames)
+            else if ($"{prefix}{key}" == UnionList && Names(solutionValue) is { } solutionNames && Names(templateValue) is { } templateNames)
             {
                 var names = solutionNames.Concat(templateNames.Except(solutionNames, StringComparer.Ordinal)).ToArray();
                 value = new JsonArray([.. names.Select(name => JsonValue.Create(name))]);

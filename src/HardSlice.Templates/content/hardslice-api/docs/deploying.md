@@ -1,6 +1,6 @@
 # Deploying MyApp
 
-The API ships as a container image, built from the `Dockerfile` at the root of the solution. This sheet says what the image holds, what the host gives the container, how the host checks a deployment, when the migrations of production are applied, and how the outbox publishes the external effects of the commands. The application owns this file, the `Dockerfile` and `.dockerignore`: adapt them to its host, and write its choices here.
+The API ships as a container image, built from the `Dockerfile` at the root of the solution. This sheet says what the image holds, what the host gives the container, how the host checks a deployment, how and when the migrations of production are applied, and how the outbox publishes the external effects of the commands. The application owns this file, the `Dockerfile` and `.dockerignore`: adapt them to its host, and write its choices here.
 
 ## The image
 
@@ -10,9 +10,9 @@ docker run --rm --env PORT=8080 --publish 127.0.0.1:8080:8080 myapp
 curl http://127.0.0.1:8080/health
 ```
 
-- The build stage publishes `src/MyApp` in Release with the SDK of .NET 10, from the files at the root that its build reads: `global.json`, `nuget.config` when the solution has one, `Directory.Build.props`, `Directory.Build.targets`, `Directory.HardSlice.props`, `Directory.Packages.props`, `hardslice.json` and `.editorconfig`. The analyzers of HardSlice run as in the check: a violation fails the image too.
+- The build stage publishes `src/MyApp` in Release with the SDK of .NET 10, from the files at the root that its build reads: `global.json`, `nuget.config` when the solution has one, `Directory.Build.props`, `Directory.Build.targets`, `Directory.HardSlice.props`, `Directory.Packages.props`, `hardslice.json` and `.editorconfig`. The analyzers of HardSlice run as in the check: a violation fails the image too. From the same build, the `dotnet-ef` of `.config/dotnet-tools.json` writes `/app/migrate`, the bundle of the migrations: see [The migrations of production](#the-migrations-of-production).
 - It copies every file that `.dockerignore` lets through, which keeps out the tests, the documentation, the files of the agents, the build output and `appsettings.Development.json`. A project that the API references, added later under `src/`, needs no change. A file that the application reads at run time, such as reference data, is embedded in its assembly or copied to the output by its project.
-- The runtime stage is the image of ASP.NET Core. It holds the time zones that `TimeZoneInfo` reads and ICU, which the cultures need: never turn on `InvariantGlobalization`. It adds `libgssapi-krb5-2`, which Npgsql loads to try the GSS encryption of a connection to PostgreSQL: without it, the logs of the container say at each new connection that `libgssapi_krb5.so.2` cannot be loaded. It runs under the user without privileges of the image, in the environment `Production`: neither `appsettings.Development.json` nor the user secrets are read.
+- The runtime stage is the image of ASP.NET Core. It holds the time zones that `TimeZoneInfo` reads and ICU, which the cultures need: never turn on `InvariantGlobalization`. It adds `libgssapi-krb5-2`, which Npgsql loads to try the GSS encryption of a connection to PostgreSQL: without it, the logs of the container say at each new connection that `libgssapi_krb5.so.2` cannot be loaded. It runs under the user without privileges of the image, in the environment `Production`: neither `appsettings.Development.json` nor the user secrets are read. It starts the API with a `CMD` and no `ENTRYPOINT`, so that a host that runs another command in the image, such as `/app/migrate`, replaces it whole.
 
 ## What the host gives the container
 
@@ -33,19 +33,23 @@ The container writes its logs to the console, for the host to collect. The level
 
 ## The migrations of production
 
-The application never migrates its database when it starts. The migrations of production are applied from a clone of the commit to deploy, with the `dotnet-ef` of `.config/dotnet-tools.json`, before the API that needs them is deployed:
+The application never migrates its database when it starts. The image holds `/app/migrate`, the bundle of the migrations of EF Core, built with the API from the same commit: run alone, it applies to the database of `ConnectionStrings__Database` each migration that the database has not applied, then exits, with a code other than 0 when one fails. Give it to the host as the command that runs before a deployment, in the image of the new version, with the variables of the API. On Railway, the pre-deploy command of the service:
 
 ```text
-dotnet tool restore
-dotnet ef migrations list --project src/MyApp --connection '<connection string of production>'
-dotnet ef database update --project src/MyApp --connection '<connection string of production>'
+/app/migrate
 ```
 
-The first command lists the migrations and marks `(Pending)` those that the database has not applied. Read each one before applying it, its SQL included with `dotnet ef migrations script <last applied migration> --project src/MyApp`. Keep the connection string between single quotes: between double quotes, the shell reads a `!` or a `$` of the password.
+A failure stops the deployment, and the version that runs keeps running. On a host without such a command, run the image once with the same variables before the deployment, and stop if it fails:
+
+```text
+docker run --rm --env ConnectionStrings__Database='<connection string of production>' myapp /app/migrate
+```
+
+Read each migration before it reaches production, its SQL included: from a clone of the commit to deploy, `dotnet ef migrations list --project src/MyApp --connection '<connection string of production>'` marks `(Pending)` those that the database has not applied, and `dotnet ef migrations script <last applied migration> --project src/MyApp` writes their SQL, with the `dotnet-ef` of `.config/dotnet-tools.json` after `dotnet tool restore`. Keep the connection string between single quotes: between double quotes, the shell reads a `!` or a `$` of the password.
 
 A deployment runs in this order:
 
-1. Apply the migrations of the commit to deploy. The version that still runs keeps working on the migrated database: a migration adds what the new version needs, such as a table, a nullable column or a column with a default.
+1. Apply the migrations of the commit to deploy, with `/app/migrate` of its image. The version that still runs keeps working on the migrated database: a migration adds what the new version needs, such as a table, a nullable column or a column with a default.
 2. Deploy the API. The host routes the traffic to it once its health check answers.
 3. A migration that removes or renames what the previous version reads waits for the next deployment: deploy first the version that no longer reads it, then remove it.
 

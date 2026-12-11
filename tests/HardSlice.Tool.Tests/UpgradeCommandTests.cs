@@ -202,6 +202,34 @@ public sealed class UpgradeCommandTests : IDisposable
         Lines(output).ShouldContain("    shared.allowedFolders: [\"Security\", \"Messaging\", \"Persistence\", \"Behaviors\", \"Http\", \"Monitoring\"], where the template has [\"Messaging\", \"Persistence\", \"Behaviors\", \"Http\", \"Monitoring\"]");
     }
 
+    // PB-159: the paths that the CI ignores gain nothing from the template: a path that a maintainer took out never comes back, and a
+    // file without ci gains the one of the template. The folders of Shared still gain those of the template.
+    [Fact]
+    public void A_list_of_hardslice_json_other_than_the_folders_of_Shared_keeps_the_value_of_the_solution()
+    {
+        var template = """
+            {
+              "version": 1,
+              "shared": {
+                "allowedFolders": ["Messaging", "Monitoring"]
+              },
+              "ci": {
+                "pathsIgnore": ["docs/**"]
+              }
+            }
+
+            """;
+
+        var emptied = SettingsMerge.Merge(template.Replace("[\"docs/**\"]", "[]").Replace(", \"Monitoring\"", ""), template)!;
+        emptied.Text.ShouldBe(template.Replace("[\"docs/**\"]", "[]"));
+        emptied.Kept.ShouldBe(["ci.pathsIgnore: [], where the template has [\"docs/**\"]"]);
+
+        var other = SettingsMerge.Merge(template.Replace("[\"docs/**\"]", "[\"web/e2e/**\"]"), template)!;
+        other.Text.ShouldBe(template.Replace("[\"docs/**\"]", "[\"web/e2e/**\"]"));
+
+        SettingsMerge.Merge(template.Replace(",\n  \"ci\": {\n    \"pathsIgnore\": [\"docs/**\"]\n  }", ""), template)!.Text.ShouldBe(template);
+    }
+
     // A file that the template writes as is, its own hardslice.json among them, is left unchanged and not listed.
     [Fact]
     public void Hardslice_json_as_the_template_writes_it_is_not_listed()

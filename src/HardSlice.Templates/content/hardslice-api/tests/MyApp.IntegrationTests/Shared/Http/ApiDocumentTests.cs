@@ -13,7 +13,7 @@ using MyApp.Shared.Http;
 namespace MyApp.IntegrationTests.Shared.Http;
 
 // The OpenAPI document that the API serves, from which a client generates its types: every endpoint of the modules, its parameters
-// named as the query string names them, its numbers typed as numbers, and its 400 when its request has a validator.
+// named as the query string names them, its numbers typed as numbers, its dates as strings, and its 400 when its request has a validator.
 public sealed class ApiDocumentTests(PostgresDatabase database)
 {
     // An endpoint added to a module is in the document without a test of its own: every endpoint of the application is there, but the
@@ -50,7 +50,7 @@ public sealed class ApiDocumentTests(PostgresDatabase database)
 #endif
 
     // The request of a query bound by [AsParameters], as hardslice-query generates it, and a response that leaves out a field when it
-    // is null: an endpoint of a probe application, registered by AddApiDocument with the JSON defaults of the web, as Program.cs.
+    // is null: an endpoint of a probe application, registered by AddApiDocument with the JSON options of Program.cs.
     [Fact]
     public async Task Names_each_parameter_of_the_query_string_in_camel_case()
     {
@@ -78,22 +78,35 @@ public sealed class ApiDocumentTests(PostgresDatabase database)
         properties["amount"]!["pattern"].ShouldBeNull();
     }
 
+    // ExplicitOffsetJsonConverter, which Program.cs registers, hides the type of a date: a generated client would type it any.
+    [Fact]
+    public async Task Types_each_date_as_a_string_null_when_it_may_be_null()
+    {
+        var properties = (await ProbeDocumentAsync())["components"]!["schemas"]!["ProbeDto"]!["properties"]!;
+
+        Types(properties["at"]!).ShouldBe(["string"]);
+        properties["at"]!["format"]!.GetValue<string>().ShouldBe("date-time");
+        Types(properties["until"]!).ShouldBe(["null", "string"], ignoreOrder: true);
+        properties["until"]!["format"]!.GetValue<string>().ShouldBe("date-time");
+    }
+
     [Fact]
     public async Task Leaves_optional_a_field_that_a_response_omits_when_it_is_null()
     {
         var document = await ProbeDocumentAsync();
 
         document["components"]!["schemas"]!["ProbeDto"]!["required"]!.AsArray().Select(name => name!.GetValue<string>())
-            .ShouldBe(["year", "amount"], ignoreOrder: true);
+            .ShouldBe(["year", "amount", "at", "until"], ignoreOrder: true);
     }
 
     private static async Task<JsonNode> ProbeDocumentAsync()
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = AppFactory.TestEnvironment });
         builder.WebHost.UseTestServer();
+        builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new ExplicitOffsetJsonConverter()));
         builder.Services.AddApiDocument();
         await using var probe = builder.Build();
-        probe.MapGet("/probes", ([AsParameters] ProbeQuery query) => TypedResults.Ok(new ProbeDto(query.Year, query.Income, null)))
+        probe.MapGet("/probes", ([AsParameters] ProbeQuery query) => TypedResults.Ok(new ProbeDto(query.Year, query.Income, null, TestInstants.Start, null)))
             .ProducesValidationProblem();
         probe.MapApiDocument();
         await probe.StartAsync(TestContext.Current.CancellationToken);
@@ -125,5 +138,7 @@ public sealed class ApiDocumentTests(PostgresDatabase database)
     internal sealed record ProbeDto(
         int Year,
         decimal Amount,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Note);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Note,
+        DateTimeOffset At,
+        DateTimeOffset? Until);
 }

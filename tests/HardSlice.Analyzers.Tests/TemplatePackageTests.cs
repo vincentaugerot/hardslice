@@ -4418,7 +4418,13 @@ public sealed class TemplatePackageTests
         preCommit.ShouldContain("check=\"$(dirname \"${BASH_SOURCE[0]}\")/../scripts/check.sh\"");
         preCommit.ShouldContain("if ! bash \"$check\"; then");
         Regex.Matches(workflow, @"^\s+run: (?<command>.+)$", RegexOptions.Multiline).Select(match => match.Groups["command"].Value.TrimEnd())
-            .ShouldBe(["bash scripts/check.sh", "|"]);
+            .ShouldBe(["|", "bash scripts/check.sh", "|"]);
+        // PB-159, Brenier 2 and 20: no paths-ignore under on, which would leave a pull request waiting for a required check that never
+        // starts. The job check reads ci.pathsIgnore of hardslice.json and skips the SDK and the check, never itself.
+        Regex.IsMatch(workflow, @"^\s+paths(-ignore)?:", RegexOptions.Multiline).ShouldBeFalse();
+        workflow.ShouldContain("jq --raw-output '.ci.pathsIgnore // [] | .[]' hardslice.json");
+        Regex.Matches(workflow, @"^\s+if: steps\.changes\.outputs\.check != 'false'$", RegexOptions.Multiline).Count.ShouldBe(2);
+        workflow.ShouldContain("        if: steps.changes.outputs.check != 'false'\n        run: bash scripts/check.sh\n");
         // PB-053: without shell: bash, a runner runs bash -e without pipefail, and a failing git diff would feed protected nothing.
         workflow.ShouldContain("\ndefaults:\n  run:\n    shell: bash\n");
         Regex.Matches(workflow, @"^\s+shell:", RegexOptions.Multiline).Count.ShouldBe(1, "Every run step of the CI of the template runs with shell: bash.");
@@ -5314,6 +5320,37 @@ public sealed class TemplatePackageTests
             .ShouldBe(["Messaging", "Persistence", "Behaviors", "Http", "Monitoring"]);
         // PB-152: the prefix of the routes of the modules, none by default, which dotnet new hardslice-module reads.
         configuration.RootElement.GetProperty("routes").GetProperty("prefix").GetString().ShouldBe("");
+        // PB-159: a push or a pull request that changes docs/ alone passes the job check of the CI without the check.
+        configuration.RootElement.GetProperty("ci").GetProperty("pathsIgnore").EnumerateArray().Select(path => path.GetString()).ShouldBe(["docs/**"]);
+    }
+
+    // PB-159, Brenier 19: the solution ships a .github/dependabot.yml, which it owns, that proposes only what passes the check and
+    // the job protected-files without a maintainer: no major version, never HardSlice, dotnet-ef, Microsoft.CodeAnalysis*, nor
+    // a protected file that an ecosystem of Dependabot would change, each said in its comment.
+    [Fact]
+    public void Generated_dependabot_configuration_leaves_out_HardSlice_its_protected_files_dotnet_ef_and_major_versions()
+    {
+        var template = TemplateRoot(FindRepositoryRoot());
+        var dependabot = File.ReadAllText(Path.Combine(template, ".github", "dependabot.yml"));
+        using var templateConfig = JsonDocument.Parse(File.ReadAllText(Path.Combine(template, ".template.config", "template.json")));
+        var generationExcludes = templateConfig.RootElement.GetProperty("sources")[1].GetProperty("exclude").EnumerateArray()
+            .Select(exclude => exclude.GetString()).ToArray();
+
+        generationExcludes.ShouldNotContain(".github/dependabot.yml", "The application owns its dependabot.yml: the upgrade merges it in three ways.");
+        dependabot.ShouldContain("\nversion: 2\nupdates:\n");
+        dependabot.ShouldContain("  - package-ecosystem: nuget\n    directory: /\n");
+        dependabot.ShouldContain("  - package-ecosystem: github-actions\n    directory: /\n");
+        Regex.Matches(dependabot, "      - dependency-name: \"\\*\"\n        update-types: \\[\"version-update:semver-major\"\\]\n").Count.ShouldBe(2);
+        foreach (var ignored in new[] { "HardSlice*", "hardslice.tool", "dotnet-ef", "Microsoft.CodeAnalysis*" })
+            dependabot.ShouldContain($"      - dependency-name: \"{ignored}\"\n");
+        // The protected files that NuGet or the actions of Dependabot would change: those that hold a version of a package or an action.
+        foreach (var protectedFile in new[] { ".config/dotnet-tools.json", "Directory.HardSlice.props", ".github/workflows/hardslice.yml" })
+        {
+            HardSlice.Tool.ProtectedFiles.Match(protectedFile, "MyApp").ShouldNotBeNull();
+            dependabot.ShouldContain($"      - \"{protectedFile}\"\n");
+        }
+        dependabot.ShouldContain("dotnet hardslice upgrade");
+        dependabot.ShouldContain("Microsoft.EntityFrameworkCore.Design");
     }
 
     // PB-079: each folder that hardslice.json allows is in Shared, with its role in HS017.md and its row in AGENTS.md, with and without
@@ -5461,8 +5498,8 @@ public sealed class TemplatePackageTests
     // publish the web project in Release from the whole solution, the analyzers on, run it on the runtime of ASP.NET Core, with its
     // time zones and ICU, under its user without privileges, on the port of PORT. Shared/Http maps the health check GET /health, open
     // and out of the description of the API, with its integration tests. docs/deploying.md of the solution, which AGENTS.md names,
-    // applies the migrations of production with dotnet ef database update --connection before the deployment, and the getting started
-    // has a section Deploying.
+    // applies the migrations of production before the deployment with /app/migrate, the bundle of EF Core of the image, as the
+    // pre-deploy command of the host (PB-159), and the getting started has a section Deploying.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -5492,10 +5529,14 @@ public sealed class TemplatePackageTests
         }
 
         dockerfile.ShouldContain("FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build");
-        dockerfile.ShouldContain("RUN dotnet publish src/MyApp/MyApp.csproj --configuration Release --output /app");
+        dockerfile.ShouldContain("RUN dotnet tool restore \\\n    && dotnet publish src/MyApp/MyApp.csproj --configuration Release --output /app");
         dockerfile.ShouldContain("FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime");
         dockerfile.ShouldContain("USER $APP_UID");
-        dockerfile.ShouldContain("ENTRYPOINT [\"/bin/sh\", \"-c\", \"ASPNETCORE_HTTP_PORTS=\\\"${PORT:-8080}\\\" exec dotnet MyApp.dll\"]");
+        // PB-159, Brenier 6: a host replaces the command of the image, so that its pre-deploy command runs /app/migrate alone.
+        dockerfile.ShouldContain("CMD [\"/bin/sh\", \"-c\", \"ASPNETCORE_HTTP_PORTS=\\\"${PORT:-8080}\\\" exec dotnet MyApp.dll\"]");
+        dockerfile.ShouldNotContain("\nENTRYPOINT");
+        dockerfile.ShouldContain("&& dotnet ef migrations bundle --project src/MyApp --configuration Release --no-build --output /app/migrate");
+        dockerignore.ShouldNotContain(".config/");
         dockerfile.ShouldNotContain("InvariantGlobalization true");
         dockerfile.ShouldNotContain("RunAnalyzers");
         dockerignore.ShouldContain("tests/");
@@ -5518,8 +5559,9 @@ public sealed class TemplatePackageTests
         File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "AppFactory.cs"))
             .ShouldContain(".Where(service => service.Type.FullName != HealthCheckPublisherHostedService)");
 
-        deploying.ShouldContain("dotnet ef database update --project src/MyApp --connection '<connection string of production>'");
-        deploying.ShouldContain("1. Apply the migrations of the commit to deploy.");
+        deploying.ShouldContain("docker run --rm --env ConnectionStrings__Database='<connection string of production>' myapp /app/migrate");
+        deploying.ShouldContain("On Railway, the pre-deploy command of the service:\n\n```text\n/app/migrate\n```");
+        deploying.ShouldContain("1. Apply the migrations of the commit to deploy, with `/app/migrate` of its image.");
         deploying.ShouldContain("never turn on `InvariantGlobalization`");
         deploying.ShouldContain("| `PORT` | The port on which the API listens, 8080 without it. |");
         deploying.ShouldNotContain("Booking", Case.Insensitive);
@@ -5529,7 +5571,7 @@ public sealed class TemplatePackageTests
         agents.ShouldContain(line => line.Contains("In production, apply them before you deploy the API that needs them, as `docs/deploying.md` says."));
         MarkdownLines(agents).ShouldBeLessThan(150);
         gettingStarted.ShouldContain("\n## Deploying\n");
-        gettingStarted.ShouldContain("dotnet ef database update --project src/Rooms --connection '<connection string of production>'");
+        gettingStarted.ShouldContain("docker run --rm --env ConnectionStrings__Database='<connection string of production>' rooms /app/migrate");
     }
 
     // PB-140: outside Development, the generated API wrote the SQL of every command of EF Core at the level Information, and Npgsql

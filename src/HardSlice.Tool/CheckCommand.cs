@@ -4,7 +4,7 @@ namespace HardSlice.Tool;
 internal enum CheckMode
 {
     // The single verification for humans, agents, hooks and CI: a task is not done until it exits 0.
-    // Builds the solution (restoring if needed), runs unit and architecture tests, then integration tests,
+    // Builds the solution (restoring if needed), runs unit and architecture tests, the other test projects of the .slnx, then integration tests,
     // which need a Docker-compatible container runtime.
     Full,
 
@@ -89,6 +89,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
             ?? AnalyzersReceived(solution)
             ?? Step(solution, "Running unit tests", "test", "--project", solution.TestProject("Tests"), "--no-build")
             ?? Step(solution, "Running architecture tests", "test", "--project", solution.TestProject("ArchitectureTests"), "--no-build")
+            ?? OtherTestProjects(solution)
             ?? ContainerRuntime(solution)
             ?? (scope is null
                 ? Step(solution, "Running integration tests", "test", "--project", solution.TestProject("IntegrationTests"), "--no-build")
@@ -99,6 +100,25 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
             ?? Passed(scope is null
                 ? "==> Check passed"
                 : "==> Targeted check passed: the integration tests of the other modules did not run. Only the full check decides that the work is done.");
+    }
+
+    // PB-159: every other test project of the .slnx, a project whose name ends with Tests, such as packages/Chassis.Tests, in the
+    // order of the .slnx, after the architecture tests and before the integration tests, in full in the targeted check too: the
+    // build of the .slnx compiles it, and a project that nothing runs would pass on any code.
+    private int? OtherTestProjects(Solution solution)
+    {
+        var known = TestSuffixes.Select(solution.TestProject).ToArray();
+        foreach (var project in RestoreState.Projects(solution) ?? [])
+        {
+            if (!Path.GetFileNameWithoutExtension(project).EndsWith("Tests", StringComparison.OrdinalIgnoreCase)
+                || known.Contains(project, StringComparer.OrdinalIgnoreCase))
+                continue;
+
+            if (Step(solution, $"Running the tests of {project}", "test", "--project", project, "--no-build") is { } failure)
+                return failure;
+        }
+
+        return null;
     }
 
     // The exit code of Microsoft.Testing.Platform when no test ran, as a filter that matches none: a module without integration test.

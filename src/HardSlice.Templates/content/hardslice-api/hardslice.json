@@ -18,5 +18,8 @@
   },
   "shared": {
     "allowedFolders": ["Messaging", "Persistence", "Behaviors", "Http", "Monitoring"]
+  },
+  "ci": {
+    "pathsIgnore": ["docs/**"]
   }
 }

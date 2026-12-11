@@ -510,6 +510,7 @@ public sealed class ClassificationAnalyzerTests
     [InlineData("[]", "the root of hardslice.json must be a JSON object")]
     [InlineData("{ \"version\": 1, \"styles\": \"slices\" }", "hardslice.json has an unknown key 'styles'")]
     [InlineData("{ \"version\": 1, \"route\": { \"prefix\": \"/api\" } }", "hardslice.json has an unknown key 'route'")]
+    [InlineData("{ \"version\": 1, \"cis\": { \"pathsIgnore\": [] } }", "hardslice.json has an unknown key 'cis'")]
     [InlineData("{ \"version\": 1, \"contracts\": [] }", "'contracts' in hardslice.json must be a JSON object")]
     [InlineData("{ \"version\": 1, \"contracts\": { \"entities\": \"MyApp.Domain.IEntity, MyApp.Domain\" } }", "hardslice.json has an unknown key 'contracts.entities'")]
     [InlineData("{ \"version\": 1, \"contracts\": { \"entity\": \"MyApp.Domain.IEntity, MyApp.Domain\", \"entity\": \"MyApp.Domain.IEntity, MyApp.Domain\" } }", "hardslice.json declares 'contracts.entity' twice")]
@@ -564,6 +565,18 @@ public sealed class ClassificationAnalyzerTests
 
         var configuration = Configuration.Replace("\"shared\"", "\"routes\": { \"prefix\": \"/api\" }, \"shared\"");
         configuration.ShouldContain("\"routes\"");
+        (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldBeEmpty();
+    }
+
+    // PB-159: the paths whose change alone skips the check in CI, optional, validated by the architecture tests.
+    [Fact]
+    public async Task Accepts_hardslice_json_with_or_without_the_paths_ignored_by_the_ci()
+    {
+        Configuration.ShouldNotContain("\"ci\"");
+        (await AnalyzeAllAsync(CompileDomain(), Configuration)).ShouldBeEmpty();
+
+        var configuration = Configuration.Replace("\"shared\"", "\"ci\": { \"pathsIgnore\": [\"docs/**\"] }, \"shared\"");
+        configuration.ShouldContain("\"ci\"");
         (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldBeEmpty();
     }
 

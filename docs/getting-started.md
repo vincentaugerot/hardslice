@@ -61,7 +61,7 @@ bash scripts/check.sh     # macOS, Linux, Git Bash
 pwsh scripts/check.ps1    # Windows, PowerShell
 ```
 
-Both scripts restore the local tools of `.config/dotnet-tools.json`, then run `dotnet hardslice check`. It builds the solution, then runs the unit tests, the architecture tests and the integration tests, which start PostgreSQL with Testcontainers. Without a reachable container runtime, it stops before the integration tests and says so. Last, it fails while a `TODO(hardslice):` marker that an item template left is still in `src/` or `tests/`, and lists each file and line: replacing a failing generated test with a trivial assertion does not pass it.
+Both scripts restore the local tools of `.config/dotnet-tools.json`, then run `dotnet hardslice check`. It builds the solution, then runs the unit tests, the architecture tests, every other test project of the `.slnx` whose name ends with `Tests`, and the integration tests, which start PostgreSQL with Testcontainers. Without a reachable container runtime, it stops before the integration tests and says so. Last, it fails while a `TODO(hardslice):` marker that an item template left is still in `src/` or `tests/`, and lists each file and line: replacing a failing generated test with a trivial assertion does not pass it.
 
 It exits with `0` when the check passes, `1` when a step fails, its output left as is, and `2` on a wrong argument only: this is the command an agent must bring back to green before it is done. The diagnostics are those of `dotnet build` and `dotnet test`, as they print them.
 
@@ -188,11 +188,12 @@ curl http://127.0.0.1:8080/health
 
 The `Dockerfile` publishes `src/Rooms` in Release with the analyzers of HardSlice on, so a violation fails the image as it fails the check, and `.dockerignore` keeps out the tests, the documentation and the files of the agents. The runtime is the image of ASP.NET Core, with the time zones that `TimeZoneInfo` reads and ICU, under a user without privileges. The container listens on the port of the `PORT` variable, 8080 without it, the port that a hosting platform gives, and reads its connection string in `ConnectionStrings__Database`. Give the host `GET /health` as the health check of the deployment: it answers `Healthy` once the API has started, never reads the database, and stays out of the OpenAPI document.
 
-The API never migrates its database. Apply the migrations of production from a clone of the commit to deploy, before you deploy the API that needs them:
+The API never migrates its database. The image holds `/app/migrate`, the bundle of the migrations of EF Core built from the same commit, which applies the pending migrations to the database of `ConnectionStrings__Database`. Give it to the host as the command that runs before a deployment, such as the pre-deploy command of Railway, or run it yourself before you deploy the API that needs them:
 
 ```text
-dotnet tool restore
-dotnet ef database update --project src/Rooms --connection '<connection string of production>'
+docker run --rm --env ConnectionStrings__Database='<connection string of production>' rooms /app/migrate
 ```
+
+The image starts the API with a `CMD` and no `ENTRYPOINT`, so the command of the host replaces it whole.
 
 `docs/deploying.md` of the solution lists the variables of the host, the proxy to name in `ForwardedHeaders` and the order of a migration that removes what the running version still reads. The application owns that file, the `Dockerfile` and `.dockerignore`: `dotnet hardslice upgrade` merges a later template into them in three ways.

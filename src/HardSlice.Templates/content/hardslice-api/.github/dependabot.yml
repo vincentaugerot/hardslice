@@ -1,0 +1,41 @@
+# Dependabot: once a week, one pull request per ecosystem, its updates grouped. It proposes only what can pass the check and the
+# job protected-files of .github/workflows/hardslice.yml without a decision of a maintainer:
+# - no major version: a major of .NET or of a package follows a migration of the solution, done by hand;
+# - never HardSlice, nor a protected file: HardSlice.Analyzers, in Directory.HardSlice.props, the tool hardslice.tool, in
+#   .config/dotnet-tools.json, and .github/workflows/hardslice.yml change only through dotnet hardslice upgrade (AGENTS.md, "Forbidden");
+# - never dotnet-ef, in .config/dotnet-tools.json too: its pull request would fail without the label hardslice-approved, and the
+#   whole group of NuGet with it. A newer EF Core than dotnet-ef only makes dotnet ef warn until the next upgrade;
+# - never Microsoft.CodeAnalysis*, pinned to the version that Microsoft.EntityFrameworkCore.Design requires.
+# The application owns this file: add the ecosystems of its other folders, such as npm for a web front.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    exclude-paths:
+      - ".config/dotnet-tools.json"
+      - "Directory.HardSlice.props"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "HardSlice*"
+      - dependency-name: "hardslice.tool"
+      - dependency-name: "dotnet-ef"
+      - dependency-name: "Microsoft.CodeAnalysis*"
+    groups:
+      nuget:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    exclude-paths:
+      - ".github/workflows/hardslice.yml"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      actions:
+        patterns: ["*"]

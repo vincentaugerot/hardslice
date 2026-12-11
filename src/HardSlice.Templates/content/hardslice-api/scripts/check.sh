@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The single verification for humans, agents, hooks and CI: a task is not done until this script exits 0 without argument.
 # A thin launcher, like check.ps1: restores the tools pinned by .config/dotnet-tools.json, then runs 'dotnet hardslice check',
-# which builds the solution (restoring if needed), runs unit and architecture tests, then integration tests,
+# which builds the solution (restoring if needed), runs unit and architecture tests, every other test project of the .slnx, then integration tests,
 # which need a Docker-compatible container runtime, and fails while a TODO(hardslice): marker is left in src/ or tests/.
 # Exit codes, as those of 'dotnet hardslice check': 0 the check passed, 1 a step failed, its output left as is, 2 a wrong argument.
 #   --build  the verification after an edit: the incremental build alone, errors only, then the TODO(hardslice): markers.
