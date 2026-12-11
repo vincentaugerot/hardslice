@@ -2,8 +2,9 @@ using System.Collections.Concurrent;
 
 namespace MyApp.Shared.Messaging;
 
-// Resolves the request's handler from the current scope and runs it through the pipeline behaviors,
-// in registration order: the first registered behavior is the outermost. Refuses any request sent by a domain event handler.
+// Resolves the request's handler from the current scope and runs it through the pipeline behaviors, outermost first: those of
+// Shared/Behaviors and those that AddPipelineBehavior places by their stage, the others in registration order, the first registered
+// behavior being the outermost. Refuses any request sent by a domain event handler.
 internal sealed class Mediator(IServiceProvider services) : IMediator
 {
     private static readonly ConcurrentDictionary<(Type Request, Type Response), object> Dispatchers = new();
@@ -38,7 +39,9 @@ internal sealed class Mediator(IServiceProvider services) : IMediator
             var handler = services.GetRequiredService<IRequestHandler<TRequest, TResponse>>();
 
             RequestHandlerDelegate<TResponse> next = () => handler.Handle(typed, cancellationToken);
-            foreach (var behavior in services.GetServices<IPipelineBehavior<TRequest, TResponse>>().Reverse())
+            var behaviors = services.GetServices<IPipelineBehavior<TRequest, TResponse>>();
+            var ordered = services.GetService<PipelineBehaviorPositions>()?.Order(behaviors) ?? [.. behaviors];
+            foreach (var behavior in ordered.Reverse())
             {
                 var inner = next;
                 next = () => behavior.Handle(typed, inner, cancellationToken);

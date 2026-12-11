@@ -9,8 +9,10 @@ namespace MyApp.ArchitectureTests;
 // through the property HardSliceRoutePrefix of Directory.Build.targets, and a file without it has none. 'ci' is optional too:
 // 'ci.pathsIgnore' lists the git pathspecs in glob form, such as "docs/**", whose change alone lets the job check of
 // .github/workflows/hardslice.yml pass without running the check, and a file without it runs the check on every change.
+// 'externalEffects', optional too, lists the types of packages that HS020 treats as ports of external effects, each as a contract,
+// such as "Chassis.Email.IEmailTransport, Chassis.Email": the analyzers resolve them.
 // A missing or invalid file fails the architecture tests instead of silently falling back to defaults.
-internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDictionary<string, string> Contracts, IReadOnlyList<string> SharedFolders, string RoutePrefix = "", IReadOnlyList<string>? PathsIgnoredByCi = null)
+internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDictionary<string, string> Contracts, IReadOnlyList<string> SharedFolders, string RoutePrefix = "", IReadOnlyList<string>? PathsIgnoredByCi = null, IReadOnlyList<string>? ExternalEffects = null)
 {
     public const string FileName = "hardslice.json";
 
@@ -56,7 +58,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
                 throw Invalid("the root must be a JSON object.");
             // Checked before the keys: a file of a later version may hold keys that this version does not know.
             ReadVersion(root);
-            ExpectObject(root, "the root", "$schema", "version", "style", "contracts", "routes", "shared", "ci");
+            ExpectObject(root, "the root", "$schema", "version", "style", "contracts", "externalEffects", "routes", "shared", "ci");
 
             if (!root.TryGetProperty("style", out var style) || style.ValueKind != JsonValueKind.String || style.GetString() != "slices")
                 throw Invalid("'style' must be \"slices\", the only architecture style these tests check.");
@@ -64,6 +66,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
             var contracts = ReadContracts(root);
             var prefix = ReadRoutePrefix(root);
             var pathsIgnore = ReadPathsIgnore(root);
+            var externalEffects = ReadExternalEffects(root);
 
             if (!root.TryGetProperty("shared", out var shared))
                 throw Invalid("'shared' is missing: it lists the folders Shared may contain.");
@@ -82,7 +85,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
                 names.Add(folder.GetString()!);
             }
 
-            return new HardSliceConfiguration(style.GetString()!, contracts, names, prefix, pathsIgnore);
+            return new HardSliceConfiguration(style.GetString()!, contracts, names, prefix, pathsIgnore, externalEffects);
         }
     }
 
@@ -163,6 +166,27 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
         }
 
         return patterns;
+    }
+
+    // The types of packages that HS020 treats as ports of external effects, each '<metadata name>, <assembly>' as a contract.
+    private static IReadOnlyList<string> ReadExternalEffects(JsonElement root)
+    {
+        if (!root.TryGetProperty("externalEffects", out var effects))
+            return [];
+        if (effects.ValueKind != JsonValueKind.Array)
+            throw Invalid("'externalEffects' must be an array of types of packages, such as [\"Chassis.Email.IEmailTransport, Chassis.Email\"], or [].", ContractsRule);
+
+        var types = new List<string>();
+        foreach (var effect in effects.EnumerateArray())
+        {
+            if (effect.ValueKind != JsonValueKind.String || !ContractName().IsMatch(effect.GetString()!))
+                throw Invalid($"'externalEffects' contains {effect.GetRawText()}, not \"<metadata name>, <assembly>\" such as \"Chassis.Email.IEmailTransport, Chassis.Email\".", ContractsRule);
+            if (types.Contains(effect.GetString()!))
+                throw Invalid($"'externalEffects' lists \"{effect.GetString()}\" twice.", ContractsRule);
+            types.Add(effect.GetString()!);
+        }
+
+        return types;
     }
 
     // Unknown keys are rejected: a misspelled key would otherwise be ignored without notice.

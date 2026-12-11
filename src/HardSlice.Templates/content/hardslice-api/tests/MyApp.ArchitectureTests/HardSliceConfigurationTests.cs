@@ -180,6 +180,35 @@ public sealed class HardSliceConfigurationTests : IDisposable
         message.ShouldContain(reason);
     }
 
+    // PB-162: the types of packages that HS020 treats as ports of external effects, optional.
+    [Fact]
+    public void The_external_effects_are_optional_and_read_when_present()
+    {
+        var path = Path.Combine(_directory, "hardslice.json");
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] } }""");
+        HardSliceConfiguration.Load(path).ExternalEffects.ShouldBe([]);
+
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "externalEffects": ["Chassis.Email.IEmailTransport, Chassis.Email"], "shared": { "allowedFolders": ["Messaging"] } }""");
+        HardSliceConfiguration.Load(path).ExternalEffects.ShouldBe(["Chassis.Email.IEmailTransport, Chassis.Email"]);
+    }
+
+    [Theory]
+    [InlineData("""{ }""", "'externalEffects' must be an array")]
+    [InlineData("""["Chassis.Email.IEmailTransport"]""", "'externalEffects' contains \"Chassis.Email.IEmailTransport\", not")]
+    [InlineData("""[42]""", "'externalEffects' contains 42, not")]
+    [InlineData("""["Chassis.Email.IEmailTransport, Chassis.Email", "Chassis.Email.IEmailTransport, Chassis.Email"]""", "'externalEffects' lists \"Chassis.Email.IEmailTransport, Chassis.Email\" twice")]
+    public void A_malformed_list_of_external_effects_fails_explicitly(string effects, string reason)
+    {
+        var path = Path.Combine(_directory, "hardslice.json");
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "externalEffects": {{effects}}, "shared": { "allowedFolders": ["Messaging"] } }""");
+
+        var message = Should.Throw<InvalidOperationException>(() => HardSliceConfiguration.Load(path)).Message;
+
+        message.ShouldStartWith("hardslice.json: ");
+        message.ShouldContain(reason);
+        message.ShouldEndWith("Skill: fix-architecture-violation. Doc: 'docs/rules/HS900.md'.");
+    }
+
     // PB-152: the prefix of the routes of the modules, optional, so that a file written before it keeps its meaning.
     [Fact]
     public void The_route_prefix_is_optional_and_read_when_present()

@@ -6,7 +6,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using MyApp.IntegrationTests.Shared.Messaging;
 using MyApp.Shared.Messaging;
 using MyApp.Shared.Persistence;
@@ -62,6 +64,35 @@ public sealed class AppFactoryTests(PostgresDatabase database)
             derived.Services.ShouldNotBeSameAs(lent);
         }
 
+        hosts.Count.ShouldBe(1);
+    }
+
+    // The test of what the application does in another environment alone, such as a module mapped in Development alone, runs in it on
+    // a host of its own: the settings of the test come before those of appsettings.Development.json, which points to the database of
+    // the developer, and the user secrets of the developer never load.
+    [Fact]
+    public async Task Runs_in_the_environment_it_is_given_on_a_host_of_its_own_with_the_settings_of_the_test_and_no_user_secret()
+    {
+        await using var hosts = new AppFactoryHosts();
+        IServiceProvider lent;
+        await using (var first = new AppFactory(database, hosts))
+            lent = first.Services;
+
+        await using var app = new AppFactory(database, hosts).InEnvironment(Environments.Development);
+        using var derived = app.WithWebHostBuilder(builder => builder.UseSetting("Probe:Setting", "of the test"));
+
+        app.Services.ShouldNotBeSameAs(lent);
+        foreach (var services in new[] { app.Services, derived.Services })
+        {
+            services.GetRequiredService<IHostEnvironment>().IsDevelopment().ShouldBeTrue();
+            var configuration = (IConfigurationRoot)services.GetRequiredService<IConfiguration>();
+            configuration.GetConnectionString(PersistenceServiceCollectionExtensions.ConnectionStringName).ShouldBe(database.ConnectionString);
+            var files = configuration.Providers.OfType<JsonConfigurationProvider>().Select(file => file.Source.Path).ToList();
+            files.ShouldContain("appsettings.Development.json");
+            files.ShouldNotContain("secrets.json", "The user secrets of the developer reached a test.");
+        }
+
+        derived.Services.GetRequiredService<IConfiguration>()["Probe:Setting"].ShouldBe("of the test");
         hosts.Count.ShouldBe(1);
     }
 

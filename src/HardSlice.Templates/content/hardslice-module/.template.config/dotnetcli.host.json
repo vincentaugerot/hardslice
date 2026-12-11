@@ -8,6 +8,10 @@
     "Require": {
       "longName": "require",
       "shortName": ""
+    },
+    "Environment": {
+      "longName": "environment",
+      "shortName": ""
     }
   }
 }

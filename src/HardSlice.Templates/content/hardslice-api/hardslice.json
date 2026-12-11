@@ -13,6 +13,7 @@
     "afterCommitHandler": "MyApp.Shared.Messaging.IAfterCommitHandler`1, MyApp",
     "externalEffect": "MyApp.Shared.Messaging.IExternalEffect, MyApp"
   },
+  "externalEffects": [],
   "routes": {
     "prefix": ""
   },

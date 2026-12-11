@@ -8,7 +8,8 @@ namespace HardSlice.Analyzers;
 // HS020: a handler that runs inside the transaction of a command, or a query handler, never receives the port of an external
 // effect. A command handler, a query handler or a domain event handler, recognized by the contracts requestHandler and
 // domainEventHandler of hardslice.json, command and query naming its kind, reports each parameter of its constructors, the primary constructor included,
-// whose type implements the optional contract externalEffect, or is System.Net.Mail.SmtpClient, itself or held by a generic type
+// whose type implements the optional contract externalEffect, is or implements a type of the optional 'externalEffects' of
+// hardslice.json, such as the transport of a package that knows no IExternalEffect, or is System.Net.Mail.SmtpClient, itself or held by a generic type
 // or an array, such as IEnumerable<IEmailSender> or Lazy<IEmailSender>. An after-commit handler, declared by the optional contract
 // afterCommitHandler, is the one that receives them. An effect that goes through no marked port, such as a POST by an HttpClient,
 // is not detected, and an HttpClient is never reported: a command may read from outside. Generated code is analyzed. Not applied
@@ -56,7 +57,7 @@ public sealed class ExternalEffectAnalyzer : DiagnosticAnalyzer
             var eventHandler = model.Contract(ContractKeys.DomainEventHandler);
             var externalEffect = model.Contract(ContractKeys.ExternalEffect);
             var smtpClient = start.Compilation.GetTypeByMetadataName(SmtpClientName);
-            if ((requestHandler is null && eventHandler is null) || (externalEffect is null && smtpClient is null))
+            if ((requestHandler is null && eventHandler is null) || (externalEffect is null && smtpClient is null && model.ExternalEffects.IsEmpty))
                 return;
 
             var effects = new Effects(model, externalEffect, smtpClient);

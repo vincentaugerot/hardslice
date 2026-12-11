@@ -512,6 +512,7 @@ public sealed class ClassificationAnalyzerTests
     [InlineData("{ \"version\": 1, \"route\": { \"prefix\": \"/api\" } }", "hardslice.json has an unknown key 'route'")]
     [InlineData("{ \"version\": 1, \"cis\": { \"pathsIgnore\": [] } }", "hardslice.json has an unknown key 'cis'")]
     [InlineData("{ \"version\": 1, \"contracts\": [] }", "'contracts' in hardslice.json must be a JSON object")]
+    [InlineData("{ \"version\": 1, \"externalEffects\": {} }", "'externalEffects' in hardslice.json must be a JSON array")]
     [InlineData("{ \"version\": 1, \"contracts\": { \"entities\": \"MyApp.Domain.IEntity, MyApp.Domain\" } }", "hardslice.json has an unknown key 'contracts.entities'")]
     [InlineData("{ \"version\": 1, \"contracts\": { \"entity\": \"MyApp.Domain.IEntity, MyApp.Domain\", \"entity\": \"MyApp.Domain.IEntity, MyApp.Domain\" } }", "hardslice.json declares 'contracts.entity' twice")]
     [InlineData("{ \"version\": 1, \"version\": 1 }", "hardslice.json declares 'version' twice")]
@@ -578,6 +579,39 @@ public sealed class ClassificationAnalyzerTests
         var configuration = Configuration.Replace("\"shared\"", "\"ci\": { \"pathsIgnore\": [\"docs/**\"] }, \"shared\"");
         configuration.ShouldContain("\"ci\"");
         (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldBeEmpty();
+    }
+
+    // PB-162: the types of packages that HS020 treats as ports of external effects, optional.
+    [Fact]
+    public async Task Accepts_hardslice_json_with_or_without_external_effects()
+    {
+        Configuration.ShouldNotContain("\"externalEffects\"");
+        var domain = CompileDomain();
+        var application = CompileApplication(domain.ToMetadataReference(), "namespace MyApp.Features.Bookings { public static class BookingsModule; }");
+
+        foreach (var effects in new[] { "[]", "[\"System.Net.Mail.SmtpClient, System.Net.Mail\"]" })
+        {
+            var configuration = Configuration.Replace("\"shared\"", $"\"externalEffects\": {effects}, \"shared\"");
+            configuration.ShouldContain("\"externalEffects\"");
+            (await AnalyzeAllAsync(domain, configuration)).ShouldBeEmpty();
+            (await AnalyzeAllAsync(application, configuration)).ShouldBeEmpty();
+        }
+    }
+
+    [Theory]
+    [InlineData("[\"Chassis.Email.IEmailTransport\"]", "'externalEffects[0]' in hardslice.json is not '<metadata name>, <assembly>'")]
+    [InlineData("[42]", "'externalEffects[0]' in hardslice.json is not '<metadata name>, <assembly>'")]
+    [InlineData("[\"Chassis.Email.IEmailTransport, Chassis.Email\"]", "'externalEffects[0]' of hardslice.json, 'Chassis.Email.IEmailTransport', names assembly 'Chassis.Email', which is neither project 'MyApp' nor one of its references")]
+    [InlineData("[\"System.Net.Mail.SmtpClient, System.Net.Mail\", \"System.Net.Mail.NoSuchTransport, System.Net.Mail\"]", "'externalEffects[1]' of hardslice.json, 'System.Net.Mail.NoSuchTransport', is not declared by assembly 'System.Net.Mail'")]
+    public async Task Reports_HS900_for_HS020_naming_an_external_effect_that_it_cannot_resolve(string effects, string expected)
+    {
+        var configuration = Configuration.Replace("\"shared\"", $"\"externalEffects\": {effects}, \"shared\"");
+        var application = CompileApplication(CompileDomain().ToMetadataReference(), "namespace MyApp.Features.Bookings { public static class BookingsModule; }");
+
+        var diagnostic = (await AnalyzeAllAsync(application, configuration)).ShouldHaveSingleItem();
+
+        diagnostic.Id.ShouldBe(ClassificationAnalyzer.ConfigurationId);
+        diagnostic.GetMessage().ShouldStartWith(expected + ". The contracts of hardslice.json classify the types checked by HS020. Fix: ");
     }
 
     [Theory]

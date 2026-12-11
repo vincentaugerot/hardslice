@@ -30,7 +30,7 @@ public sealed class ClassificationAnalyzer : DiagnosticAnalyzer
         (DomainEventRecordAnalyzer.DiagnosticId, [ContractKeys.DomainEvent]),
         (SystemClockAnalyzer.DiagnosticId, [ContractKeys.Entity]),
         (DomainEventNameAnalyzer.DiagnosticId, [ContractKeys.DomainEvent]),
-        (ExternalEffectAnalyzer.DiagnosticId, [ContractKeys.RequestHandler, ContractKeys.DomainEventHandler, ContractKeys.ExternalEffect]),
+        (ExternalEffectAnalyzer.DiagnosticId, [ContractKeys.RequestHandler, ContractKeys.DomainEventHandler, ContractKeys.ExternalEffect, HardSliceConfiguration.ExternalEffectsKey]),
         (AmbiguityId, [ContractKeys.Entity, ContractKeys.AggregateRoot, ContractKeys.DomainEvent]),
         (UnclassifiedEntityId, [ContractKeys.Entity, ContractKeys.AggregateRoot])
     ];

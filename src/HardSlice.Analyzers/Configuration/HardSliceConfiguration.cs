@@ -10,7 +10,9 @@ namespace HardSlice.Analyzers.Configuration;
 // hardslice.json, added to every compilation by build/HardSlice.Analyzers.targets. The analyzers check its version and its root
 // keys, and read 'contracts'; the architecture tests validate 'style', 'routes', 'shared' and 'ci'. 'routes', the prefix that
 // dotnet new hardslice-module puts before the route of a module, is optional: a file without it keeps its meaning (PB-152), as
-// 'ci', the paths whose change alone skips the check of .github/workflows/hardslice.yml (PB-159).
+// 'ci', the paths whose change alone skips the check of .github/workflows/hardslice.yml (PB-159). 'externalEffects', optional too,
+// lists the types of packages that HS020 treats as ports of external effects, such as the transport of an e-mail package that knows
+// no IExternalEffect (PB-162), each '<metadata name>, <assembly>' as a contract.
 // The format is versioned: 'version' is required, and a version these analyzers do not know is reported before anything else,
 // since a later format may add keys. '$schema' is accepted for editors. Any other unknown key is rejected: a misspelled key would
 // otherwise turn a rule off without notice.
@@ -21,17 +23,23 @@ internal sealed class HardSliceConfiguration
     // The only version of the format these analyzers read.
     public const int Version = 1;
 
-    private static readonly string[] RootKeys = ["$schema", "version", "style", "contracts", "routes", "shared", "ci"];
+    private static readonly string[] RootKeys = ["$schema", "version", "style", "contracts", "externalEffects", "routes", "shared", "ci"];
+
+    public const string ExternalEffectsKey = "externalEffects";
 
     // '<metadata name>, <assembly>', such as 'MyApp.Shared.Messaging.ICommand`1, MyApp'.
     private static readonly Regex ContractValue = new(
         @"^(?<type>[A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?(?:[.+][A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?)*), (?<assembly>[A-Za-z_][A-Za-z0-9_.-]*)$",
         RegexOptions.CultureInvariant);
 
-    private HardSliceConfiguration(ConfigurationProblem? fileProblem, ImmutableDictionary<string, ContractEntry> contracts)
+    private HardSliceConfiguration(
+        ConfigurationProblem? fileProblem,
+        ImmutableDictionary<string, ContractEntry> contracts,
+        ImmutableArray<ContractEntry> externalEffects = default)
     {
         FileProblem = fileProblem;
         Contracts = contracts;
+        ExternalEffects = externalEffects.IsDefault ? ImmutableArray<ContractEntry>.Empty : externalEffects;
     }
 
     // Set when the file is missing, ambiguous or outside the expected format: no contract can be trusted then.
@@ -39,6 +47,9 @@ internal sealed class HardSliceConfiguration
 
     // Declared contracts by key, well-formed or not. A key absent from the file is absent here.
     public ImmutableDictionary<string, ContractEntry> Contracts { get; }
+
+    // The entries of 'externalEffects', well-formed or not, keyed 'externalEffects[<index>]', in the order of the file.
+    public ImmutableArray<ContractEntry> ExternalEffects { get; }
 
     public static HardSliceConfiguration Read(AnalyzerOptions options, CancellationToken cancellationToken)
     {
@@ -101,8 +112,27 @@ internal sealed class HardSliceConfiguration
         if (UnknownOrRepeatedKey(rootObject, "", RootKeys) is { } rootProblem)
             return Failed(rootProblem);
 
+        var externalEffects = ImmutableArray.CreateBuilder<ContractEntry>();
+        if (rootObject.Properties.FirstOrDefault(property => property.Name == ExternalEffectsKey) is { } effectsProperty)
+        {
+            if (effectsProperty.Value is not JsonArray effects)
+                return Failed(Format($"'{ExternalEffectsKey}' in {{0}} must be a JSON array", effectsProperty.Value.Span, "one '<metadata name>, <assembly>' string per type of a package to treat as the port of an external effect, or []"));
+
+            for (var index = 0; index < effects.Items.Length; index++)
+            {
+                var item = effects.Items[index];
+                var key = $"{ExternalEffectsKey}[{index}]";
+                externalEffects.Add(item is JsonString value && ContractValue.Match(value.Value) is { Success: true } match
+                    ? new ContractEntry(key, match.Groups["type"].Value, match.Groups["assembly"].Value, null, At(value.Span))
+                    : new ContractEntry(key, null, null, new ConfigurationProblem(
+                        $"'{key}' in {FileName} is not '<metadata name>, <assembly>'",
+                        $"write the metadata name of the type then the assembly of the package that declares it, such as \"Chassis.Email.IEmailTransport, Chassis.Email\"",
+                        At(item.Span)), At(item.Span)));
+            }
+        }
+
         if (rootObject.Properties.FirstOrDefault(property => property.Name == "contracts") is not { } contractsProperty)
-            return new HardSliceConfiguration(null, ImmutableDictionary<string, ContractEntry>.Empty);
+            return new HardSliceConfiguration(null, ImmutableDictionary<string, ContractEntry>.Empty, externalEffects.ToImmutable());
 
         if (contractsProperty.Value is not JsonObject contracts)
             return Failed(Format("'contracts' in {0} must be a JSON object", contractsProperty.Value.Span, "one '<metadata name>, <assembly>' string per contract key"));
@@ -121,7 +151,7 @@ internal sealed class HardSliceConfiguration
                     $"the metadata name of the contract type then its declaring assembly, such as \"{ContractKeys.Example(contract.Name)}\""), At(contract.Value.Span)));
         }
 
-        return new HardSliceConfiguration(null, entries.ToImmutable());
+        return new HardSliceConfiguration(null, entries.ToImmutable(), externalEffects.ToImmutable());
 
         Location At(TextSpan span) => Location.Create(path, span, text.Lines.GetLinePositionSpan(span));
 

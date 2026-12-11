@@ -45,6 +45,11 @@
       "defaultValue": "false",
       "description": "Makes the slice of --reaction an effect slice: an after-commit handler, which the outbox calls once the command that raised the event has committed, to produce an external effect, such as an e-mail, with its integration tests. The event gets its stable name."
     },
+    "Port": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "With --after-commit, --port none makes the effect slice call the service of an effect that is idempotent by nature, such as the deletion of stored objects that a second call finds gone, from a package that knows no IExternalEffect: the handler receives that service as it is, without a port of the module nor an idempotency key, and its test goes through the real effect and the outbox instead of a fake port. Without it, the handler receives a port of the module that implements IExternalEffect, which its test replaces with a fake."
+    },
     "AppName": {
       "type": "bind",
       "binding": "msbuild:RootNamespace",
@@ -76,6 +81,34 @@
       "parameters": {
         "sourceVariableName": "Reaction",
         "fallbackVariableName": "Unbound"
+      }
+    },
+    "PortOrEmpty": {
+      "type": "generated",
+      "generator": "coalesce",
+      "parameters": {
+        "sourceVariableName": "Port",
+        "fallbackVariableName": "Unbound"
+      },
+      "replaces": "PortArgument",
+      "fileRename": "PortArgument"
+    },
+    "HasPort": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "PortOrEmpty",
+        "pattern": "."
+      }
+    },
+    "PortIsNone": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "PortOrEmpty",
+        "pattern": "^none$"
       }
     },
     "ReactionArgument": {
@@ -420,7 +453,7 @@
     },
     "Accepted": {
       "type": "computed",
-      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && ModuleIsPascalCase && ModuleExists && ReactionIsAccepted && (HasReaction || !ReactionOnly) && (HasReaction || !AfterCommit))"
+      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && ModuleIsPascalCase && ModuleExists && ReactionIsAccepted && (HasReaction || !ReactionOnly) && (HasReaction || !AfterCommit) && (!HasPort || PortIsNone) && (AfterCommit || !HasPort))"
     }
   },
   "sources": [
@@ -657,6 +690,44 @@
       "continueOnError": false
     },
     {
+      "id": "refuseInvalidPort",
+      "condition": "(HasPort && !PortIsNone)",
+      "description": "Refuses a port other than none.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-event.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --port 'PortArgument' is not none: pass --port none for an effect idempotent by nature, such as the deletion of stored objects, whose handler receives the service of the effect as it is, or leave --port out for an effect that a port of the module marked IExternalEffect produces with an idempotency key. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refusePortWithoutAfterCommit",
+      "condition": "(HasPort && PortIsNone && !AfterCommit)",
+      "description": "Refuses --port without --after-commit.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-event.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --port none tells how the effect slice of --after-commit produces its effect: pass it with --reaction <Module>/<Slice> --after-commit. A reaction inside the transaction of the command has no external effect. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
       "id": "warnNotPastFact",
       "condition": "(Accepted && !NameIsPastFact && !ReactionOnly)",
       "description": "Warns about a name that HS019 does not read as a past fact.",
@@ -689,12 +760,20 @@
           "text": "Register the reaction in src/MyApp/Features/ReactionModule/ReactionModuleModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Domain.ModuleName.Events;\nusing MyApp.Features.ReactionModule.ReactionSlice;\nusing MyApp.Shared.Messaging;\n2. In AddReactionModuleModule, register the handler by its contract:\n            .AddScoped<IDomainEventHandler<EventName>, ReactionSliceHandler>()\nThen raise EventName from the aggregate of module ModuleName that records the fact: replace the Id of src/MyApp.Domain/ModuleName/Events/EventName.cs with the values of the fact, and add the event to the private list of events of the aggregate, in the method where the fact happens. The pipeline publishes it to ReactionSliceHandler inside the transaction of the command. Complete the reaction and its test: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
-          "condition": "(HasReaction && ReactionOnly && AfterCommit)",
+          "condition": "(HasReaction && ReactionOnly && AfterCommit && !PortIsNone)",
           "text": "Register the effect in src/MyApp/Features/ReactionModule/ReactionModuleModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Domain.ModuleName.Events;\nusing MyApp.Features.ReactionModule.ReactionSlice;\nusing MyApp.Shared.Messaging;\n2. In AddReactionModuleModule, register the handler under its stable name, which never changes once a message is written under it:\n            .AddAfterCommitHandler<EventName, ReactionSliceHandler>(\"HandlerStableName\")\n3. Unless it already has one, give the event its stable name in src/MyApp.Domain/ModuleName/Events/EventName.cs, on the line above its record:\n[DomainStableNameAttribute(\"EventStableName\")]\nThe event was left as it is otherwise: the effect does not build until it exists, and the application refuses to start while it has no stable name. In the transaction of each command that raises it, the outbox writes a message for ReactionSliceHandler, and calls it once the command has committed. Declare the port of the effect, such as IEmailSender : IExternalEffect, in the public contract of module ReactionModule, with its adapter registered by the module. Complete the effect and its test, which replaces the port with a fake: each TODO(hardslice): marker fails the check until it is replaced. The skill add-domain-event details the effect after the commit."
         },
         {
-          "condition": "(HasReaction && !ReactionOnly && AfterCommit)",
+          "condition": "(HasReaction && ReactionOnly && AfterCommit && PortIsNone)",
+          "text": "Register the effect in src/MyApp/Features/ReactionModule/ReactionModuleModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Domain.ModuleName.Events;\nusing MyApp.Features.ReactionModule.ReactionSlice;\nusing MyApp.Shared.Messaging;\n2. In AddReactionModuleModule, register the handler under its stable name, which never changes once a message is written under it:\n            .AddAfterCommitHandler<EventName, ReactionSliceHandler>(\"HandlerStableName\")\n3. Unless it already has one, give the event its stable name in src/MyApp.Domain/ModuleName/Events/EventName.cs, on the line above its record:\n[DomainStableNameAttribute(\"EventStableName\")]\nThe event was left as it is otherwise: the effect does not build until it exists, and the application refuses to start while it has no stable name. In the transaction of each command that raises it, the outbox writes a message for ReactionSliceHandler, and calls it once the command has committed. The effect is idempotent by nature: inject the service of the effect in ReactionSliceHandler as it is, such as the store of the files that module ReactionModule registers, and call it so that a second call leaves the same result. Complete the effect and its test, which goes through the real effect and the outbox: each TODO(hardslice): marker fails the check until it is replaced. The skill add-domain-event details the effect after the commit."
+        },
+        {
+          "condition": "(HasReaction && !ReactionOnly && AfterCommit && !PortIsNone)",
           "text": "Register the effect in src/MyApp/Features/ReactionModule/ReactionModuleModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Domain.ModuleName.Events;\nusing MyApp.Features.ReactionModule.ReactionSlice;\nusing MyApp.Shared.Messaging;\n2. In AddReactionModuleModule, register the handler under its stable name, which never changes once a message is written under it:\n            .AddAfterCommitHandler<EventName, ReactionSliceHandler>(\"HandlerStableName\")\nThen raise EventName from the aggregate of module ModuleName that records the fact: replace the Id of src/MyApp.Domain/ModuleName/Events/EventName.cs with the values of the fact, keeping its stable name EventStableName, and add the event to the private list of events of the aggregate, in the method where the fact happens. In the transaction of each command that raises it, the outbox writes a message for ReactionSliceHandler, and calls it once the command has committed. Declare the port of the effect, such as IEmailSender : IExternalEffect, in the public contract of module ReactionModule, with its adapter registered by the module. Complete the effect and its test, which replaces the port with a fake: each TODO(hardslice): marker fails the check until it is replaced. The skill add-domain-event details the effect after the commit."
+        },
+        {
+          "condition": "(HasReaction && !ReactionOnly && AfterCommit && PortIsNone)",
+          "text": "Register the effect in src/MyApp/Features/ReactionModule/ReactionModuleModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Domain.ModuleName.Events;\nusing MyApp.Features.ReactionModule.ReactionSlice;\nusing MyApp.Shared.Messaging;\n2. In AddReactionModuleModule, register the handler under its stable name, which never changes once a message is written under it:\n            .AddAfterCommitHandler<EventName, ReactionSliceHandler>(\"HandlerStableName\")\nThen raise EventName from the aggregate of module ModuleName that records the fact: replace the Id of src/MyApp.Domain/ModuleName/Events/EventName.cs with the values of the fact, keeping its stable name EventStableName, and add the event to the private list of events of the aggregate, in the method where the fact happens. In the transaction of each command that raises it, the outbox writes a message for ReactionSliceHandler, and calls it once the command has committed. The effect is idempotent by nature: inject the service of the effect in ReactionSliceHandler as it is, such as the store of the files that module ReactionModule registers, and call it so that a second call leaves the same result. Complete the effect and its test, which goes through the real effect and the outbox: each TODO(hardslice): marker fails the check until it is replaced. The skill add-domain-event details the effect after the commit."
         }
       ],
       "continueOnError": true

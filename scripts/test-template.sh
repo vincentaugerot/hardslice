@@ -1429,7 +1429,8 @@ EOF
 
 # PB-143: seeds the port IProbeMailer : IExternalEffect in the contract of module <module>, and the event EffectProbed. A reaction
 # slice whose domain event handler receives the port fails both check scripts with HS020. An effect slice whose after-commit
-# handler receives it passes the architecture tests with its test, and fails with HS014 without one.
+# handler receives it passes the architecture tests with its test, and fails with HS014 without one. A type that externalEffects of
+# hardslice.json declares is a port too (PB-162), and an entry that names no type fails with HS900.
 probe_external_effect() {
   local module="$1"
   local events="$app/src/$app_name.Domain/$module/Events"
@@ -1475,6 +1476,26 @@ public sealed class MailOnEffectProbedTests
 }
 EOF
   expect_failure "HS020: domain event handler 'MailOnEffectProbedHandler' of 'EffectProbed' receives 'IProbeMailer', the port of an external effect, in its constructor." "docs/rules/HS020.md" "a domain event handler of $app_name that receives the port of an external effect" check.sh check.ps1
+
+  # PB-162, Brenier 23: a type of a package that knows no IExternalEffect, which externalEffects of hardslice.json declares, here
+  # HttpClient of the framework, is a port for HS020. An entry that names no type of its assembly fails the build with HS900.
+  cp "$app/hardslice.json" "$work/hardslice-effects.backup"
+  jq '.externalEffects = ["System.Net.Http.HttpClient, System.Net.Http"]' "$work/hardslice-effects.backup" > "$app/hardslice.json"
+  cat > "$reaction/MailOnEffectProbed.cs" <<EOF
+using $app_name.Domain.$module.Events;
+using $app_name.Shared.Messaging;
+
+namespace $app_name.Features.$module.MailOnEffectProbed;
+
+internal sealed class MailOnEffectProbedHandler(HttpClient client) : IDomainEventHandler<EffectProbed>
+{
+    public Task Handle(EffectProbed domainEvent, CancellationToken cancellationToken) => client.PostAsync("/mails", content: null, cancellationToken);
+}
+EOF
+  expect_failure "HS020: domain event handler 'MailOnEffectProbedHandler' of 'EffectProbed' receives 'HttpClient', the port of an external effect, in its constructor." "docs/rules/HS020.md" "a domain event handler of $app_name that receives a type that externalEffects of hardslice.json declares" check.sh
+  jq '.externalEffects = ["System.Net.Http.NoSuchClient, System.Net.Http"]' "$work/hardslice-effects.backup" > "$app/hardslice.json"
+  expect_failure "HS900: 'externalEffects\\[0\\]' of hardslice.json, 'System.Net.Http.NoSuchClient', is not declared by assembly 'System.Net.Http'" "docs/rules/HS900.md" "an entry of externalEffects of $app_name that names no type of its assembly" check.sh
+  mv "$work/hardslice-effects.backup" "$app/hardslice.json"
   rm -r "$reaction" "$tests/MailOnEffectProbed"
 
   cat > "$effect/SendOnEffectProbed.cs" <<EOF
@@ -6476,6 +6497,115 @@ probe_module_policy() {
   mv "$work/program-policy.backup" "$app_src/Program.cs"
 }
 
+# PB-162: dotnet new hardslice-module --environment <name> maps the group of the module in that environment alone, and the slice
+# templates find it. Before, an environment name that is not letters and digits is refused with exit 105. The module <module>,
+# generated with --environment Development, holds the name in <module>Module.Environment.cs. The command <name> and the computed
+# query <query-name> generated in it run their integration tests with new AppFactory(database).InEnvironment(...Environment),
+# and a test added to the command checks that the route answers 404 in the environment of the tests. The check fails on their
+# TODO(hardslice): tests only, then the reference completion passes it. Program.cs is restored and the module removed at the end.
+probe_module_environment() {
+  local module="$1"
+  local name="$2"
+  local query_name="$3"
+  local project="src/$app_name/$app_name.csproj"
+  local contract="src/$app_name/Features/$module/${module}Module.cs"
+  local environment_file="src/$app_name/Features/$module/${module}Module.Environment.cs"
+  local tests="$app/tests/$app_name.IntegrationTests/Features/$module"
+  local query_slice="$app_src/Features/$module/$query_name/$query_name.cs"
+  local in_environment="new AppFactory(database).InEnvironment($app_name.Features.$module.${module}Module.Environment)"
+  local query_dto
+  local before
+  local created
+  local slice
+
+  query_dto="$(query_dto "$query_name")"
+  cp "$app_src/Program.cs" "$work/program-environment.backup"
+
+  echo "==> Checking that dotnet new hardslice-module refuses --environment with a name that is not letters and digits, in $app_name"
+  expect_item_refused hardslice-module "an environment name with a space" "--environment 'probe env' is not the name of an environment" \
+    --project "$project" --name "$module" --environment "probe env"
+
+  echo "==> Generating the module $module with --environment Development in $app_name"
+  before="$(cd "$app" && find src tests -type f -not -path '*/bin/*' -not -path '*/obj/*' | LC_ALL=C sort)"
+  if ! module_output="$(new_item hardslice-module --project "$project" --name "$module" --environment Development)"; then
+    printf '%s\n' "$module_output" >&2
+    echo "error: dotnet new hardslice-module --environment Development failed on the module $module of $app_name." >&2
+    exit 1
+  fi
+  created="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(cd "$app" && find src tests -type f -not -path '*/bin/*' -not -path '*/obj/*' | LC_ALL=C sort))"
+  if [[ "$created" != "$(printf '%s\n' "$contract" "$environment_file" | LC_ALL=C sort)" ]] ||
+    ! grep -Fxq "public static partial class ${module}Module" "$app/$contract" ||
+    ! grep -Fxq '        if (!endpoints.ServiceProvider.GetRequiredService<IHostEnvironment>().IsEnvironment(Environment))' "$app/$contract" ||
+    ! grep -Fxq '        var group = endpoints.MapGroup(Route).ExcludeFromDescription();' "$app/$contract" ||
+    ! grep -Fxq '    public const string Environment = "Development";' "$app/$environment_file" ||
+    [[ "$module_output" != *"The module maps its endpoints in the environment Development alone, held in ${module}Module.Environment, in $environment_file"* ]]; then
+    printf '%s\n' "$module_output" "created:" "$created" >&2
+    cat "$app/$contract" "$app/$environment_file" >&2
+    echo "error: dotnet new hardslice-module --environment Development did not create $contract, mapped in Development alone, and $environment_file, which holds the name, alone, or did not say so." >&2
+    exit 1
+  fi
+  expect_no_placeholder "dotnet new hardslice-module --environment"
+  expect_no_leading_blank_line "dotnet new hardslice-module --environment"
+  register_module "$module_output"
+
+  echo "==> Generating $module/$name and $module/$query_name (--result computed) in the module $module of Development in $app_name"
+  generate_command "$module" "$name" --route previews
+  register_slice hardslice-command "$command_output"
+  generate_query "$module" "$query_name" --result computed --route status
+  register_slice hardslice-query "$query_output"
+  for slice in "$name" "$query_name"; do
+    if [[ "$(grep -c 'new AppFactory(' "$tests/$slice/${slice}Tests.cs")" != "$(grep -cF "$in_environment" "$tests/$slice/${slice}Tests.cs")" ]] ||
+      ! grep -Fq "$in_environment" "$tests/$slice/${slice}Tests.cs"; then
+      cat "$tests/$slice/${slice}Tests.cs" >&2
+      echo "error: the integration tests of $module/$slice do not all start $in_environment." >&2
+      exit 1
+    fi
+  done
+  echo "    $name and $query_name: $in_environment"
+
+  # The route of the command, which Development maps, answers 404 in the environment of the tests.
+  if ! awk '
+      /^    \[Fact\]$/ && !added {
+        print "    [Fact]"
+        print "    public async Task Is_not_mapped_outside_the_environment_of_its_module()"
+        print "    {"
+        print "        await using var app = new AppFactory(database);"
+        print ""
+        print "        var response = await app.CreateClient().PostAsync(Route, content: null, TestContext.Current.CancellationToken);"
+        print ""
+        print "        response.StatusCode.ShouldBe(System.Net.HttpStatusCode.NotFound);"
+        print "    }"
+        print ""
+        added = 1
+      }
+      { print }
+      END { if (!added) exit 1 }' "$tests/$name/${name}Tests.cs" > "$work/test.cs"; then
+    echo "error: the integration tests of $module/$name hold no test to add the test of the environment before." >&2
+    exit 1
+  fi
+  mv "$work/test.cs" "$tests/$name/${name}Tests.cs"
+  expect_check_fails_on_todo_tests_only "the slices $module/$name and $module/$query_name of a module of Development" \
+    "$(printf '%s\n' "$app_name.IntegrationTests.Features.$module.$name.${name}Tests.Handles_a_valid_command" \
+      "$app_name.IntegrationTests.Features.$module.$query_name.${query_name}Tests.Computes_its_dto" | LC_ALL=C sort)"
+
+  echo "==> Checking that the reference completion of the slices of $module, tested in Development, passes the check of $app_name"
+  complete_command "$module" "$name"
+  sed -e "s/^internal sealed class ${query_name}Handler : /internal sealed class ${query_name}Handler(TimeProvider time) : /" \
+    -e '/throw new NotImplementedException(/,/services of the domain\.");/c\
+        Task.FromResult(new '"$query_dto"'(time.GetUtcNow().Year));' "$query_slice" > "$work/slice.cs"
+  mv "$work/slice.cs" "$query_slice"
+  sed 's/^        Assert\.Fail("TODO(hardslice): assert each value of .*/        dto.Value.ShouldBe(DateTimeOffset.UtcNow.Year);/' "$tests/$query_name/${query_name}Tests.cs" > "$work/test.cs"
+  mv "$work/test.cs" "$tests/$query_name/${query_name}Tests.cs"
+  if grep -rl 'TODO(hardslice):' "$app/src" "$app/tests" --include='*.cs'; then
+    echo "error: the reference completion of the slices of $module leaves TODO(hardslice): markers." >&2
+    exit 1
+  fi
+  bash "$app/scripts/check.sh"
+
+  remove_module "$module"
+  mv "$work/program-environment.backup" "$app_src/Program.cs"
+}
+
 # The files that dotnet new hardslice-aggregate creates for the aggregate <name> of module <module>: its root, its identifier,
 # its mapping in the module and its unit tests.
 aggregate_files() {
@@ -8255,8 +8385,9 @@ probe_event_template() {
 # PB-143: generates with dotnet new hardslice-event --after-commit the effect slice of the reference case, the invitation of a
 # member: the module <module>, generated and registered in Program.cs, the event MemberInvited and its effect slice
 # SendInvitation, after the refusal of --after-commit without --reaction and the generation of a second effect, with
-# --reaction-only, which prints the stable name to add to the existing event. The check fails on the TODO(hardslice): test of
-# the effect only, then the reference completion passes it: the aggregate Member, its migration and the command InviteMember,
+# --reaction-only, which prints the stable name to add to the existing event. After the refusals of --port (PB-162), a third
+# effect, ForgetInvitation, generated with --port none, holds no port and its test goes through the real effect: the check fails
+# on the TODO(hardslice): tests of both effects only, then ForgetInvitation is removed, and the reference completion passes it: the aggregate Member, its migration and the command InviteMember,
 # which raises MemberInvited, the port IEmailSender : IExternalEffect of the contract of the module with its adapter, the
 # handler that passes the key of the message to the port, and the test, whose fake records each call. Program.cs and the
 # migrations are restored, the module removed at the end.
@@ -8265,6 +8396,9 @@ probe_effect_template() {
   local event=MemberInvited
   local effect="$module/SendInvitation"
   local other_effect="$module/ResendInvitation"
+  local port_effect="$module/ForgetInvitation"
+  local port_slice="$app_src/Features/$module/ForgetInvitation/ForgetInvitation.cs"
+  local port_test="$app/tests/$app_name.IntegrationTests/Features/$module/ForgetInvitation/ForgetInvitationTests.cs"
   local project="src/$app_name/$app_name.csproj"
   local migrations="$app_src/Shared/Persistence/Migrations"
   local events="$app/src/$app_name.Domain/$module/Events"
@@ -8327,11 +8461,34 @@ probe_effect_template() {
   done
   rm -r "${app_src:?}/Features/${other_effect:?}" "${app:?}/tests/$app_name.IntegrationTests/Features/${other_effect:?}"
 
-  # HS004, HS014, HS016, HS018 and HS020 stay silent on the effect slice: only its TODO(hardslice): test fails.
-  echo "==> Checking that $app_name builds the registered effect $effect without HardSlice diagnostic and fails the check on its TODO(hardslice): test only"
+  # PB-162: --port none, for an effect idempotent by nature, which only an effect slice has.
+  echo "==> Checking that dotnet new hardslice-event refuses --port other than none, and --port none without --after-commit, in $app_name"
+  expect_item_refused hardslice-event "--port with a type" "--port 'IFileStore' is not none" --project "$project" --module "$module" --name "$event" \
+    --reaction "$port_effect" --reaction-only --after-commit --port IFileStore
+  expect_item_refused hardslice-event "--port none without --after-commit" "--port none tells how the effect slice of --after-commit produces its effect" --project "$project" --module "$module" --name "$event" \
+    --reaction "$port_effect" --reaction-only --port none
+
+  # HS004, HS014, HS016, HS018 and HS020 stay silent on the effect slices: only their TODO(hardslice): tests fail.
+  echo "==> Checking that $app_name builds the registered effects $effect and $port_effect (--port none) without HardSlice diagnostic and fails the check on their TODO(hardslice): tests only"
   register_slice hardslice-event "$effect_output"
-  expect_check_fails_on_todo_tests_only "the generated effect $effect" \
-    "$app_name.IntegrationTests.Features.$module.SendInvitation.SendInvitationTests.Produces_the_effect_of_${event}_once_its_command_has_committed"
+  cp "$module_file" "$work/module-port.backup"
+  generate_event "$module" "$event" --reaction "$port_effect" --reaction-only --after-commit --port none
+  if ! grep -Fxq "internal sealed class ForgetInvitationHandler : IAfterCommitHandler<$event>" "$port_slice" ||
+    grep -Eq 'ReplaceThePortOfTheEffect|RecordedEffects|ConfigureTestServices' "$port_test" ||
+    ! grep -Fq '(await HasTheEffectHappenedAsync(app)).ShouldBeTrue("The publication of the outbox did not produce the effect of ForgetInvitationHandler.");' "$port_test" ||
+    [[ "$event_output" != *"The effect is idempotent by nature: inject the service of the effect in ForgetInvitationHandler as it is"* ]]; then
+    printf '%s\n' "$event_output" >&2
+    cat "$port_slice" "$port_test" >&2
+    echo "error: dotnet new hardslice-event --port none did not generate ForgetInvitationHandler without port, tested through its real effect, or did not say so." >&2
+    exit 1
+  fi
+  register_slice hardslice-event "$event_output"
+  expect_check_fails_on_todo_tests_only "the generated effects $effect and $port_effect" \
+    "$(printf '%s\n' "$app_name.IntegrationTests.Features.$module.SendInvitation.SendInvitationTests.Produces_the_effect_of_${event}_once_its_command_has_committed" \
+      "$app_name.IntegrationTests.Features.$module.ForgetInvitation.ForgetInvitationTests.Produces_the_effect_of_${event}_once_its_command_has_committed" \
+      "$app_name.IntegrationTests.Features.$module.ForgetInvitation.ForgetInvitationTests.Reads_${event}_back_from_its_outbox_message" | LC_ALL=C sort)"
+  rm -r "${app_src:?}/Features/${port_effect:?}" "${app:?}/tests/$app_name.IntegrationTests/Features/${port_effect:?}"
+  mv "$work/module-port.backup" "$module_file"
 
   echo "==> Checking that the reference completion of $effect, the invitation of a member, passes the check of $app_name"
   complete_effect "$module" "$event"
@@ -8735,6 +8892,7 @@ probe_computed_query Bookings SimulateBookingPrice GetBookingArchetypes GetBooki
 probe_protected_endpoints Bookings ProtectBooking ImportProtectedBookings GetProtectedBooking Booking \
   "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])"
 probe_module_policy Vaults OpenVault CloseVault GetVaultStatus
+probe_module_environment Previews PreviewOffer GetPreviewStatus
 probe_aggregate_template Bookings BookingCategory BookingCategories remove --table BookingCategories
 probe_entity_template Bookings Booking BookingNote BookingAuditEntry BookingAudit
 probe_value_object_template Bookings BookingRate Booking
@@ -9092,6 +9250,7 @@ probe_not_found_results Rooms ReconcileRoomTally CountRoomFigures Room 'Room.Cre
 probe_computed_query Rooms SimulateRoomPrice GetRoomArchetypes GetRoomSources ListRoomRates Room
 probe_protected_endpoints Rooms ProtectRoom ImportProtectedRooms GetProtectedRoom Room 'Room.Create()'
 probe_module_policy Lockers OpenLocker CloseLocker GetLockerStatus
+probe_module_environment Drafts PreviewDraft GetDraftStatus
 # The events of Rooms are generated by dotnet new hardslice-event, with a reaction in Rooms and one in a second module, both
 # completed with the aggregate Room.
 probe_event_template Rooms RoomRenamed RoomClosed Housekeeping Room 'Room.Create()'

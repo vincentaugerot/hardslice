@@ -6,9 +6,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using MyApp.Shared.Behaviors;
 using MyApp.Shared.Http;
 using MyApp.Shared.Messaging;
 using MyApp.Shared.Persistence;
@@ -25,7 +27,10 @@ namespace MyApp.IntegrationTests;
 // disposed with them, as does each instance derived with WithWebHostBuilder. ConfigureWebHost configures a host that may serve
 // other factories after this one: what it gives the host belongs to the host, such as the store below, never to this instance alone.
 // It runs in its own environment, IntegrationTests: the user secrets of the developer, which only Development loads, never reach a
-// test. It keeps what Development changes for the tests: every service registration is validated when the host starts, and a request
+// test. The test of what the application does in another environment alone, such as the endpoints of a module that hardslice-module
+// --environment Development maps there alone, runs in it with new AppFactory(database).InEnvironment("Development"), on a host of its
+// own: the settings of AppFactory and of the test come before those of appsettings.Development.json, and the user secrets never load.
+// It keeps what Development changes for the tests: every service registration is validated when the host starts, and a request
 // that cannot be read is thrown to the exception handlers. No hosted service that the application registers starts, those of its
 // packages included, unless the test keeps it with KeepHostedService, and each one it removes is logged before the host starts.
 // ASP.NET Core registers its own after them: they always run, as does the publisher of the health checks that AddHealthChecks registers
@@ -122,6 +127,20 @@ public sealed class AppFactory : WebApplicationFactory<Program>
 
     private bool _keptRateLimits;
 
+    private string _environment = TestEnvironment;
+
+    // Runs this instance, and those derived from it with WithWebHostBuilder, in the environment <environment>, such as Development, for
+    // the tests of what the application does there alone, such as the endpoints of a module that hardslice-module --environment maps
+    // in it alone, <Module>Module.Environment. The application reads appsettings.<environment>.json, under the settings that AppFactory
+    // and the test give with builder.UseSetting, which keep their value, and never the user secrets of the developer. The instance
+    // starts a host of its own. Call it before the first request and the first use of Services.
+    public AppFactory InEnvironment(string environment)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(environment);
+        _environment = environment;
+        return this;
+    }
+
     // Keeps the limit of requests by address of the configuration in this instance, and in those derived from it with
     // WithWebHostBuilder: for the tests of the limit, which may lower it with builder.UseSetting, such as RateLimiting:PermitLimit.
     // Call it before the first request and the first use of Services.
@@ -153,7 +172,13 @@ public sealed class AppFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment(TestEnvironment);
+        builder.UseEnvironment(_environment);
+        // The user secrets of the developer, which Development loads, never reach a test.
+        builder.ConfigureAppConfiguration((_, configuration) =>
+        {
+            foreach (var secrets in configuration.Sources.OfType<JsonConfigurationSource>().Where(source => source.Path == UserSecretsFile).ToList())
+                configuration.Sources.Remove(secrets);
+        });
         builder.UseDefaultServiceProvider(options => options.ValidateScopes = options.ValidateOnBuild = true);
         builder.UseSetting($"ConnectionStrings:{PersistenceServiceCollectionExtensions.ConnectionStringName}", _connectionString);
         builder.ConfigureTestServices(services =>
@@ -168,8 +193,9 @@ public sealed class AppFactory : WebApplicationFactory<Program>
             services.AddSingleton(new ServedInstance(_instance));
             services.AddSingleton<IOutboxMonitor>(provider => provider.GetRequiredService<ServedInstance>());
             services.AddSingleton<IStartupFilter, InstanceOfTheRequestStartupFilter>();
-            // Registered after the behaviors of the application, so inside TransactionBehavior: between the handler and the commit.
-            services.AddScoped(typeof(IPipelineBehavior<,>), typeof(HoldBeforeCommitBehavior<,>));
+            // Inside TransactionBehavior, registered after the behaviors of the application at that stage: between the handler and the
+            // commit.
+            services.AddPipelineBehavior(typeof(HoldBeforeCommitBehavior<,>), PipelineStage.InTransaction);
         });
         _hosts?.Configure?.Invoke(builder);
     }
@@ -207,7 +233,8 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     // this instance has its own, may be theirs and is never borrowed.
     protected override IHost CreateHost(IHostBuilder builder)
     {
-        if (_hosts is null || _borrowedHost is not null || Factories.Count > 0 || _keptHostedServices.Count > 0 || _keptRateLimits)
+        if (_hosts is null || _borrowedHost is not null || Factories.Count > 0 || _keptHostedServices.Count > 0 || _keptRateLimits
+            || _environment != TestEnvironment)
             return StartHost(builder);
 
         _borrowedHost = _hosts.Lend(() => StartHost(builder));
@@ -298,6 +325,9 @@ public sealed class AppFactory : WebApplicationFactory<Program>
             next(app);
         };
     }
+
+    // The file of the user secrets, which AddUserSecrets reads in Development.
+    private const string UserSecretsFile = "secrets.json";
 
     // ASP.NET Core registers this hosted service of its own once more after the test services: the server always runs, so its
     // removal is not logged.

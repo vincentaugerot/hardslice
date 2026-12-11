@@ -293,6 +293,83 @@ public sealed class ExternalEffectAnalyzerTests
         diagnostic.GetMessage().ShouldStartWith("command handler 'InviteMemberHandler' of 'InviteMemberCommand' receives 'ISmsSender', the port of an external effect,");
     }
 
+    // PB-162: the transport of a package that never references the application, and so knows no IExternalEffect, declared in
+    // 'externalEffects' of hardslice.json: the type itself, a class that implements it and a type that holds it are reported, an
+    // after-commit handler receives them.
+    private const string EmailPackage =
+        """
+        namespace Chassis.Email
+        {
+            public interface IEmailTransport
+            {
+                Task Send(string to, string body, CancellationToken cancellationToken);
+            }
+
+            public sealed class SmtpTransport : IEmailTransport
+            {
+                public Task Send(string to, string body, CancellationToken cancellationToken) => Task.CompletedTask;
+            }
+        }
+        """;
+
+    private const string HandlersOfTheTransport =
+        """
+        using Chassis.Email;
+        using MyApp.Domain.Members.Events;
+        using MyApp.Shared.Messaging;
+
+        namespace MyApp.Features.Members.InviteMember
+        {
+            public sealed record InviteMemberCommand(string Email) : ICommand<Guid>;
+
+            internal sealed class InviteMemberHandler(IEmailTransport [|transport|], SmtpTransport [|smtp|], Lazy<IEmailTransport> [|later|])
+                : IRequestHandler<InviteMemberCommand, Guid>;
+        }
+
+        namespace MyApp.Features.Members.SendInvitation
+        {
+            internal sealed class SendInvitationHandler(IEmailTransport transport) : IAfterCommitHandler<MemberInvited>;
+        }
+        """;
+
+    [Fact]
+    public async Task Reports_a_type_of_a_package_that_externalEffects_declares_and_what_implements_or_holds_it()
+    {
+        var package = Compile("Chassis.Email", [("Email.cs", EmailPackage), ("Usings.cs", ImplicitUsings)]);
+        var configuration = Configuration.Replace("\"shared\"", "\"externalEffects\": [\"Chassis.Email.IEmailTransport, Chassis.Email\"],\n  \"shared\"");
+        configuration.ShouldContain("externalEffects");
+
+        var diagnostics = await AnalyzerHarness.VerifyAsync(
+            new ExternalEffectAnalyzer(),
+            ExternalEffectAnalyzer.DiagnosticId,
+            "MyApp",
+            configuration,
+            [Reference(CompileDomain(), asMetadata: false), Reference(package, asMetadata: true)],
+            OutputKind.DynamicallyLinkedLibrary,
+            HandlersOfTheTransport, Messaging, Port);
+
+        diagnostics[0].GetMessage().ShouldStartWith(
+            "command handler 'InviteMemberHandler' of 'InviteMemberCommand' receives 'IEmailTransport', the port of an external effect, in its constructor.");
+        diagnostics[2].GetMessage().ShouldStartWith(
+            "command handler 'InviteMemberHandler' of 'InviteMemberCommand' receives 'Lazy<IEmailTransport>', which holds 'IEmailTransport', the port of an external effect,");
+    }
+
+    // Without 'externalEffects', a type of a package that does not implement IExternalEffect escapes the rule, as before PB-162.
+    [Fact]
+    public async Task Leaves_a_type_of_a_package_alone_without_externalEffects()
+    {
+        var package = Compile("Chassis.Email", [("Email.cs", EmailPackage), ("Usings.cs", ImplicitUsings)]);
+
+        await AnalyzerHarness.VerifyAsync(
+            new ExternalEffectAnalyzer(),
+            ExternalEffectAnalyzer.DiagnosticId,
+            "MyApp",
+            Configuration,
+            [Reference(CompileDomain(), asMetadata: false), Reference(package, asMetadata: true)],
+            OutputKind.DynamicallyLinkedLibrary,
+            HandlersOfTheTransport.Replace("[|", "").Replace("|]", ""), Messaging, Port);
+    }
+
     [Fact]
     public async Task Reports_nothing_in_a_test_project()
     {

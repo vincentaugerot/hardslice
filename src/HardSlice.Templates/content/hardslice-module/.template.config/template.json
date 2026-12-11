@@ -30,6 +30,11 @@
       "datatype": "text",
       "description": "Requires the authorization policy of that name on the group of the module, which the application registers in Shared/Http with its authentication scheme: the contract chains .RequireAuthorization(Policy) on its group and holds the policy in its constant Policy, in <Module>Module.Policy.cs. hardslice-command and hardslice-query find that file: the integration tests of the slices they generate in the module send the client of the policy, await app.CreateAuthorizedClientAsync(<Module>Module.Policy), which AppFactory.AuthorizedClients holds, and test the 401 of a request without it. A name of letters, digits, '.', '_', ':' and '-', starting with a letter, written as a string, such as --require Admin, or a constant of the application, PascalCase names joined by dots, such as --require Policies.Admin, of Shared/Http or by its full name."
     },
+    "Environment": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "Maps the endpoints of the module in the environment of that name alone, such as --environment Development for a preview that only the developer calls: elsewhere its routes answer 404, and its group stays out of the OpenAPI document. The contract holds the environment in its constant Environment, in <Module>Module.Environment.cs. hardslice-command and hardslice-query find that file: the integration tests of the slices they generate in the module run in that environment, new AppFactory(database).InEnvironment(<Module>Module.Environment). A name of letters and digits, starting with a letter."
+    },
     "AppName": {
       "type": "bind",
       "binding": "msbuild:RootNamespace",
@@ -208,6 +213,38 @@
       },
       "replaces": "AuthorizationPolicyArgument"
     },
+    "EnvironmentOrUnbound": {
+      "type": "generated",
+      "generator": "coalesce",
+      "parameters": {
+        "sourceVariableName": "Environment",
+        "fallbackVariableName": "Unbound"
+      },
+      "fileRename": "ModuleEnvironmentName",
+      "replaces": "ModuleEnvironmentName"
+    },
+    "EnvironmentIsGiven": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "EnvironmentOrUnbound",
+        "pattern": "."
+      }
+    },
+    "EnvironmentIsValid": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "EnvironmentOrUnbound",
+        "pattern": "^(?:|[A-Za-z][A-Za-z0-9]*)$"
+      }
+    },
+    "IsPartial": {
+      "type": "computed",
+      "value": "(RequireIsGiven || EnvironmentIsGiven)"
+    },
     "AppIsKnown": {
       "type": "generated",
       "generator": "regexMatch",
@@ -291,7 +328,7 @@
     },
     "Accepted": {
       "type": "computed",
-      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && RouteIsValid && PrefixIsValid && RequireIsValid)"
+      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && RouteIsValid && PrefixIsValid && RequireIsValid && EnvironmentIsValid)"
     }
   },
   "sources": [
@@ -307,6 +344,12 @@
           "condition": "(!RequireIsGiven)",
           "exclude": [
             "src/MyApp/Features/ModuleName/ModuleNameModule.Policy.cs"
+          ]
+        },
+        {
+          "condition": "(!EnvironmentIsGiven)",
+          "exclude": [
+            "src/MyApp/Features/ModuleName/ModuleNameModule.Environment.cs"
           ]
         }
       ]
@@ -445,6 +488,25 @@
       "continueOnError": false
     },
     {
+      "id": "refuseInvalidEnvironment",
+      "condition": "(!EnvironmentIsValid)",
+      "description": "Refuses an environment that is not a name of letters and digits.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-module.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --environment 'ModuleEnvironmentName' is not the name of an environment: letters and digits, starting with a letter, such as --environment Development. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
       "id": "warnRepeatedPrefix",
       "condition": "(Accepted && RouteRepeatsPrefix)",
       "description": "Warns about a route that repeats the prefix of hardslice.json.",
@@ -484,6 +546,19 @@
       "manualInstructions": [
         {
           "text": "The group of the module requires the authorization policy AuthorizationPolicyName, which the application registers in src/MyApp/Shared/Http/ with its authentication scheme (docs/rules/HS015.md), held in ModuleNameModule.Policy, in src/MyApp/Features/ModuleName/ModuleNameModule.Policy.cs. The integration tests of the slices that dotnet new hardslice-command and hardslice-query generate in the module send their requests through await app.CreateAuthorizedClientAsync(ModuleNameModule.Policy), which fails until AuthorizedClients, in tests/MyApp.IntegrationTests/AppFactory.cs, holds the client of that policy, and assert its 401 without authentication."
+        }
+      ],
+      "continueOnError": true
+    },
+    {
+      "id": "mapInEnvironment",
+      "condition": "(Accepted && EnvironmentIsGiven)",
+      "description": "Says in which environment the module maps its endpoints, and how its tests run there.",
+      "actionId": "AC1156F7-BB77-4DB8-B28F-24EEBCCA1E5C",
+      "applyFileRenamesToManualInstructions": true,
+      "manualInstructions": [
+        {
+          "text": "The module maps its endpoints in the environment ModuleEnvironmentName alone, held in ModuleNameModule.Environment, in src/MyApp/Features/ModuleName/ModuleNameModule.Environment.cs: elsewhere its routes answer 404, and its group stays out of the OpenAPI document. Its services are registered in every environment. The integration tests of the slices that dotnet new hardslice-command and hardslice-query generate in the module run in that environment, new AppFactory(database).InEnvironment(ModuleNameModule.Environment), on a host of their own, with the settings of AppFactory before those of appsettings.ModuleEnvironmentName.json and without the user secrets of the developer."
         }
       ],
       "continueOnError": true

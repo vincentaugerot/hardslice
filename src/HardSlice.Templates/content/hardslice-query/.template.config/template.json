@@ -253,6 +253,70 @@
         ]
       }
     },
+    "ModuleEnvironmentProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "AppNameOrEmpty"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "Module"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "SliceFilesOrEmpty"
+          }
+        ]
+      }
+    },
+    "AppFactoryOnDatabase": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "ModuleEnvironmentProbe",
+        "steps": [
+          {
+            "regex": "^([^|]+)\\|([A-Za-z0-9]+)\\|(?:.*;)?[^;]*[/\\\\]Features[/\\\\]\\2[/\\\\]\\2Module\\.Environment\\.cs(?:;.*)?$",
+            "replacement": "new AppFactory(database).InEnvironment($1.Features.$2.$2Module.Environment)"
+          },
+          {
+            "regex": "^[^|]*\\|[^|]*\\|.*$",
+            "replacement": "new AppFactory(database)"
+          }
+        ]
+      },
+      "replaces": "new AppFactory(database)"
+    },
+    "AppFactoryOnIsolated": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "ModuleEnvironmentProbe",
+        "steps": [
+          {
+            "regex": "^([^|]+)\\|([A-Za-z0-9]+)\\|(?:.*;)?[^;]*[/\\\\]Features[/\\\\]\\2[/\\\\]\\2Module\\.Environment\\.cs(?:;.*)?$",
+            "replacement": "new AppFactory(isolated).InEnvironment($1.Features.$2.$2Module.Environment)"
+          },
+          {
+            "regex": "^[^|]*\\|[^|]*\\|.*$",
+            "replacement": "new AppFactory(isolated)"
+          }
+        ]
+      },
+      "replaces": "new AppFactory(isolated)"
+    },
     "ClientPolicyProbe": {
       "type": "generated",
       "generator": "join",

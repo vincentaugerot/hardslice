@@ -1335,7 +1335,8 @@ public sealed class TemplatePackageTests
         policyFile.GetProperty("exclude").EnumerateArray().Select(path => path.GetString()).ShouldBe(["src/MyApp/Features/ModuleName/ModuleNameModule.Policy.cs"]);
 
         var contract = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "ModuleNameModule.cs"));
-        contract.ShouldContain("#if (RequireIsGiven)\npublic static partial class ModuleNameModule\n#else\npublic static class ModuleNameModule\n#endif\n");
+        contract.ShouldContain("#if (IsPartial)\npublic static partial class ModuleNameModule\n#else\npublic static class ModuleNameModule\n#endif\n");
+        symbols.GetProperty("IsPartial").GetProperty("value").GetString().ShouldBe("(RequireIsGiven || EnvironmentIsGiven)");
         contract.ShouldContain("        var group = endpoints.MapGroup(Route).RequireAuthorization(Policy);\n");
         contract.ShouldContain("#else\n    // Each slice maps its endpoint on the group of the module: <Slice>Endpoint.Map(group).\n"
             + "    public static IEndpointRouteBuilder MapModuleNameModule(this IEndpointRouteBuilder endpoints)\n    {\n"
@@ -1356,6 +1357,63 @@ public sealed class TemplatePackageTests
         instruction.GetProperty("condition").GetString().ShouldBe("(Accepted && RequireIsGiven)");
         instruction.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!.ShouldContain(
             "The integration tests of the slices that dotnet new hardslice-command and hardslice-query generate in the module send their requests through await app.CreateAuthorizedClientAsync(ModuleNameModule.Policy)");
+    }
+
+    // PB-162: hardslice-module --environment <name> maps the group of the module in that environment alone, out of the OpenAPI
+    // document, and holds the name in the constant Environment of <Module>Module.Environment.cs, the file that the slice templates
+    // find: their integration tests then run in that environment with AppFactory.InEnvironment. Brenier 55.
+    [Fact]
+    public void Module_item_template_maps_its_group_in_the_environment_of_environment_alone_where_its_slices_are_tested()
+    {
+        var repository = FindRepositoryRoot();
+        var root = ModuleTemplateRoot(repository);
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        using var host = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "dotnetcli.host.json")));
+        var config = template.RootElement;
+        var symbols = config.GetProperty("symbols");
+
+        symbols.GetProperty("Environment").GetProperty("datatype").GetString().ShouldBe("text");
+        host.RootElement.GetProperty("symbolInfo").GetProperty("Environment").GetProperty("longName").GetString().ShouldBe("environment");
+        symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("EnvironmentIsValid");
+        foreach (var (name, valid) in new[] { ("Development", true), ("Staging2", true), ("", true), ("dev env", false), ("2Dev", false), ("Dev\"x", false) })
+            Matches(symbols, "EnvironmentIsValid", name).ShouldBe(valid);
+        symbols.GetProperty("EnvironmentOrUnbound").GetProperty("replaces").GetString().ShouldBe("ModuleEnvironmentName");
+        config.GetProperty("sources")[0].GetProperty("modifiers").EnumerateArray()
+            .Single(modifier => modifier.GetProperty("condition").GetString() == "(!EnvironmentIsGiven)")
+            .GetProperty("exclude").EnumerateArray().Select(path => path.GetString()).ShouldBe(["src/MyApp/Features/ModuleName/ModuleNameModule.Environment.cs"]);
+
+        var contract = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "ModuleNameModule.cs"));
+        contract.ShouldContain("        if (!endpoints.ServiceProvider.GetRequiredService<IHostEnvironment>().IsEnvironment(Environment))\n            return endpoints;\n");
+        contract.ShouldContain("        var group = endpoints.MapGroup(Route).RequireAuthorization(Policy).ExcludeFromDescription();\n");
+        contract.ShouldContain("        var group = endpoints.MapGroup(Route).ExcludeFromDescription();\n");
+        var environment = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "ModuleNameModule.Environment.cs"));
+        environment.ShouldContain("public static partial class ModuleNameModule\n");
+        environment.ShouldContain("    public const string Environment = \"ModuleEnvironmentName\";\n");
+        var postActions = config.GetProperty("postActions").EnumerateArray().ToArray();
+        postActions.Single(action => action.GetProperty("id").GetString() == "refuseInvalidEnvironment").GetProperty("condition").GetString().ShouldBe("(!EnvironmentIsValid)");
+        postActions.Single(action => action.GetProperty("id").GetString() == "mapInEnvironment").GetProperty("manualInstructions")[0].GetProperty("text").GetString()!
+            .ShouldContain("new AppFactory(database).InEnvironment(ModuleNameModule.Environment)");
+
+        // The slice templates replace each AppFactory of their tests with one in the environment of the module, by its full name.
+        foreach (var slice in new[] { CommandTemplateRoot(repository), QueryTemplateRoot(repository) })
+        {
+            using var sliceTemplate = JsonDocument.Parse(File.ReadAllText(Path.Combine(slice, ".template.config", "template.json")));
+            var sliceSymbols = sliceTemplate.RootElement.GetProperty("symbols");
+            foreach (var (symbol, database) in new[] { ("AppFactoryOnDatabase", "database"), ("AppFactoryOnIsolated", "isolated") })
+            {
+                sliceSymbols.GetProperty(symbol).GetProperty("replaces").GetString().ShouldBe($"new AppFactory({database})");
+                Evaluated(sliceSymbols, symbol, new Dictionary<string, string>
+                {
+                    ["AppName"] = "Acme.Rooms", ["Module"] = "Previews",
+                    ["SliceFiles"] = "/s/src/Acme.Rooms/Features/Other/OtherModule.cs;/s/src/Acme.Rooms/Features/Previews/PreviewsModule.Environment.cs",
+                }).ShouldBe($"new AppFactory({database}).InEnvironment(Acme.Rooms.Features.Previews.PreviewsModule.Environment)");
+                Evaluated(sliceSymbols, symbol, new Dictionary<string, string>
+                {
+                    ["AppName"] = "Acme.Rooms", ["Module"] = "Previews",
+                    ["SliceFiles"] = "/s/src/Acme.Rooms/Features/Other/OtherModule.Environment.cs;/s/src/Acme.Rooms/Features/Previews/PreviewsModule.cs",
+                }).ShouldBe($"new AppFactory({database})");
+            }
+        }
     }
 
     // PB-153: an application that filled AuthorizedClients with entries of the synchronous dictionary keeps them through dotnet
@@ -1468,8 +1526,8 @@ public sealed class TemplatePackageTests
         appFactory.ShouldContain("public CommitHold HoldBeforeCommit<TCommand>() where TCommand : notnull");
         appFactory.ShouldContain("public async Task WaitUntilHeldAsync(CancellationToken cancellationToken = default)");
         appFactory.ShouldContain("public void Release() => _released.TrySetResult();");
-        // Added after the behaviors of the application, so the innermost one: the mediator runs the first registered outermost.
-        appFactory.ShouldContain("services.AddScoped(typeof(IPipelineBehavior<,>), typeof(HoldBeforeCommitBehavior<,>));");
+        // Inside the transaction, registered after the behaviors of the application at that stage, so the innermost one (PB-162).
+        appFactory.ShouldContain("services.AddPipelineBehavior(typeof(HoldBeforeCommitBehavior<,>), PipelineStage.InTransaction);");
         appFactory.ShouldContain("_instance.CommitHolds.ReleaseAll();");
         appFactory.ShouldNotContain("#if");
         addSlice.ShouldContain("`using var hold = app.HoldBeforeCommit<<Slice>Command>();` on its `AppFactory`");
@@ -1495,7 +1553,8 @@ public sealed class TemplatePackageTests
         var addModule = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-module", "SKILL.md"));
 
         appFactory.ShouldContain("public AppFactory(PostgresDatabase database)\n        : this(database, database.Hosts)");
-        appFactory.ShouldContain("if (_hosts is null || _borrowedHost is not null || Factories.Count > 0 || _keptHostedServices.Count > 0 || _keptRateLimits)\n"
+        appFactory.ShouldContain("if (_hosts is null || _borrowedHost is not null || Factories.Count > 0 || _keptHostedServices.Count > 0 || _keptRateLimits\n"
+            + "            || _environment != TestEnvironment)\n"
             + "            return StartHost(builder);");
         appFactory.ShouldContain("_hosts!.GiveBack(_borrowedHost);");
         // A lent host lives for the whole run: its configuration files would each hold an inotify instance of the user.
@@ -2995,7 +3054,7 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(7);
+        refusals.Length.ShouldBe(8);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
@@ -3138,10 +3197,10 @@ public sealed class TemplatePackageTests
         using var host = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "dotnetcli.host.json")));
         var config = template.RootElement;
         var domainEvent = AfterCommitBranch(File.ReadAllText(Path.Combine(root, "src", "MyApp.Domain", "ModuleName", "Events", "EventName.cs")), afterCommit: true);
-        var effect = AfterCommitBranch(
-            File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ReactionModule", "ReactionSlice", "ReactionSlice.cs")), afterCommit: true);
-        var test = AfterCommitBranch(File.ReadAllText(
-            Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ReactionModule", "ReactionSlice", "ReactionSliceTests.cs")), afterCommit: true);
+        var effect = Branch(AfterCommitBranch(
+            File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ReactionModule", "ReactionSlice", "ReactionSlice.cs")), afterCommit: true), "PortIsNone", false);
+        var test = Branch(AfterCommitBranch(File.ReadAllText(
+            Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ReactionModule", "ReactionSlice", "ReactionSliceTests.cs")), afterCommit: true), "PortIsNone", false);
 
         host.RootElement.GetProperty("symbolInfo").GetProperty("AfterCommit").GetProperty("longName").GetString().ShouldBe("after-commit");
         var symbols = config.GetProperty("symbols");
@@ -3192,7 +3251,7 @@ public sealed class TemplatePackageTests
         refusal.GetProperty("condition").GetString().ShouldBe("(AfterCommit && !HasReaction)");
         refusal.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!.ShouldStartWith("error: --after-commit makes the slice of --reaction an effect slice");
         var instructions = postActions.Last().GetProperty("manualInstructions").EnumerateArray()
-            .Where(instruction => instruction.GetProperty("condition").GetString()!.Contains("&& AfterCommit)", StringComparison.Ordinal))
+            .Where(instruction => instruction.GetProperty("condition").GetString()!.Contains("&& AfterCommit && !PortIsNone)", StringComparison.Ordinal))
             .Select(instruction => instruction.GetProperty("text").GetString()!)
             .ToArray();
         instructions.Length.ShouldBe(2);
@@ -3205,20 +3264,24 @@ public sealed class TemplatePackageTests
 
     // The branch of a file of hardslice-event with or without --after-commit: the lines of the other branch of each '#if (AfterCommit)'
     // are dropped, the other directives are kept.
-    private static string AfterCommitBranch(string source, bool afterCommit)
+    private static string AfterCommitBranch(string source, bool afterCommit) => Branch(source, "AfterCommit", afterCommit);
+
+    // The lines of <source> that the template keeps when the bool symbol <symbol> is <value>: those of each block #if (<symbol>), or
+    // #if (!<symbol>), that it keeps, without its directives, and every line outside such a block.
+    private static string Branch(string source, string symbol, bool value)
     {
         var kept = new List<string>();
         var depth = 0;
         int? branchDepth = null;
-        var inAfterCommit = false;
+        var inBranch = false;
         foreach (var line in source.Split('\n'))
         {
             var directive = line.Trim();
-            if (directive == "#if (AfterCommit)" && branchDepth is null)
+            if ((directive == $"#if ({symbol})" || directive == $"#if (!{symbol})") && branchDepth is null)
             {
                 depth++;
                 branchDepth = depth;
-                inAfterCommit = true;
+                inBranch = directive == $"#if ({symbol})";
                 continue;
             }
 
@@ -3226,7 +3289,7 @@ public sealed class TemplatePackageTests
                 depth++;
             else if (directive == "#else" && depth == branchDepth)
             {
-                inAfterCommit = false;
+                inBranch = !inBranch;
                 continue;
             }
             else if (directive == "#endif")
@@ -3238,11 +3301,59 @@ public sealed class TemplatePackageTests
                 }
             }
 
-            if (branchDepth is null || inAfterCommit == afterCommit)
+            if (branchDepth is null || inBranch == value)
                 kept.Add(line);
         }
 
         return string.Join('\n', kept);
+    }
+
+    // PB-162: --after-commit --port none generates the effect slice of an effect idempotent by nature: its handler receives the
+    // service of the effect as it is, and its test goes through the real effect and the outbox, without a fake port. Any other
+    // value, or --port without --after-commit, is refused. Brenier 46.
+    [Fact]
+    public void Event_item_template_generates_with_port_none_an_effect_slice_tested_through_its_real_effect()
+    {
+        var root = EventTemplateRoot(FindRepositoryRoot());
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        using var host = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "dotnetcli.host.json")));
+        var config = template.RootElement;
+        var symbols = config.GetProperty("symbols");
+        var effect = Branch(AfterCommitBranch(
+            File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ReactionModule", "ReactionSlice", "ReactionSlice.cs")), afterCommit: true), "PortIsNone", true);
+        var test = Branch(AfterCommitBranch(File.ReadAllText(
+            Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ReactionModule", "ReactionSlice", "ReactionSliceTests.cs")), afterCommit: true), "PortIsNone", true);
+
+        host.RootElement.GetProperty("symbolInfo").GetProperty("Port").GetProperty("longName").GetString().ShouldBe("port");
+        symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("(!HasPort || PortIsNone) && (AfterCommit || !HasPort)");
+        foreach (var (port, none) in new[] { ("none", true), ("", false), ("None", false), ("IFileStore", false) })
+            Matches(symbols, "PortIsNone", port).ShouldBe(none);
+
+        effect.ShouldContain("internal sealed class ReactionSliceHandler : IAfterCommitHandler<EventName>");
+        effect.Split('\n').Count(line => Regex.IsMatch(line, @"^(public|internal) ")).ShouldBe(1);
+        effect.ShouldContain("The effect is idempotent by nature");
+        effect.ShouldContain("TODO(hardslice): implement ReactionSliceHandler: inject the service of the effect");
+        effect.ShouldNotContain("#if");
+        test.ShouldNotContain("ReplaceThePortOfTheEffect");
+        test.ShouldNotContain("RecordedEffects");
+        test.ShouldNotContain("using System.Collections.Concurrent;");
+        test.ShouldContain("(await HasTheEffectHappenedAsync(app)).ShouldBeFalse(\"ReactionSliceHandler produced its effect before the publication of the outbox.\");");
+        test.ShouldContain("(await HasTheEffectHappenedAsync(app)).ShouldBeTrue(\"The publication of the outbox did not produce the effect of ReactionSliceHandler.\");");
+        test.ShouldContain("(await app.PublishOutboxAsync(TestContext.Current.CancellationToken)).Published.ShouldBeEmpty();");
+        test.ShouldContain("TODO(hardslice): read through the real service of the effect whether it happened");
+        test.ShouldContain("registration.Read(registration.Write(domainEvent)).ShouldBe(domainEvent);");
+
+        var postActions = config.GetProperty("postActions").EnumerateArray().ToArray();
+        postActions.Single(action => action.GetProperty("id").GetString() == "refuseInvalidPort").GetProperty("condition").GetString().ShouldBe("(HasPort && !PortIsNone)");
+        postActions.Single(action => action.GetProperty("id").GetString() == "refusePortWithoutAfterCommit").GetProperty("condition").GetString()
+            .ShouldBe("(HasPort && PortIsNone && !AfterCommit)");
+        var instructions = postActions.Last().GetProperty("manualInstructions").EnumerateArray()
+            .Where(instruction => instruction.GetProperty("condition").GetString()!.Contains("&& AfterCommit && PortIsNone)", StringComparison.Ordinal))
+            .Select(instruction => instruction.GetProperty("text").GetString()!)
+            .ToArray();
+        instructions.Length.ShouldBe(2);
+        instructions.ShouldAllBe(text => text.Contains("The effect is idempotent by nature: inject the service of the effect in ReactionSliceHandler as it is", StringComparison.Ordinal)
+            && !text.Contains("IExternalEffect", StringComparison.Ordinal));
     }
 
     // Every refusal fails the generation, after excluding every file, and says that nothing was created. A name that is not a past
@@ -3255,7 +3366,7 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(11);
+        refusals.Length.ShouldBe(13);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
@@ -5699,7 +5810,8 @@ public sealed class TemplatePackageTests
         document.ShouldNotContain("JsonNumberHandling.Strict");
         fieldNames.ShouldContain("[ModuleInitializer]");
         fieldNames.ShouldContain("ValidatorOptions.Global.DisplayNameResolver");
-        handler.ShouldContain("ValidationFieldNames.OfPath(failure.PropertyName, naming)");
+        handler.ShouldContain("ValidationFieldNames.OfPath(failure.Field, naming)");
+        handler.ShouldContain("FieldException field => [(field.Field, field.Message)],");
         foreach (var test in new[] { "Describes_every_endpoint_of_the_modules", "Names_each_parameter_of_the_query_string_in_camel_case",
             "Types_each_number_of_a_request_and_of_a_response_as_a_number", "Leaves_optional_a_field_that_a_response_omits_when_it_is_null" })
             documentTests.ShouldContain($"public async Task {test}()");
@@ -5848,7 +5960,8 @@ public sealed class TemplatePackageTests
         ".template.config/dotnetcli.host.json",
         ".template.config/template.json",
         "src/MyApp/Features/ModuleName/ModuleNameModule.cs",
-        "src/MyApp/Features/ModuleName/ModuleNameModule.Policy.cs"
+        "src/MyApp/Features/ModuleName/ModuleNameModule.Policy.cs",
+        "src/MyApp/Features/ModuleName/ModuleNameModule.Environment.cs"
     ];
 
     private static readonly string[] AggregateTemplateFiles =

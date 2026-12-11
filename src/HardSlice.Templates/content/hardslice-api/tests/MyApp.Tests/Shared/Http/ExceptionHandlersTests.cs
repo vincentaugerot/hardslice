@@ -48,6 +48,23 @@ public sealed class ExceptionHandlersTests
     }
 
     [Fact]
+    public async Task Answers_a_rule_of_the_domain_on_a_field_as_a_failure_of_the_validator_of_that_field()
+    {
+        var wrongPassword = new FieldException("CurrentPassword", "The current password is wrong.");
+
+        var (handled, status, problem) = await Handle(
+            services => new ValidationExceptionHandler(services.GetRequiredService<IProblemDetailsService>(), services.GetRequiredService<IOptions<JsonOptions>>()),
+            wrongPassword);
+
+        handled.ShouldBeTrue();
+        status.ShouldBe(StatusCodes.Status400BadRequest);
+        problem.GetProperty("title").GetString().ShouldBe("One or more validation errors occurred.");
+        problem.GetProperty("errors").GetProperty("currentPassword").EnumerateArray().Select(error => error.GetString())
+            .ShouldBe(["The current password is wrong."]);
+        (await Handle(DomainHandler, wrongPassword)).Handled.ShouldBeFalse("DomainExceptionHandler would answer it without its field.");
+    }
+
+    [Fact]
     public async Task Answers_a_broken_rule_with_400_and_a_conflict_with_409()
     {
         var (ruleHandled, ruleStatus, rule) = await Handle(DomainHandler, new DomainException("The period must end after it starts."));

@@ -54,6 +54,10 @@ An e-mail, an SMS, a payment or a message to another system happens outside the 
 8. Changing an event that has pending messages: renaming or moving its type changes nothing, a new property needs a default value, and removing one changes nothing. Renaming a property, changing its type or the meaning of the event needs a new event under a new stable name, the old one and its handler kept until none of its messages is pending, which a query of `docs/deploying.md` counts. A name is never reused for another meaning.
 9. Add the effect to the entry of its module in the "Modules and slices" map of `AGENTS.md`, as an effect of `<Event>` after the commit, then run the check.
 
+An effect idempotent by nature, which a second call finds done, such as the deletion of the stored objects of a purged file, needs neither a port of the module nor a key: generate its slice with `--after-commit --port none` too. Its handler receives the service of the effect as it is, such as the store of a package that the module registers, and its test goes through the real effect and the outbox: the effect is absent before `await app.PublishOutboxAsync()`, there after it, and a second pass publishes nothing and leaves it as it is. An effect that a second call would repeat, such as an e-mail, keeps its port and its key.
+
+A package that never references the application, such as an e-mail library whose `IEmailTransport` knows no `IExternalEffect`, still sends: a port of the module that implements `IExternalEffect` wraps it, and its adapter builds the transport without registering it. A maintainer may instead declare the type of the package in the list `externalEffects` of the configuration of HardSlice, `"Chassis.Email.IEmailTransport, Chassis.Email"`, which HS020 then treats as a port, itself and what implements it: that file is protected, listed in [Forbidden](../../../AGENTS.md#forbidden), and its change is the maintainer's, never yours.
+
 ## Never
 
 These are the workarounds of [Forbidden](../../../AGENTS.md#forbidden); if the check cannot pass without one, stop and explain the conflict instead.

@@ -17,11 +17,18 @@ internal sealed class DomainModel
 
     private readonly ImmutableDictionary<string, INamedTypeSymbol> _contracts;
 
-    private DomainModel(ImmutableDictionary<string, INamedTypeSymbol> contracts, ImmutableArray<ContractProblem> problems)
+    private DomainModel(
+        ImmutableDictionary<string, INamedTypeSymbol> contracts,
+        ImmutableArray<ContractProblem> problems,
+        ImmutableArray<INamedTypeSymbol> externalEffects = default)
     {
         _contracts = contracts;
         Problems = problems;
+        ExternalEffects = externalEffects.IsDefault ? ImmutableArray<INamedTypeSymbol>.Empty : externalEffects;
     }
+
+    // The types of packages that 'externalEffects' of hardslice.json declares as ports of external effects, those visible here.
+    public ImmutableArray<INamedTypeSymbol> ExternalEffects { get; }
 
     // Why a contract cannot be used in this compilation. HS900 reports those that an active rule needs.
     public ImmutableArray<ContractProblem> Problems { get; }
@@ -49,8 +56,12 @@ internal sealed class DomainModel
     // A handler of a domain event called after the commit of the command that raised it, the only one that produces an external effect.
     public bool IsAfterCommitHandler(ITypeSymbol? type) => Implements(type, ContractKeys.AfterCommitHandler);
 
-    // The port of an external effect, such as an e-mail sender, which only an after-commit handler receives.
-    public bool IsExternalEffect(ITypeSymbol? type) => Implements(type, ContractKeys.ExternalEffect);
+    // The port of an external effect, such as an e-mail sender, which only an after-commit handler receives: a type that implements
+    // the contract externalEffect, or a type of 'externalEffects', itself or a type that implements it.
+    public bool IsExternalEffect(ITypeSymbol? type) =>
+        Implements(type, ContractKeys.ExternalEffect)
+        || (type is INamedTypeSymbol { TypeKind: not TypeKind.Error } named
+            && ExternalEffects.Any(effect => SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, effect) || Implements(named.OriginalDefinition, effect)));
 
     // Directly or through a base class or a derived interface. A constructed generic type is classified by its definition:
     // Entity<Guid> is an entity when Entity<TId> implements IEntity. The contract itself belongs to no category.
@@ -164,7 +175,58 @@ internal sealed class DomainModel
         foreach (var problem in problems)
             contracts.RemoveRange(problem.Keys);
 
-        return new DomainModel(contracts.ToImmutable(), problems.ToImmutable());
+        var externalEffects = ResolveExternalEffects(compilation, configuration, problems);
+        return new DomainModel(contracts.ToImmutable(), problems.ToImmutable(), externalEffects);
+    }
+
+    // The types of 'externalEffects' that this compilation sees. A type of an assembly that the compilation of the slices does not
+    // reference, or that its assembly does not declare, is reported by HS900 for HS020, and the other types keep their rule.
+    private static ImmutableArray<INamedTypeSymbol> ResolveExternalEffects(
+        Compilation compilation,
+        HardSliceConfiguration configuration,
+        ImmutableArray<ContractProblem>.Builder problems)
+    {
+        var effects = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
+        var key = HardSliceConfiguration.ExternalEffectsKey;
+        foreach (var entry in configuration.ExternalEffects)
+        {
+            if (entry.Problem is { } problem)
+            {
+                problems.Add(new ContractProblem(problem, [key]));
+                continue;
+            }
+
+            if (DeclaringAssembly(compilation, entry.AssemblyName!) is not { } assembly)
+            {
+                if (SliceMap.HoldsFeatures(compilation))
+                {
+                    problems.Add(new ContractProblem(
+                        new ConfigurationProblem(
+                            $"'{entry.Key}' of {HardSliceConfiguration.FileName}, '{entry.MetadataName}', names assembly '{entry.AssemblyName}', "
+                                + $"which is neither project '{compilation.AssemblyName}' nor one of its references",
+                            $"reference the package that declares '{entry.MetadataName}' from project '{compilation.AssemblyName}', or correct '{key}' of {HardSliceConfiguration.FileName}, a change that a maintainer reviews",
+                            entry.Location),
+                        [key]));
+                }
+
+                continue;
+            }
+
+            if (assembly.GetTypeByMetadataName(entry.MetadataName!) is { } effect)
+            {
+                effects.Add(effect);
+                continue;
+            }
+
+            problems.Add(new ContractProblem(
+                new ConfigurationProblem(
+                    $"'{entry.Key}' of {HardSliceConfiguration.FileName}, '{entry.MetadataName}', is not declared by assembly '{entry.AssemblyName}'",
+                    $"correct '{key}' of {HardSliceConfiguration.FileName}, a change that a maintainer reviews, with the metadata name of a type of '{entry.AssemblyName}', such as 'Chassis.Email.IEmailTransport'",
+                    entry.Location),
+                [key]));
+        }
+
+        return effects.ToImmutable();
     }
 
     private static IAssemblySymbol? DeclaringAssembly(Compilation compilation, string assemblyName)

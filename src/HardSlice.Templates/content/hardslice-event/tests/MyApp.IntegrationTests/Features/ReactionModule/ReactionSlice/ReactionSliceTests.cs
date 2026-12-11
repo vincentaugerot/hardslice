@@ -1,6 +1,8 @@
 #if (AfterCommit)
+#if (!PortIsNone)
 using System.Collections.Concurrent;
 using Microsoft.AspNetCore.TestHost;
+#endif
 using Microsoft.Extensions.DependencyInjection;
 using MyApp.Domain.ModuleName.Events;
 using MyApp.Features.ReactionModule.ReactionSlice;
@@ -8,6 +10,30 @@ using MyApp.Shared.Messaging;
 
 namespace MyApp.IntegrationTests.Features.ReactionModule.ReactionSlice;
 
+#if (PortIsNone)
+// The outbox calls ReactionSliceHandler with the EventName that an aggregate raised during a command, once that command has
+// committed: AppFactory publishes nothing by itself, and app.PublishOutboxAsync() runs one pass of the publication in the test.
+// The effect is idempotent by nature, and the test goes through its real service, such as a store that AppFactory gives each host
+// in a folder of its own: nothing before the publication, the effect after it, and nothing more at a second pass.
+public sealed class ReactionSliceTests(PostgresDatabase database)
+{
+    [Fact]
+    public async Task Produces_the_effect_of_EventName_once_its_command_has_committed()
+    {
+        await using var app = new AppFactory(database);
+        var client = app.CreateClient();
+
+        await SendTheCommandThatRaisesEventNameAsync(client);
+
+        (await HasTheEffectHappenedAsync(app)).ShouldBeFalse("ReactionSliceHandler produced its effect before the publication of the outbox.");
+        var published = (await app.PublishOutboxAsync(TestContext.Current.CancellationToken)).Published
+            .ShouldHaveSingleItem("The command wrote no outbox message for ReactionSliceHandler, or the publication failed.");
+        published.HandlerName.ShouldBe("HandlerStableName");
+        (await HasTheEffectHappenedAsync(app)).ShouldBeTrue("The publication of the outbox did not produce the effect of ReactionSliceHandler.");
+        (await app.PublishOutboxAsync(TestContext.Current.CancellationToken)).Published.ShouldBeEmpty();
+        (await HasTheEffectHappenedAsync(app)).ShouldBeTrue("A second pass of the outbox changed the effect of ReactionSliceHandler.");
+    }
+#else
 // The outbox calls ReactionSliceHandler with the EventName that an aggregate raised during a command, once that command has
 // committed: AppFactory publishes nothing by itself, and app.PublishOutboxAsync() runs one pass of the publication in the test.
 // The port of the effect is replaced with a fake that records each call: the effect never reaches the outside during a test.
@@ -35,6 +61,7 @@ public sealed class ReactionSliceTests(PostgresDatabase database)
         Assert.Fail("TODO(hardslice): assert what the effect carries, effect.Content, such as the address and the subject of the "
             + "e-mail, and what ReactionSliceHandler recorded in an aggregate of the module, read with database.CreateDbContext().");
     }
+#endif
 
     // The outbox keeps EventName as JSON from the commit of its command to its publication, across a deployment: every value of
     // the fact reads back as it was written, under the stable names of the event and of its handler.
@@ -57,11 +84,19 @@ public sealed class ReactionSliceTests(PostgresDatabase database)
         registration.Read(registration.Write(domainEvent)).ShouldBe(domainEvent);
     }
 
+#if (PortIsNone)
+    // Whether the effect of ReactionSliceHandler for the EventName of the command is there, read through its real service, such as
+    // the objects of a store, gone once it deletes them.
+    private static Task<bool> HasTheEffectHappenedAsync(AppFactory app) =>
+        throw new NotImplementedException("TODO(hardslice): read through the real service of the effect whether it happened for the "
+            + "EventName that the command raised, such as whether the objects of a store are still there, with app.Services.");
+#else
     // Replaces the port that ReactionSliceHandler receives with a fake that records each call in effects, with the key it is given.
     private static void ReplaceThePortOfTheEffect(IServiceCollection services, RecordedEffects effects) =>
         throw new NotImplementedException("TODO(hardslice): replace the port of the effect with a fake that records each call, such as "
             + "services.RemoveAll<IEmailSender>() then services.AddSingleton<IEmailSender>(new FakeEmailSender(effects)), "
             + "where FakeEmailSender, a class of this file, calls effects.Record(idempotencyKey, the message it would send).");
+#endif
 
     // Sends through the API the command whose aggregate raises EventName, and checks its success.
     private static Task SendTheCommandThatRaisesEventNameAsync(HttpClient client) =>
@@ -73,6 +108,7 @@ public sealed class ReactionSliceTests(PostgresDatabase database)
     private static EventName BuildEventName() =>
         throw new NotImplementedException("TODO(hardslice): build the EventName that the aggregate raises, with the values of the fact.");
 #endif
+#if (!PortIsNone)
 
     // The calls of the fake port: the idempotency key it received, and what it would have sent.
     private sealed class RecordedEffects
@@ -81,6 +117,7 @@ public sealed class ReactionSliceTests(PostgresDatabase database)
 
         public void Record(Guid key, object content) => Calls.Enqueue((key, content));
     }
+#endif
 }
 #else
 using Microsoft.Extensions.DependencyInjection;

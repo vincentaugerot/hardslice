@@ -7,7 +7,8 @@ internal sealed class DomainExceptionHandler(IProblemDetailsService problemDetai
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
-        if (exception is not DomainException)
+        // A FieldException names its field: ValidationExceptionHandler answers it, whatever the order of the handlers.
+        if (exception is not DomainException or FieldException)
             return false;
 
         var (status, title) = exception is ConflictException
