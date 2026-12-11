@@ -3479,7 +3479,7 @@ probe_command_fields() {
   local -a fields
 
   echo "==> Checking that dotnet new hardslice-command refuses a list of fields with DELETE, named twice, of a type that it does not generate, not PascalCase or with --every in $app_name"
-  for refusal in "a list of fields with DELETE|--method DELETE has no body, so its command reads its Id from its route, while --parameters 'ServiceDate:DateOnly' lists the fields of a body|--parameters|ServiceDate:DateOnly|--method|DELETE" \
+  for refusal in "a list of fields with DELETE|--method DELETE has no body, so its command reads each of its fields from its route, while --route '/$(kebab_case "$name")' does not name ServiceDate of --parameters 'ServiceDate:DateOnly'|--parameters|ServiceDate:DateOnly|--method|DELETE" \
     "a field named twice|--parameters 'ServiceDate:DateOnly,SERVICEDATE:int' names ServiceDate twice, whatever its case|--parameters|ServiceDate:DateOnly,SERVICEDATE:int" \
     "a field of a type that it does not generate|--parameters 'ServiceDate:DateOnly,Note:String' gives Note the type 'String', which is not one of string, bool, int|--parameters|ServiceDate:DateOnly,Note:String" \
     "a field whose name is not PascalCase|--parameters 'ServiceDate:DateOnly,note:string' is neither id, none nor a list of <Name>:<Type>|--parameters|ServiceDate:DateOnly,note:string" \
@@ -4415,6 +4415,56 @@ complete_query_tests() {
   done
 }
 
+# PB-154: the reference completion of the command slice <module>/<name> whose fields come from its route: its handler returns
+# <returned>, an expression of the fields of the command, and the TODO(hardslice): line of its test becomes <asserted>.
+complete_route_command() {
+  local module="$1"
+  local name="$2"
+  local returned="$3"
+  local asserted="$4"
+  local slice="$app_src/Features/$module/$name/$name.cs"
+  local integration_test="$app/tests/$app_name.IntegrationTests/Features/$module/$name/${name}Tests.cs"
+
+  sed '/throw new NotImplementedException(/,/Never call SaveChangesAsync\.");/c\
+        '"$returned"';' "$slice" > "$work/slice.cs"
+  mv "$work/slice.cs" "$slice"
+  sed 's/^        Assert\.Fail("TODO(hardslice): .*/        '"$asserted"'/' "$integration_test" > "$work/test.cs"
+  mv "$work/test.cs" "$integration_test"
+  if grep -l 'TODO(hardslice):' "$slice" "$integration_test"; then
+    echo "error: the reference completion of $module/$name leaves TODO(hardslice): markers." >&2
+    exit 1
+  fi
+}
+
+# PB-154: the reference completion of the query <module>/<name> of <aggregate>, read by the text key Code: the key is the
+# identifier of the aggregate written as text, which the validator requires, so the tests send it, a fixed one when no aggregate
+# is stored, and the test of the format refuses not-a-guid.
+complete_key_query() {
+  local module="$1"
+  local name="$2"
+  local aggregate="$3"
+  local create="$4"
+  local slice="$app_src/Features/$module/$name/$name.cs"
+  local integration_test="$app/tests/$app_name.IntegrationTests/Features/$module/$name/${name}Tests.cs"
+  local unit_test="$app/tests/$app_name.Tests/Features/$module/$name/${name}ValidatorTests.cs"
+  local known=0f8fad5b-d9cb-469f-a165-70867728950e
+
+  complete_query_tests "$aggregate" "$create" "$integration_test"
+  sed -e "s|^            // TODO(hardslice): keep the $aggregate that the keys of the query name, .*|            .Where(aggregate => aggregate.Id == new ${aggregate}Id(Guid.Parse(query.Code!)))|" \
+    -e 's|^        RuleFor(query => query.Code).NotEmpty();$|        RuleFor(query => query.Code).NotEmpty().Must(code => Guid.TryParse(code, out _));|' "$slice" > "$work/slice.cs"
+  mv "$work/slice.cs" "$slice"
+  sed -e "s|filter == \"code\" ? value : \"value\"|filter == \"code\" ? value : \"$known\"|" \
+    -e '0,/GetAsync(RouteWith(), /s//GetAsync(RouteWith("code", id.ToString()), /' \
+    -e 's|\[InlineData("code", "refused-value")\]|[InlineData("code", "not-a-guid")]|' "$integration_test" > "$work/test.cs"
+  mv "$work/test.cs" "$integration_test"
+  sed "s|Query(\"value\")|Query(\"$known\")|" "$unit_test" > "$work/test.cs"
+  mv "$work/test.cs" "$unit_test"
+  if grep -l 'TODO(hardslice):' "$slice" "$integration_test" "$unit_test"; then
+    echo "error: the reference completion of $module/$name leaves TODO(hardslice): markers." >&2
+    exit 1
+  fi
+}
+
 # Generates a query slice of module <module>, which must exist, reading <aggregate>, an aggregate of the domain of the module
 # whose identifier is an <aggregate>Id, through every path of dotnet new hardslice-query: refusals, instructions, a forgotten
 # registration, the TODO(hardslice): tests of the three results (<name> single, <many-name> many, <filtered-name> filtered by a
@@ -4456,7 +4506,7 @@ probe_query_template() {
 
   echo "==> Checking that dotnet new hardslice-query refuses a filtered result without its filters, filters without filtered result, and filters it cannot generate in $app_name"
   for refusal in "a filtered result without --parameters|--result filtered needs --parameters <Name>:<Type>[,<Name>:<Type>...]|--result|filtered" \
-    "a filter of a single result|--parameters 'Date:DateOnly' lists the filters of --result filtered|--parameters|Date:DateOnly" \
+    "a key of a single result that its route does not name|--result single reads one $aggregate by the keys of --parameters 'Date:DateOnly', which --route|--parameters|Date:DateOnly" \
     "a filter of a list of every aggregate|--parameters 'Date:DateOnly' lists the filters of --result filtered|--result|many|--parameters|Date:DateOnly" \
     "a filter without type|--parameters 'Date' is not a list of <Name>:<Type>|--result|filtered|--parameters|Date" \
     "a filter whose name is not PascalCase|--parameters 'Date:DateOnly,roomId:Guid' is not a list of <Name>:<Type>|--result|filtered|--parameters|Date:DateOnly,roomId:Guid" \
@@ -4621,6 +4671,15 @@ probe_query_template() {
 # <aggregate> (--route trips). Before, each route or method that a slice could not map is refused with exit 105. The check fails
 # on their TODO(hardslice): tests only, the 400 of the PUT and of the DELETE and the 404 of the query passing on their routes, then
 # passes after their reference completion, in which <create> creates the aggregate to store. Everything is removed at the end.
+# PB-154: each field that a route names is read from the route, whatever the method. In module <module>, the command <role-name>
+# (PUT {id:guid}/role --parameters Role:string) reads Id from its route and Role from its body, ignored in its JSON, and its 400
+# names role. The command <contact-name> (DELETE {id:guid}/contacts/{contactId:guid}) reads both from its route, without body nor
+# test of a 400. The command <template-name> (PUT templates/{key} --parameters Key:string,Subject:string,Body:string --response
+# none) reads Key from its route, whose format its validator holds. In module <query-module>, the query <key-name> (--route
+# codes/{code} --parameters Code:string) reads one DTO by a text key, answers 404 on a database of its own, and its validator
+# refuses a malformed code, a TODO(hardslice): until its rule is written. Before, a field of a body with DELETE and a key of a
+# single result that the route does not name are refused with exit 105. Their reference completion returns what the route gave,
+# reads the aggregate by its identifier written as text, and refuses a code that is not a Guid.
 probe_slice_routes() {
   local module="$1"
   local group_route="$2"
@@ -4630,8 +4689,13 @@ probe_slice_routes() {
   local query_name="$6"
   local aggregate="$7"
   local create="$8"
+  local role_name="$9"
+  local contact_name="${10}"
+  local template_name="${11}"
+  local key_name="${12}"
   local project="src/$app_name/$app_name.csproj"
   local query_module_file="$app_src/Features/$query_module/${query_module}Module.cs"
+  local key_dto
   local delete_route
   local -a fields
   local refusal
@@ -4649,12 +4713,13 @@ probe_slice_routes() {
 
   echo "==> Checking that dotnet new hardslice-command and hardslice-query refuse a route or a method that their slice cannot map in $app_name"
   for refusal in "hardslice-command|a route that is not made of words and route parameters|--route '/Schedule Versions' is not a route of lowercase words separated by hyphens, and route parameters between braces|--route|Schedule Versions" \
-    "hardslice-command|a route that names the id that a DELETE appends|--route '/{id}/history' holds a parameter id, which --method DELETE appends to it as /{id:guid}|--route|{id}/history|--method|DELETE" \
+    "hardslice-command|a field of a body with DELETE|--method DELETE has no body, so its command reads each of its fields from its route, while --route '/{id:guid}/contacts' does not name Note of --parameters 'Note:string'|--route|{id:guid}/contacts|--method|DELETE|--parameters|Note:string" \
     "hardslice-command|the method of a query|--method GET only reads, while a command changes state|--method|get" \
     "hardslice-command|an unknown method|--method 'FETCH' is not POST, PUT, PATCH or DELETE|--method|FETCH" \
     "hardslice-query|a route that ends with a slash|--route '/trips/' is not a route of lowercase words separated by hyphens, and route parameters between braces|--route|trips/|--aggregate|$aggregate" \
     "hardslice-query|a route that names the id that a single result appends|--route '/{id:guid}' holds a parameter id, which --result single appends to it as /{id:guid}|--route|{id:guid}|--aggregate|$aggregate" \
-    "hardslice-query|the method of a command|--method 'POST' is not GET: a query only reads and answers GET|--method|post|--aggregate|$aggregate"; do
+    "hardslice-query|the method of a command|--method 'POST' is not GET: a query only reads and answers GET|--method|post|--aggregate|$aggregate" \
+    "hardslice-query|a key of a single result that the route does not name|--result single reads one $aggregate by the keys of --parameters 'Code:string', which --route '/codes' must name each between braces|--route|codes|--parameters|Code:string|--aggregate|$aggregate"; do
     IFS='|' read -r -a fields <<< "$refusal"
     if [[ "${fields[0]}" == hardslice-command ]]; then
       expect_item_refused "${fields[0]}" "${fields[1]}" "${fields[2]}" --project "$project" --module "$module" --name "$name" "${fields[@]:3}"
@@ -4694,17 +4759,86 @@ probe_slice_routes() {
   done
   echo "    PUT /$group_route/versions, DELETE /$group_route/$delete_route/{id:guid}, GET trips/{id:guid} of $query_module"
 
+  echo "==> Generating $module/$role_name, $module/$contact_name and $module/$template_name, and $query_module/$key_name, which read the fields that their route names, in $app_name"
+  generate_command "$module" "$role_name" --route '{id:guid}/role' --method PUT --parameters Role:string
+  register_slice hardslice-command "$command_output"
+  generate_command "$module" "$contact_name" --route '{id:guid}/contacts/{contactId:guid}' --method DELETE
+  register_slice hardslice-command "$command_output"
+  generate_command "$module" "$template_name" --route 'templates/{key}' --method PUT --parameters Key:string,Subject:string,Body:string --response none
+  register_slice hardslice-command "$command_output"
+  generate_query "$query_module" "$key_name" --aggregate "$aggregate" --route 'codes/{code}' --parameters Code:string
+  register_slice hardslice-query "$query_output"
+  key_dto="$(query_dto "$key_name")"
+  for generated in "src/$app_name/Features/$module/$role_name/$role_name.cs|public sealed record ${role_name}Command([property: JsonIgnore] Guid? Id, string? Role) : ICommand<Guid>;" \
+    "src/$app_name/Features/$module/$role_name/$role_name.cs|        group.MapPut(\"/{id:guid}/role\", async (Guid id, ${role_name}Command command, IMediator mediator, CancellationToken cancellationToken) =>" \
+    "src/$app_name/Features/$module/$role_name/$role_name.cs|                TypedResults.Ok(await mediator.Send(command with { Id = id }, cancellationToken)))" \
+    "src/$app_name/Features/$module/$role_name/$role_name.cs|        RuleFor(command => command.Id).NotNull();" \
+    "tests/$app_name.IntegrationTests/Features/$module/$role_name/${role_name}Tests.cs|    private const string Route = ${module}Module.Route + \"/{id:guid}/role\";" \
+    "tests/$app_name.IntegrationTests/Features/$module/$role_name/${role_name}Tests.cs|            .Replace(\"{id:guid}\", Uri.EscapeDataString(string.Create(CultureInfo.InvariantCulture, \$\"{command.Id}\")), StringComparison.Ordinal);" \
+    "tests/$app_name.IntegrationTests/Features/$module/$role_name/${role_name}Tests.cs|        var response = await app.CreateClient().PutAsJsonAsync(RouteOf(command), command, TestContext.Current.CancellationToken);" \
+    "tests/$app_name.IntegrationTests/Features/$module/$role_name/${role_name}Tests.cs|        var command = new ${role_name}Command(Guid.NewGuid(), null);" \
+    "tests/$app_name.IntegrationTests/Features/$module/$role_name/${role_name}Tests.cs|        problem.Errors.Keys.ShouldBe([\"role\"]);" \
+    "src/$app_name/Features/$module/$contact_name/$contact_name.cs|public sealed record ${contact_name}Command(Guid? Id, Guid? ContactId) : ICommand<Guid>;" \
+    "src/$app_name/Features/$module/$contact_name/$contact_name.cs|        group.MapDelete(\"/{id:guid}/contacts/{contactId:guid}\", async (Guid id, Guid contactId, IMediator mediator, CancellationToken cancellationToken) =>" \
+    "src/$app_name/Features/$module/$contact_name/$contact_name.cs|                TypedResults.Ok(await mediator.Send(new ${contact_name}Command(id, contactId), cancellationToken)))" \
+    "tests/$app_name.IntegrationTests/Features/$module/$contact_name/${contact_name}Tests.cs|        var response = await app.CreateClient().DeleteAsync(RouteOf(command), TestContext.Current.CancellationToken);" \
+    "src/$app_name/Features/$module/$template_name/$template_name.cs|public sealed record ${template_name}Command([property: JsonIgnore] string? Key, string? Subject, string? Body) : ICommand<bool>;" \
+    "src/$app_name/Features/$module/$template_name/$template_name.cs|// Key, from the route parameter {key}: its binding takes any text, so the validator holds the rules of its format." \
+    "src/$app_name/Features/$module/$template_name/$template_name.cs|                await mediator.Send(command with { Key = key }, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())" \
+    "tests/$app_name.IntegrationTests/Features/$module/$template_name/${template_name}Tests.cs|            .Replace(\"{key}\", Uri.EscapeDataString(command.Key!), StringComparison.Ordinal);" \
+    "tests/$app_name.IntegrationTests/Features/$module/$template_name/${template_name}Tests.cs|        problem.Errors.Keys.ShouldBe([\"subject\", \"body\"]);" \
+    "src/$app_name/Features/$query_module/$key_name/$key_name.cs|public sealed record ${key_name}Query(string? Code) : IQuery<$key_dto?>;" \
+    "src/$app_name/Features/$query_module/$key_name/$key_name.cs|        group.MapGet(\"/codes/{code}\", async Task<Results<Ok<$key_dto>, NotFound>> ([AsParameters] ${key_name}Query query, IMediator mediator, CancellationToken cancellationToken) =>" \
+    "tests/$app_name.IntegrationTests/Features/$query_module/$key_name/${key_name}Tests.cs|    public async Task Returns_404_for_unknown_keys()" \
+    "tests/$app_name.IntegrationTests/Features/$query_module/$key_name/${key_name}Tests.cs|    [InlineData(\"code\", \"refused-value\")]"; do
+    expected="${generated#*|}"
+    if ! grep -Fxq -- "$expected" "$app/${generated%%|*}"; then
+      cat "$app/${generated%%|*}" >&2
+      echo "error: ${generated%%|*} does not hold the line, for the fields of its route: $expected" >&2
+      exit 1
+    fi
+  done
+  if grep -n 'Rejects_an_invalid_command\|HttpValidationProblemDetails\|PostAsJsonAsync\|DeleteAsJsonAsync' \
+    "$app/tests/$app_name.IntegrationTests/Features/$module/$contact_name/${contact_name}Tests.cs"; then
+    echo "error: the command $module/$contact_name, whose fields all come from its route, sends a body or tests its 400." >&2
+    exit 1
+  fi
+  if grep -n 'replace each route parameter between braces\|RouteField\|RouteValuesAndBodyNulls\|route-field-bindings\|RequireAuthorizationChain\|Parameter[A-Z][A-Za-z]*\|parameter-keys\|command-route\|/{id:guid}/{id:guid}' \
+    "$app_src/Features/$module/$role_name/$role_name.cs" "$app_src/Features/$module/$contact_name/$contact_name.cs" \
+    "$app_src/Features/$module/$template_name/$template_name.cs" "$app_src/Features/$query_module/$key_name/$key_name.cs" \
+    "$app/tests/$app_name.IntegrationTests/Features/$module/$role_name/${role_name}Tests.cs" \
+    "$app/tests/$app_name.IntegrationTests/Features/$module/$contact_name/${contact_name}Tests.cs" \
+    "$app/tests/$app_name.IntegrationTests/Features/$module/$template_name/${template_name}Tests.cs" \
+    "$app/tests/$app_name.IntegrationTests/Features/$query_module/$key_name/${key_name}Tests.cs"; then
+    echo "error: a slice that reads the fields of its route keeps a placeholder or a marker of a route parameter of the template." >&2
+    exit 1
+  fi
+  echo "    PUT {id:guid}/role (Id from the route, Role from the body), DELETE {id:guid}/contacts/{contactId:guid} without body, PUT templates/{key}, GET codes/{code} of $query_module"
+
   # The tests of the 400 of the PUT and of the DELETE, and of the 404 of the query, reach their endpoints on the chosen routes.
   echo "==> Checking that $app_name builds the slices on their routes without HardSlice diagnostic and fails the check on their TODO(hardslice): tests only"
-  expect_check_fails_on_todo_tests_only "the slices $module/$name, $module/$delete_name and $query_module/$query_name" \
+  expect_check_fails_on_todo_tests_only "the slices $module/$name, $module/$delete_name, $module/$role_name, $module/$contact_name, $module/$template_name, $query_module/$query_name and $query_module/$key_name" \
     "$(printf '%s\n' "$app_name.IntegrationTests.Features.$module.$name.${name}Tests.Handles_a_valid_command" \
       "$app_name.IntegrationTests.Features.$module.$delete_name.${delete_name}Tests.Handles_a_valid_command" \
-      "$app_name.IntegrationTests.Features.$query_module.$query_name.${query_name}Tests.Reads_a_stored_aggregate_as_its_dto" | LC_ALL=C sort)"
+      "$app_name.IntegrationTests.Features.$module.$role_name.${role_name}Tests.Handles_a_valid_command" \
+      "$app_name.IntegrationTests.Features.$module.$contact_name.${contact_name}Tests.Handles_a_valid_command" \
+      "$app_name.IntegrationTests.Features.$module.$template_name.${template_name}Tests.Handles_a_valid_command" \
+      "$app_name.IntegrationTests.Features.$query_module.$query_name.${query_name}Tests.Reads_a_stored_aggregate_as_its_dto" \
+      "$app_name.IntegrationTests.Features.$query_module.$key_name.${key_name}Tests.Reads_a_stored_aggregate_by_its_keys_as_its_dto" \
+      "$app_name.IntegrationTests.Features.$query_module.$key_name.${key_name}Tests.Rejects_a_filter_that_its_validator_refuses_with_a_validation_problem_before_its_handler" | LC_ALL=C sort)"
 
   echo "==> Checking that the reference completion of the slices on their routes passes the check of $app_name"
   complete_command "$module" "$name"
   complete_command "$module" "$delete_name"
   complete_query_tests "$aggregate" "$create" "$app/tests/$app_name.IntegrationTests/Features/$query_module/$query_name/${query_name}Tests.cs"
+  # The handlers return what the route gave them: a value that the route did not bind fails the test of the command.
+  complete_route_command "$module" "$role_name" 'Task.FromResult(command.Role == "value" ? command.Id!.Value : Guid.Empty)' \
+    '(await response.Content.ReadFromJsonAsync<Guid>(TestContext.Current.CancellationToken)).ShouldBe(command.Id!.Value);'
+  complete_route_command "$module" "$contact_name" 'Task.FromResult(command.ContactId!.Value)' \
+    '(await response.Content.ReadFromJsonAsync<Guid>(TestContext.Current.CancellationToken)).ShouldBe(command.ContactId!.Value);'
+  complete_route_command "$module" "$template_name" 'Task.FromResult(command.Key == "value" \&\& command.Subject == "value")' \
+    'response.IsSuccessStatusCode.ShouldBeTrue("The handler answers false, so 404, unless Key and Subject reach it.");'
+  complete_key_query "$query_module" "$key_name" "$aggregate" "$create"
   if grep -rl 'TODO(hardslice):' "$app/src" "$app/tests" --include='*.cs'; then
     echo "error: the reference completion of the slices on their routes leaves TODO(hardslice): markers." >&2
     exit 1
@@ -4712,6 +4846,8 @@ probe_slice_routes() {
   bash "$app/scripts/check.sh"
 
   rm -r "$app_src/Features/$query_module/$query_name" "$app/tests/$app_name.IntegrationTests/Features/$query_module/$query_name"
+  rm -r "${app_src:?}/Features/$query_module/${key_name:?}" "$app/tests/$app_name.IntegrationTests/Features/$query_module/${key_name:?}" \
+    "$app/tests/$app_name.Tests/Features/$query_module/${key_name:?}"
   remove_module "$module"
   mv "$work/query-module-routes.backup" "$query_module_file"
   mv "$work/Program-routes.cs.backup" "$app_src/Program.cs"
@@ -7863,7 +7999,8 @@ probe_condition_template Bookings CollectHeldBookingFeeds ImportHeldBookings Col
 probe_query_template Bookings GetBookingSummary ListBookingSummaries GetBookingsOnDate Booking \
   "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])"
 probe_slice_routes Timetable schedule ImportSchedule PurgeSchedule Bookings GetBookingTrip Booking \
-  "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])"
+  "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])" \
+  ChangeScheduleRole RemoveScheduleContact CustomizeScheduleTemplate GetBookingByCode
 probe_route_filters Bookings GetBookingDayReadings GetBookingDatedReadings GetBookingWeekReadings GetBookingDayRoomReadings Booking \
   "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])"
 probe_not_found_results Bookings ReconcileBookingTally CountBookingFigures Booking \
@@ -8219,7 +8356,8 @@ probe_value_object_template Rooms RoomOccupancy Room
 # PB-087: the concurrency token of a generated aggregate, through its root and its children.
 probe_aggregate_concurrency Rooms
 probe_query_template Rooms GetRoomSummary ListRoomSummaries GetRoomsOnDate Room 'Room.Create()'
-probe_slice_routes Timetable schedule ImportSchedule PurgeSchedule Rooms GetRoomTrip Room 'Room.Create()'
+probe_slice_routes Timetable schedule ImportSchedule PurgeSchedule Rooms GetRoomTrip Room 'Room.Create()' \
+  ChangeScheduleRole RemoveScheduleContact CustomizeScheduleTemplate GetRoomByCode
 probe_route_filters Rooms GetRoomDayReadings GetRoomDatedReadings GetRoomWeekReadings GetRoomDayNeighbourReadings Room 'Room.Create()'
 probe_not_found_results Rooms ReconcileRoomTally CountRoomFigures Room 'Room.Create()'
 # PB-122: the computed queries and lists of Rooms, without stored aggregate.

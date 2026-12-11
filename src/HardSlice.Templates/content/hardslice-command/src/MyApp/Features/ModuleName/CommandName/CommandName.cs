@@ -1,3 +1,6 @@
+#if (ReadsRouteFields && HasBodyFields)
+using System.Text.Json.Serialization;
+#endif
 #if (!ParametersIsNone)
 using FluentValidation;
 #endif
@@ -68,8 +71,14 @@ public sealed record CommandNameCommand(Guid Id) : ICommand<ResponseTypeName>;
 // Values only: never an entity, not even in a property (HS005).
 public sealed record ResponseTypeName(Guid Id);
 #endif
-#elif (ParametersIsList)
+#elif (FieldsIsList)
 // The fields of the use case, each nullable: the validator refuses a command without one of them, naming it.
+#if (ReadsRouteFields)
+RouteFieldComments
+#if (HasBodyFields)
+// JsonIgnore keeps each field of the route out of the body and of its OpenAPI schema: the endpoint sets it from the route.
+#endif
+#endif
 #if (ResponseIsId)
 // Returns the identifier of the aggregate it changes or creates.
 public sealed record CommandNameCommand(ParameterDeclarations) : ICommand<Guid>;
@@ -118,7 +127,7 @@ public sealed record ResponseTypeName(Guid Id);
 // Checks the shape of the input only: business rules stay in the aggregate.
 internal sealed class CommandNameValidator : AbstractValidator<CommandNameCommand>
 {
-#if (ParametersIsList)
+#if (FieldsIsList)
     public CommandNameValidator()
     {
         ParameterRules
@@ -165,12 +174,41 @@ internal static class CommandNameEndpoint
     // CommandNameValidator answers 400 before the handler, through the pipeline: ProducesValidationProblem() declares it in the OpenAPI
     // document, since the delegate never returns it.
 #endif
+#if (ReadsRouteFields && HasBodyFields)
+    // The endpoint reads route-field-bindings of the route, and the other fields of the command from its body.
+#elif (ReadsRouteFields)
+    // The endpoint reads route-field-bindings of the route: the request has no body.
+#endif
 #if (RequireIsGiven)
     // The policy AuthorizationPolicyName answers 401 or 403 before the delegate runs: those responses are not in its signature (HS015),
     // and an integration test asserts the 401.
 #endif
     public static void Map(RouteGroupBuilder group) =>
-#if (RequireIsGiven && ParametersIsNone)
+#if (ReadsRouteFields && HasBodyFields && ResponseIsNone)
+        group.MapPost("/command-route", async Task<Results<NoContent, NotFound>> (RouteFieldParameters CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
+                await mediator.Send(command with { RouteFieldAssignments }, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())
+            .ProducesValidationProblem()RequireAuthorizationChain;
+#elif (ReadsRouteFields && HasBodyFields && DtoOrNotFound)
+        group.MapPost("/command-route", async Task<Results<Ok<ResponseTypeName>, NotFound>> (RouteFieldParameters CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
+                await mediator.Send(command with { RouteFieldAssignments }, cancellationToken) is { } response ? TypedResults.Ok(response) : TypedResults.NotFound())
+            .ProducesValidationProblem()RequireAuthorizationChain;
+#elif (ReadsRouteFields && HasBodyFields)
+        group.MapPost("/command-route", async (RouteFieldParameters CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
+                TypedResults.Ok(await mediator.Send(command with { RouteFieldAssignments }, cancellationToken)))
+            .ProducesValidationProblem()RequireAuthorizationChain;
+#elif (ReadsRouteFields && ResponseIsNone)
+        group.MapPost("/command-route", async Task<Results<NoContent, NotFound>> (RouteFieldParameters IMediator mediator, CancellationToken cancellationToken) =>
+                await mediator.Send(new CommandNameCommand(RouteFieldArguments), cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())
+            .ProducesValidationProblem()RequireAuthorizationChain;
+#elif (ReadsRouteFields && DtoOrNotFound)
+        group.MapPost("/command-route", async Task<Results<Ok<ResponseTypeName>, NotFound>> (RouteFieldParameters IMediator mediator, CancellationToken cancellationToken) =>
+                await mediator.Send(new CommandNameCommand(RouteFieldArguments), cancellationToken) is { } response ? TypedResults.Ok(response) : TypedResults.NotFound())
+            .ProducesValidationProblem()RequireAuthorizationChain;
+#elif (ReadsRouteFields)
+        group.MapPost("/command-route", async (RouteFieldParameters IMediator mediator, CancellationToken cancellationToken) =>
+                TypedResults.Ok(await mediator.Send(new CommandNameCommand(RouteFieldArguments), cancellationToken)))
+            .ProducesValidationProblem()RequireAuthorizationChain;
+#elif (RequireIsGiven && ParametersIsNone)
         group.MapPost("/command-route", async (IMediator mediator, CancellationToken cancellationToken) =>
                 TypedResults.Ok(await mediator.Send(new CommandNameCommand(), cancellationToken)))
             .RequireAuthorization(AuthorizationPolicyArgument);

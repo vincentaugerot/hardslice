@@ -11,9 +11,12 @@ using Microsoft.Extensions.DependencyInjection;
 using MyApp.Features.ModuleName.CommandName;
 using MyApp.Shared.Messaging;
 #else
+#if (ReadsRouteFields)
+using System.Globalization;
+#endif
 using System.Net;
 using System.Net.Http.Json;
-#if (!ParametersIsNone)
+#if (!ParametersIsNone && (!ReadsRouteFields || HasBodyFields))
 using Microsoft.AspNetCore.Http;
 #endif
 using MyApp.Features.ModuleName;
@@ -171,7 +174,7 @@ public sealed class CommandNameTests(PostgresDatabase database)
     {
         await using var app = new AppFactory(database);
         await using var scope = app.Services.CreateAsyncScope();
-#if (ParametersIsList)
+#if (FieldsIsList)
         var command = new CommandNameCommand(ParameterValues);
 #else
         var command = new CommandNameCommand(Guid.NewGuid());
@@ -190,7 +193,7 @@ public sealed class CommandNameTests(PostgresDatabase database)
         await using var scope = app.Services.CreateAsyncScope();
         var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
 
-#if (ParametersIsList)
+#if (FieldsIsList)
         var exception = await Should.ThrowAsync<ValidationException>(
             () => mediator.Send(new CommandNameCommand(ParameterNulls), TestContext.Current.CancellationToken));
 
@@ -204,13 +207,20 @@ public sealed class CommandNameTests(PostgresDatabase database)
     }
 #endif
 #else
-#if (RouteHasParameters)
+#if (RouteHasParameters && !ReadsRouteFields)
     // TODO(hardslice): replace each route parameter between braces in Route with a value of the test, and bind it in the endpoint of CommandName, such as a parameter of its delegate.
 #endif
 #if (RouteIsGroup)
     private const string Route = ModuleNameModule.Route;
 #else
     private const string Route = ModuleNameModule.Route + "/command-route";
+#endif
+#if (ReadsRouteFields)
+
+    // Route with the value of each field of the route of the command in place of its route parameter.
+    private static string RouteOf(CommandNameCommand command) =>
+        Route
+            RouteFieldReplacements;
 #endif
 #if (ParametersIsNone)
 
@@ -265,7 +275,7 @@ public sealed class CommandNameTests(PostgresDatabase database)
     public async Task Handles_a_valid_command()
     {
         await using var app = new AppFactory(database);
-#if (ParametersIsList)
+#if (FieldsIsList)
         var command = new CommandNameCommand(ParameterValues);
 #else
         var command = new CommandNameCommand(Guid.NewGuid());
@@ -273,6 +283,12 @@ public sealed class CommandNameTests(PostgresDatabase database)
 
 #if (ReadsIdFromRoute)
         var response = await app.CreateClient().DeleteAsync($"{Route}/{command.Id}", TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields && HasBodyFields)
+        var response = await app.CreateClient().PostAsJsonAsync(RouteOf(command), command, TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields && MethodIsDelete)
+        var response = await app.CreateClient().DeleteAsync(RouteOf(command), TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields)
+        var response = await app.CreateClient().PostAsync(RouteOf(command), content: null, TestContext.Current.CancellationToken);
 #else
         var response = await app.CreateClient().PostAsJsonAsync(Route, command, TestContext.Current.CancellationToken);
 #endif
@@ -287,15 +303,28 @@ public sealed class CommandNameTests(PostgresDatabase database)
             "CommandNameHandler answers 500 until its NotImplementedException is replaced by the use case.");
         Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state stored in PostgreSQL, read with database.CreateDbContext().");
     }
+#if (ReadsRouteFields && !HasBodyFields)
 
+    // Every field comes from the route, so the request has no body to refuse: the unit tests of CommandNameValidator test its rules.
+#else
+
+#if (ReadsRouteFields)
+    // The fields of the route hold valid values, so the 400 names the fields of the body alone: the unit tests of CommandNameValidator
+    // test the rules of the others.
+#endif
     [Fact]
     public async Task Rejects_an_invalid_command_with_a_validation_problem_before_its_handler()
     {
         await using var app = new AppFactory(database);
+#if (ReadsRouteFields)
+        var command = new CommandNameCommand(RouteValuesAndBodyNulls);
+#endif
 
 #if (ReadsIdFromRoute)
         var response = await app.CreateClient().DeleteAsync($"{Route}/{Guid.Empty}", TestContext.Current.CancellationToken);
-#elif (ParametersIsList)
+#elif (ReadsRouteFields)
+        var response = await app.CreateClient().PostAsJsonAsync(RouteOf(command), command, TestContext.Current.CancellationToken);
+#elif (FieldsIsList)
         var response = await app.CreateClient().PostAsJsonAsync(Route, new CommandNameCommand(ParameterNulls), TestContext.Current.CancellationToken);
 #else
         var response = await app.CreateClient().PostAsJsonAsync(Route, new CommandNameCommand(Guid.Empty), TestContext.Current.CancellationToken);
@@ -304,7 +333,7 @@ public sealed class CommandNameTests(PostgresDatabase database)
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(TestContext.Current.CancellationToken);
         problem.ShouldNotBeNull();
-#if (ParametersIsList)
+#if (FieldsIsList)
         problem.Errors.Keys.ShouldBe([parameter-keys]);
 #else
         problem.Errors.Keys.ShouldBe(["id"]);
@@ -312,9 +341,10 @@ public sealed class CommandNameTests(PostgresDatabase database)
         // Each message names its field as the client writes it, such as 'id' must not be empty.
         problem.Errors.ShouldAllBe(error => error.Value.All(message => message.Contains($"'{error.Key}'")));
     }
+#endif
 #if (DtoOrNotFound)
 
-#if (ParametersIsList)
+#if (FieldsIsList)
     // The handler returns null when the aggregate that the command names does not exist, answered with 404. The test runs on a
     // database of its own, which holds no aggregate whatever the fields name, while the other tests store theirs beside it.
 #else
@@ -323,7 +353,7 @@ public sealed class CommandNameTests(PostgresDatabase database)
     [Fact]
     public async Task Returns_404_when_its_aggregate_does_not_exist()
     {
-#if (ParametersIsList)
+#if (FieldsIsList)
         await using var isolated = await database.CreateIsolatedAsync();
         await using var app = new AppFactory(isolated);
         var command = new CommandNameCommand(ParameterValues);
@@ -334,6 +364,12 @@ public sealed class CommandNameTests(PostgresDatabase database)
 
 #if (ReadsIdFromRoute)
         var response = await app.CreateClient().DeleteAsync($"{Route}/{command.Id}", TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields && HasBodyFields)
+        var response = await app.CreateClient().PostAsJsonAsync(RouteOf(command), command, TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields && MethodIsDelete)
+        var response = await app.CreateClient().DeleteAsync(RouteOf(command), TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields)
+        var response = await app.CreateClient().PostAsync(RouteOf(command), content: null, TestContext.Current.CancellationToken);
 #else
         var response = await app.CreateClient().PostAsJsonAsync(Route, command, TestContext.Current.CancellationToken);
 #endif
@@ -358,10 +394,19 @@ public sealed class CommandNameTests(PostgresDatabase database)
     {
         await using var app = new AppFactory(database);
         var anonymous = app.CreateClient();
+#if (ReadsRouteFields && HasBodyFields)
+        var command = new CommandNameCommand(ParameterValues);
+#endif
 
 #if (ReadsIdFromRoute)
         var response = await anonymous.DeleteAsync($"{Route}/{Guid.NewGuid()}", TestContext.Current.CancellationToken);
-#elif (ParametersIsList)
+#elif (ReadsRouteFields && HasBodyFields)
+        var response = await anonymous.PostAsJsonAsync(RouteOf(command), command, TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields && MethodIsDelete)
+        var response = await anonymous.DeleteAsync(RouteOf(new CommandNameCommand(ParameterValues)), TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields)
+        var response = await anonymous.PostAsync(RouteOf(new CommandNameCommand(ParameterValues)), content: null, TestContext.Current.CancellationToken);
+#elif (FieldsIsList)
         var response = await anonymous.PostAsJsonAsync(Route, new CommandNameCommand(ParameterValues), TestContext.Current.CancellationToken);
 #else
         var response = await anonymous.PostAsJsonAsync(Route, new CommandNameCommand(Guid.NewGuid()), TestContext.Current.CancellationToken);

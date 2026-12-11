@@ -39,7 +39,7 @@
     "Parameters": {
       "type": "parameter",
       "datatype": "text",
-      "description": "What the command takes from the request: id (a Guid Id to replace with the fields of the use case, checked by a validator, by default), none (an empty record, without validator: what it needs comes from the database, the configuration or a service of its module), or the list of its fields as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, such as ServiceDate:DateOnly or From:DateOnly,To:DateOnly. Each field is nullable and has a rule of the validator, its unit test and its key in the test of the 400. A list is refused with --method DELETE, which has no body. --every and --daily-at imply none."
+      "description": "What the command takes from the request: id (a Guid Id to replace with the fields of the use case, checked by a validator, by default), none (an empty record, without validator: what it needs comes from the database, the configuration or a service of its module), or the list of its fields as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, such as ServiceDate:DateOnly or From:DateOnly,To:DateOnly. Each field is nullable and has a rule of the validator and its unit test. A field that --route names between braces, such as Key:string with --route templates/{key}, is read from the route and ignored in the JSON of the body, and every other field is read from the body, with its key in the test of the 400. A route parameter that the list does not name is a field too, typed by its constraint, such as Guid for {id:guid}, and with --parameters id the command takes the fields of its route alone. A DELETE has no body: each of its fields comes from its route. --every and --daily-at imply none."
     },
     "Endpoint": {
       "type": "parameter",
@@ -59,12 +59,12 @@
     "Route": {
       "type": "parameter",
       "datatype": "text",
-      "description": "The route of the endpoint under the group of the module, chosen after the resource it changes rather than the use case: lowercase words separated by hyphens, and route parameters between braces such as {id:guid}, separated by slashes, such as versions or {id:guid}/extensions, or / for the group itself. The name of the slice in kebab-case by default. With --method DELETE and --parameters id, /{id:guid} follows it."
+      "description": "The route of the endpoint under the group of the module, chosen after the resource it changes rather than the use case: lowercase words separated by hyphens, and route parameters between braces such as {id:guid}, separated by slashes, such as versions or {id:guid}/extensions, or / for the group itself. The name of the slice in kebab-case by default. Each route parameter is a field of the command that the endpoint reads from the route, whatever the method. With --method DELETE and --parameters id, a route without parameter is followed by /{id:guid}."
     },
     "Method": {
       "type": "parameter",
       "datatype": "text",
-      "description": "The HTTP method of the endpoint: POST (by default), PUT, PATCH or DELETE, in any case. A DELETE has no body: with --parameters id, it reads the Id of the command from its route, /{id:guid} after --route."
+      "description": "The HTTP method of the endpoint: POST (by default), PUT, PATCH or DELETE, in any case. A DELETE has no body: each field of its command comes from its route, and with --parameters id, a route without parameter is followed by /{id:guid} for its Id."
     },
     "Every": {
       "type": "parameter",
@@ -615,14 +615,26 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FieldTags",
         "steps": [
           {
-            "regex": "([A-Za-z0-9]+):([A-Za-z]+)",
+            "regex": "^(?=(?:.*\u001e)?B\\|)",
+            "replacement": "\u0001"
+          },
+          {
+            "regex": "(?<=^\u0001|\u0001.*\u001e)R\\|([^|]*)\\|([^|]*)\\|[^\u001e]*",
+            "replacement": "[property: JsonIgnore] $2? $1"
+          },
+          {
+            "regex": "(?<=^|^\u0001|\u001e)[RB]\\|([^|]*)\\|([^|]*)\\|[^\u001e]*",
             "replacement": "$2? $1"
           },
           {
-            "regex": ",",
+            "regex": "^\u0001",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
             "replacement": ", "
           }
         ]
@@ -633,7 +645,7 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FieldList",
         "steps": [
           {
             "regex": ",",
@@ -691,7 +703,7 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FieldList",
         "steps": [
           {
             "regex": "[^,]+",
@@ -709,7 +721,7 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FieldList",
         "steps": [
           {
             "regex": ",",
@@ -735,7 +747,7 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FieldList",
         "steps": [
           {
             "regex": "([A-Za-z0-9]+):[A-Za-z]+",
@@ -753,7 +765,7 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "BodyFieldList",
         "steps": [
           {
             "regex": "(?<=(?:^|,))[A-Z]|(?<=(?:^|,)[A-Z]+)[A-Z](?=[A-Z]|:)",
@@ -888,7 +900,7 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FieldList",
         "steps": [
           {
             "regex": "([A-Za-z0-9]+):[A-Za-z]+",
@@ -1042,6 +1054,578 @@
         "source": "SliceRoute",
         "pattern": "^(?:(?:[a-z0-9]+(?:-[a-z0-9]+)*|\\{[A-Za-z][A-Za-z0-9]*(?::[a-z]+(?:\\([^(){}/]*\\))?)*\\??\\})(?:/(?:[a-z0-9]+(?:-[a-z0-9]+)*|\\{[A-Za-z][A-Za-z0-9]*(?::[a-z]+(?:\\([^(){}/]*\\))?)*\\??\\}))*)?$"
       }
+    },
+    "FieldProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "ParametersList"
+          },
+          {
+            "type": "const",
+            "value": "\u001f"
+          },
+          {
+            "type": "ref",
+            "value": "SliceRoute"
+          }
+        ]
+      }
+    },
+    "FieldTags": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldProbe",
+        "steps": [
+          {
+            "regex": "^(?:id|none)(?=\u001f)",
+            "replacement": ""
+          },
+          {
+            "regex": ",(?=[^\u001f]*\u001f)",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "(?i)(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)(?=(?:\u001e[^\u001f]*)?\u001f(?:.*/)?(\\{(\\1)(?:[:?][^{}/]*)?\\}))",
+            "replacement": "R|$1|$2|$3|$4"
+          },
+          {
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)(?=\u001e|\u001f)",
+            "replacement": "B|$1|$2||"
+          },
+          {
+            "regex": "(?i)(?<=\u001f(?:[^\u001f]*/)?)\\{([A-Za-z][A-Za-z0-9]*)((?::[a-z]+(?:\\([^(){}/]*\\))?)*)\\??\\}(?<!(?:^|\u001e)[RB]\\|\\1\\|[^\u001f]*\u001f.*)",
+            "replacement": "\u001cU|$1|$2|$0|$1\u001c"
+          },
+          {
+            "regex": "(?<=\u001f(?:[^\u001c]*\u001c[^\u001c]*\u001c)*)[^\u001c]+",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001c\u001c",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "\u001c",
+            "replacement": ""
+          },
+          {
+            "regex": "^([^\u001f]*)\u001f(.*)$",
+            "replacement": "$2\u001e$1"
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)U\\|[^|]*\\|):guid(?![a-z])[^|]*(?=\\|)",
+            "replacement": "Guid"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)U\\|[^|]*\\|):(int|long|bool|decimal|double)(?![a-z])[^|]*(?=\\|)",
+            "replacement": "$1"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)U\\|[^|]*\\|)(?::[^|]*)?(?=\\|)",
+            "replacement": "string"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)U\\|)[a-z]",
+            "replacement": "\u001d$0"
+          },
+          {
+            "regex": "\u001da",
+            "replacement": "A"
+          },
+          {
+            "regex": "\u001db",
+            "replacement": "B"
+          },
+          {
+            "regex": "\u001dc",
+            "replacement": "C"
+          },
+          {
+            "regex": "\u001dd",
+            "replacement": "D"
+          },
+          {
+            "regex": "\u001de",
+            "replacement": "E"
+          },
+          {
+            "regex": "\u001df",
+            "replacement": "F"
+          },
+          {
+            "regex": "\u001dg",
+            "replacement": "G"
+          },
+          {
+            "regex": "\u001dh",
+            "replacement": "H"
+          },
+          {
+            "regex": "\u001di",
+            "replacement": "I"
+          },
+          {
+            "regex": "\u001dj",
+            "replacement": "J"
+          },
+          {
+            "regex": "\u001dk",
+            "replacement": "K"
+          },
+          {
+            "regex": "\u001dl",
+            "replacement": "L"
+          },
+          {
+            "regex": "\u001dm",
+            "replacement": "M"
+          },
+          {
+            "regex": "\u001dn",
+            "replacement": "N"
+          },
+          {
+            "regex": "\u001do",
+            "replacement": "O"
+          },
+          {
+            "regex": "\u001dp",
+            "replacement": "P"
+          },
+          {
+            "regex": "\u001dq",
+            "replacement": "Q"
+          },
+          {
+            "regex": "\u001dr",
+            "replacement": "R"
+          },
+          {
+            "regex": "\u001ds",
+            "replacement": "S"
+          },
+          {
+            "regex": "\u001dt",
+            "replacement": "T"
+          },
+          {
+            "regex": "\u001du",
+            "replacement": "U"
+          },
+          {
+            "regex": "\u001dv",
+            "replacement": "V"
+          },
+          {
+            "regex": "\u001dw",
+            "replacement": "W"
+          },
+          {
+            "regex": "\u001dx",
+            "replacement": "X"
+          },
+          {
+            "regex": "\u001dy",
+            "replacement": "Y"
+          },
+          {
+            "regex": "\u001dz",
+            "replacement": "Z"
+          },
+          {
+            "regex": "(?<=^|\u001e)U\\|",
+            "replacement": "R|"
+          }
+        ]
+      }
+    },
+    "FieldKinds": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)([RB])\\|[^\u001e]*",
+            "replacement": "$1"
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ""
+          }
+        ]
+      }
+    },
+    "HasRouteFields": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FieldKinds",
+        "pattern": "R"
+      }
+    },
+    "HasBodyFields": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FieldKinds",
+        "pattern": "B"
+      }
+    },
+    "FieldList": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)[RB]\\|([^|]*)\\|([^|]*)\\|[^\u001e]*",
+            "replacement": "$1:$2"
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ","
+          }
+        ]
+      }
+    },
+    "BodyFieldList": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)R\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "(?<=^|\u001e)B\\|([^|]*)\\|([^|]*)\\|[^\u001e]*",
+            "replacement": "$1:$2"
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ","
+          }
+        ]
+      }
+    },
+    "BodyFieldName": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "BodyFieldList",
+        "steps": [
+          {
+            "regex": "^([^:,]*):.*$",
+            "replacement": "$1"
+          }
+        ]
+      },
+      "fileRename": "BodyFieldName"
+    },
+    "RouteFieldParameters": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
+            "replacement": "$2 $4"
+          },
+          {
+            "regex": "(?<=^|\u001e)B\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          },
+          {
+            "regex": "^(.+)$",
+            "replacement": "$1,"
+          }
+        ]
+      },
+      "replaces": "RouteFieldParameters"
+    },
+    "RouteFieldArguments": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
+            "replacement": "$4"
+          },
+          {
+            "regex": "(?<=^|\u001e)B\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "RouteFieldArguments"
+    },
+    "RouteFieldAssignments": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
+            "replacement": "$1 = $4"
+          },
+          {
+            "regex": "(?<=^|\u001e)B\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "RouteFieldAssignments"
+    },
+    "RouteFieldReplacements": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|string\\|([^|]*)\\|[^\u001e]*",
+            "replacement": ".Replace(\"$2\", Uri.EscapeDataString(command.$1!), StringComparison.Ordinal)"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|DateOnly\\|([^|]*)\\|[^\u001e]*",
+            "replacement": ".Replace(\"$2\", Uri.EscapeDataString(string.Create(CultureInfo.InvariantCulture, $$\"{command.$1:yyyy-MM-dd}\")), StringComparison.Ordinal)"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|TimeOnly\\|([^|]*)\\|[^\u001e]*",
+            "replacement": ".Replace(\"$2\", Uri.EscapeDataString(string.Create(CultureInfo.InvariantCulture, $$\"{command.$1:HH:mm:ss}\")), StringComparison.Ordinal)"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|DateTimeOffset\\|([^|]*)\\|[^\u001e]*",
+            "replacement": ".Replace(\"$2\", Uri.EscapeDataString(string.Create(CultureInfo.InvariantCulture, $$\"{command.$1:O}\")), StringComparison.Ordinal)"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|[A-Za-z]+\\|([^|]*)\\|[^\u001e]*",
+            "replacement": ".Replace(\"$2\", Uri.EscapeDataString(string.Create(CultureInfo.InvariantCulture, $$\"{command.$1}\")), StringComparison.Ordinal)"
+          },
+          {
+            "regex": "(?<=^|\u001e)B\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": "\n            "
+          }
+        ]
+      },
+      "replaces": "RouteFieldReplacements"
+    },
+    "RouteValuesAndBodyNulls": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)B\\|[^\u001e]*",
+            "replacement": "null"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|[^|]*\\|string\\|[^\u001e]*",
+            "replacement": "\"value\""
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|[^|]*\\|bool\\|[^\u001e]*",
+            "replacement": "true"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|[^|]*\\|int\\|[^\u001e]*",
+            "replacement": "1"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|[^|]*\\|long\\|[^\u001e]*",
+            "replacement": "1L"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|[^|]*\\|decimal\\|[^\u001e]*",
+            "replacement": "1.5m"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|[^|]*\\|double\\|[^\u001e]*",
+            "replacement": "1.5"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|[^|]*\\|Guid\\|[^\u001e]*",
+            "replacement": "Guid.NewGuid()"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|[^|]*\\|DateOnly\\|[^\u001e]*",
+            "replacement": "new DateOnly(2026, 11, 4)"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|[^|]*\\|TimeOnly\\|[^\u001e]*",
+            "replacement": "new TimeOnly(8, 30)"
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|[^|]*\\|DateTimeOffset\\|[^\u001e]*",
+            "replacement": "new DateTimeOffset(2026, 11, 4, 8, 30, 0, TimeSpan.Zero)"
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "RouteValuesAndBodyNulls"
+    },
+    "RouteFieldComments": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|string\\|([^|]*)\\|[^\u001e]*",
+            "replacement": "// $1, from the route parameter $2: its binding takes any text, so the validator holds the rules of its format."
+          },
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|[^|]*\\|([^|]*)\\|[^\u001e]*",
+            "replacement": "// $1, from the route parameter $2."
+          },
+          {
+            "regex": "(?<=^|\u001e)B\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": "\n"
+          }
+        ]
+      },
+      "replaces": "RouteFieldComments"
+    },
+    "RouteFieldBindings": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)R\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
+            "replacement": "$1 from $3"
+          },
+          {
+            "regex": "(?<=^|\u001e)B\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e(?=[^\u001e]*$)",
+            "replacement": " and "
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "route-field-bindings"
+    },
+    "RequireAuthorizationChain": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "RequireArgument",
+        "steps": [
+          {
+            "regex": "^(.+)$",
+            "replacement": "\n            .RequireAuthorization($1)"
+          }
+        ]
+      },
+      "replaces": "RequireAuthorizationChain"
     },
     "HttpMethod": {
       "type": "generated",
@@ -1378,11 +1962,7 @@
     },
     "ReadsIdFromRoute": {
       "type": "computed",
-      "value": "(MethodIsDelete && !ParametersIsNone && !ParametersIsList)"
-    },
-    "RouteHidesId": {
-      "type": "computed",
-      "value": "(ReadsIdFromRoute && RouteNamesId)"
+      "value": "(MethodIsDelete && !ParametersIsNone && !FieldsIsList)"
     },
     "ParametersIsMalformed": {
       "type": "computed",
@@ -1398,7 +1978,7 @@
     },
     "ParametersWithDelete": {
       "type": "computed",
-      "value": "(ParametersIsList && MethodIsDelete)"
+      "value": "(MethodIsDelete && ParametersIsList && ParametersIsWellFormed && HasBodyFields)"
     },
     "RouteIsEmpty": {
       "type": "computed",
@@ -1406,7 +1986,15 @@
     },
     "Accepted": {
       "type": "computed",
-      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && ResponseIsAccepted && !ResponseNeedsParameters && RouteIsValid && !RouteIsEmpty && !RouteHidesId && MethodIsAccepted && !EndpointOptionsWithoutEndpoint && !EveryContradictsOptions && EveryIsValid && RequireIsValid && !RequireWithoutEndpoint && DailyAtIsValid && TimeZoneIsValid && RetryIsValid && !EveryWithDailyAt && !DailyAtContradictsOptions && !TimeZoneWithoutDailyAt && !RetryWithoutSchedule && !AtStartWithoutSchedule && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !ParametersWithDelete && !NotFoundWithoutDto && !NotFoundWithoutEndpoint && !NotFoundWithoutIdentifier)"
+      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && ResponseIsAccepted && !ResponseNeedsParameters && RouteIsValid && !RouteIsEmpty && MethodIsAccepted && !EndpointOptionsWithoutEndpoint && !EveryContradictsOptions && EveryIsValid && RequireIsValid && !RequireWithoutEndpoint && DailyAtIsValid && TimeZoneIsValid && RetryIsValid && !EveryWithDailyAt && !DailyAtContradictsOptions && !TimeZoneWithoutDailyAt && !RetryWithoutSchedule && !AtStartWithoutSchedule && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !ParametersWithDelete && !NotFoundWithoutDto && !NotFoundWithoutEndpoint && !NotFoundWithoutIdentifier)"
+    },
+    "FieldsIsList": {
+      "type": "computed",
+      "value": "(ParametersIsList || (!ParametersIsNone && RouteHasParameters))"
+    },
+    "ReadsRouteFields": {
+      "type": "computed",
+      "value": "(FieldsIsList && HasRouteFields && !EndpointIsNone)"
     }
   },
   "sources": [
@@ -1689,25 +2277,6 @@
       "continueOnError": false
     },
     {
-      "id": "refuseRouteThatHidesId",
-      "condition": "(RouteHidesId)",
-      "description": "Refuses a route that already holds the parameter that DELETE appends.",
-      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
-      "applyFileRenamesToManualInstructions": true,
-      "args": {
-        "jsonFileName": "hardslice-command.refused.json",
-        "parentPropertyPath": "refused",
-        "newJsonPropertyName": "refused",
-        "newJsonPropertyValue": "refused"
-      },
-      "manualInstructions": [
-        {
-          "text": "error: --route '/slice-route' holds a parameter id, which --method DELETE appends to it as /{id:guid} to read the Id of the command. Remove it from --route, such as --route versions, or pass / for the group of the module. Nothing was created."
-        }
-      ],
-      "continueOnError": false
-    },
-    {
       "id": "refuseQueryMethod",
       "condition": "(MethodIsGet)",
       "description": "Refuses GET, the method of a query.",
@@ -1805,7 +2374,7 @@
     {
       "id": "refuseParametersWithDelete",
       "condition": "(ParametersWithDelete)",
-      "description": "Refuses a list of parameters with DELETE, which has no body.",
+      "description": "Refuses a field of a body with DELETE.",
       "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
       "applyFileRenamesToManualInstructions": true,
       "args": {
@@ -1816,7 +2385,7 @@
       },
       "manualInstructions": [
         {
-          "text": "error: --method DELETE has no body, so its command reads its Id from its route, while --parameters 'ParametersText' lists the fields of a body. Pass --parameters id with --method DELETE, or another method, such as --method POST, for a command with these fields. Nothing was created."
+          "text": "error: --method DELETE has no body, so its command reads each of its fields from its route, while --route '/slice-route' does not name BodyFieldName of --parameters 'ParametersText'. Name each field of a DELETE in its route between braces, such as --route {id:guid}/contacts/{contactId:guid}, or pass another method, such as --method PUT, for a command with a body. Nothing was created."
         }
       ],
       "continueOnError": false

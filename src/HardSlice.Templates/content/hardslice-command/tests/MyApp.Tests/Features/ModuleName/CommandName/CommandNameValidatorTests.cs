@@ -11,7 +11,7 @@ public sealed class CommandNameValidatorTests
     [Fact]
     public void Accepts_a_complete_command()
     {
-#if (ParametersIsList)
+#if (FieldsIsList)
         _validator.TestValidate(new CommandNameCommand(ParameterValues))
 #else
         _validator.TestValidate(new CommandNameCommand(Guid.NewGuid()))
@@ -22,7 +22,7 @@ public sealed class CommandNameValidatorTests
     [Fact]
     public void Names_every_missing_field()
     {
-#if (ParametersIsList)
+#if (FieldsIsList)
         var result = _validator.TestValidate(new CommandNameCommand(ParameterNulls));
 
         ParameterMissingAssertions

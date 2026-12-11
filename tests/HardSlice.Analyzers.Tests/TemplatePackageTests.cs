@@ -218,7 +218,7 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(34);
+        refusals.Length.ShouldBe(33);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
@@ -339,11 +339,11 @@ public sealed class TemplatePackageTests
         Regex.Matches(slice, @"#elif \(DtoOrNotFound\)\n// Returns null when the aggregate (it changes )?does not exist, answered with 404\.").Count.ShouldBe(3);
         Regex.Matches(slice, @": ICommand<ResponseTypeName\?>;").Count.ShouldBe(3);
         slice.ShouldContain("internal sealed class CommandNameHandler : IRequestHandler<CommandNameCommand, ResponseTypeName?>\n{\n    public Task<ResponseTypeName?> Handle(");
-        Regex.Matches(slice, @"async Task<Results<Ok<ResponseTypeName>, NotFound>> \(").Count.ShouldBe(4);
-        Regex.Matches(slice, @"is \{ \} response \? TypedResults\.Ok\(response\) : TypedResults\.NotFound\(\)\)").Count.ShouldBe(4);
+        Regex.Matches(slice, @"async Task<Results<Ok<ResponseTypeName>, NotFound>> \(").Count.ShouldBe(6);
+        Regex.Matches(slice, @"is \{ \} response \? TypedResults\.Ok\(response\) : TypedResults\.NotFound\(\)\)").Count.ShouldBe(6);
         var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"));
         tests.ShouldContain("#if (DtoOrNotFound)\n");
-        tests.ShouldContain("    public async Task Returns_404_when_its_aggregate_does_not_exist()\n    {\n#if (ParametersIsList)\n"
+        tests.ShouldContain("    public async Task Returns_404_when_its_aggregate_does_not_exist()\n    {\n#if (FieldsIsList)\n"
             + "        await using var isolated = await database.CreateIsolatedAsync();\n        await using var app = new AppFactory(isolated);\n");
         tests.ShouldContain("            HttpStatusCode.NotFound,\n            \"CommandNameHandler answers 500 until its NotImplementedException is replaced by the use case.\");");
     }
@@ -1502,12 +1502,13 @@ public sealed class TemplatePackageTests
 
             Matches(symbols, "RouteIsValid", route).ShouldBe(accepted);
             symbols.GetProperty("SliceRoute").GetProperty("parameters").GetProperty("source").GetString().ShouldBe("RouteOrDefault");
-            symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("RouteIsValid && !RouteIsEmpty && !RouteHidesId");
+            symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("RouteIsValid && !RouteIsEmpty");
         }
     }
 
-    // PB-065: a single result and a DELETE append /{id:guid} to --route, which must not name id already: ASP.NET Core refuses a route
-    // parameter twice when it maps the endpoint.
+    // PB-065: a single result read by its id appends /{id:guid} to --route, which must not name id already: ASP.NET Core refuses a
+    // route parameter twice when it maps the endpoint. PB-154: a DELETE appends it only to a route without parameter, and reads the
+    // fields of a route that names them, id included.
     [Theory]
     [InlineData("{id}/history", true)]
     [InlineData("{Id:guid}", true)]
@@ -1515,7 +1516,7 @@ public sealed class TemplatePackageTests
     [InlineData("{identifier}/history", false)]
     [InlineData("{roomId:guid}", false)]
     [InlineData("ids", false)]
-    public void Slice_item_templates_refuse_a_route_that_names_the_id_they_append(string route, bool named)
+    public void Query_item_template_refuses_a_route_that_names_the_id_it_appends(string route, bool named)
     {
         var repository = FindRepositoryRoot();
         using var command = JsonDocument.Parse(File.ReadAllText(Path.Combine(CommandTemplateRoot(repository), ".template.config", "template.json")));
@@ -1523,9 +1524,9 @@ public sealed class TemplatePackageTests
 
         Matches(command.RootElement.GetProperty("symbols"), "RouteNamesId", route).ShouldBe(named);
         Matches(query.RootElement.GetProperty("symbols"), "RouteNamesId", route).ShouldBe(named);
-        command.RootElement.GetProperty("symbols").GetProperty("RouteHidesId").GetProperty("value").GetString().ShouldBe("(ReadsIdFromRoute && RouteNamesId)");
-        command.RootElement.GetProperty("symbols").GetProperty("ReadsIdFromRoute").GetProperty("value").GetString().ShouldBe("(MethodIsDelete && !ParametersIsNone && !ParametersIsList)");
-        query.RootElement.GetProperty("symbols").GetProperty("RouteHidesId").GetProperty("value").GetString().ShouldBe("(ResultIsSingle && RouteNamesId)");
+        command.RootElement.GetProperty("symbols").TryGetProperty("RouteHidesId", out _).ShouldBeFalse();
+        command.RootElement.GetProperty("symbols").GetProperty("ReadsIdFromRoute").GetProperty("value").GetString().ShouldBe("(MethodIsDelete && !ParametersIsNone && !FieldsIsList)");
+        query.RootElement.GetProperty("symbols").GetProperty("RouteHidesId").GetProperty("value").GetString().ShouldBe("(ReadsById && RouteNamesId)");
     }
 
     // PB-065: a command answers POST by default, PUT, PATCH or DELETE, a query GET only, in any case; the endpoint and the test follow.
@@ -1575,9 +1576,10 @@ public sealed class TemplatePackageTests
     }
 
     // PB-065: the generated tests call the route of the slice under the constant Route of its module, the group of --route included,
-    // and a route parameter left between braces is a marker to replace, except the filter of a query that its route names (PB-104).
+    // and a route parameter left between braces is a marker to replace, except the filter of a query that its route names (PB-104)
+    // and the field of a command that its route names (PB-154).
     [Theory]
-    [InlineData("hardslice-command", "CommandName", "/command-route", "RouteHasParameters")]
+    [InlineData("hardslice-command", "CommandName", "/command-route", "RouteHasParameters && !ReadsRouteFields")]
     [InlineData("hardslice-query", "QueryName", "/query-route", "RouteHasParameters && !HasRouteFilters")]
     public void Slice_item_templates_test_the_route_of_the_slice_under_the_group_of_its_module(string template, string name, string token, string markerCondition)
     {
@@ -1816,17 +1818,18 @@ public sealed class TemplatePackageTests
         command.RootElement.GetProperty("symbols").GetProperty("ParameterKeys").GetProperty("replaces").GetString().ShouldBe("parameter-keys");
         query.RootElement.GetProperty("symbols").GetProperty("ParameterKeys").GetProperty("replaces").GetString().ShouldBe("parameter-keys");
         var commandTests = File.ReadAllText(Path.Combine(CommandTemplateRoot(repository), "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"));
-        commandTests.ShouldContain("#if (ParametersIsList)\n        problem.Errors.Keys.ShouldBe([parameter-keys]);\n#else\n        problem.Errors.Keys.ShouldBe([\"id\"]);\n#endif");
+        commandTests.ShouldContain("#if (FieldsIsList)\n        problem.Errors.Keys.ShouldBe([parameter-keys]);\n#else\n        problem.Errors.Keys.ShouldBe([\"id\"]);\n#endif");
         commandTests.ShouldContain("exception.Errors.Select(error => error.PropertyName).ShouldBe([ParameterPropertyNames]);");
         var queryTests = File.ReadAllText(Path.Combine(QueryTemplateRoot(repository), "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "QueryName", "QueryNameTests.cs"));
         queryTests.ShouldContain("    public async Task Rejects_a_request_without_its_filters_with_a_validation_problem_before_its_handler()");
         queryTests.ShouldContain("        problem.Errors.Keys.ShouldBe([parameter-keys]);");
     }
 
-    // PB-105: --parameters of hardslice-command is id (by default, with or without the option), none, or a list of fields, which a
-    // DELETE refuses, since it has no body, as --every and --daily-at do, which build their command without parameter.
+    // PB-105: --parameters of hardslice-command is id (by default, with or without the option), none, or a list of fields, which
+    // --every and --daily-at refuse, since they build their command without parameter. PB-154: a DELETE refuses a field of its body
+    // only, since it has no body.
     [Fact]
-    public void Command_item_template_takes_the_list_of_its_fields_and_refuses_it_with_a_delete()
+    public void Command_item_template_takes_the_list_of_its_fields_and_refuses_a_field_of_a_body_with_a_delete()
     {
         var root = CommandTemplateRoot(FindRepositoryRoot());
         using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
@@ -1838,7 +1841,7 @@ public sealed class TemplatePackageTests
         symbols.GetProperty("ParametersNamesId").GetProperty("value").GetString().ShouldBe("(ParametersList == \"id\")");
         symbols.GetProperty("ParametersIsList").GetProperty("value").GetString().ShouldBe("(ParametersIsGiven && !ParametersNamesId && !ParametersNamesNone)");
         symbols.GetProperty("ParametersIsMalformed").GetProperty("value").GetString().ShouldBe("(ParametersIsList && !ParametersIsWellFormed)");
-        symbols.GetProperty("ParametersWithDelete").GetProperty("value").GetString().ShouldBe("(ParametersIsList && MethodIsDelete)");
+        symbols.GetProperty("ParametersWithDelete").GetProperty("value").GetString().ShouldBe("(MethodIsDelete && ParametersIsList && ParametersIsWellFormed && HasBodyFields)");
         symbols.GetProperty("Accepted").GetProperty("value").GetString()!
             .ShouldContain("!ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !ParametersWithDelete");
         foreach (var (refusal, condition, start) in new[]
@@ -1846,7 +1849,7 @@ public sealed class TemplatePackageTests
             ("refuseMalformedParameters", "(ParametersIsMalformed)", "error: --parameters 'ParametersText' is neither id, none nor a list of <Name>:<Type>"),
             ("refuseUnknownParameterType", "(ParameterTypeIsUnknown)", "error: --parameters 'ParametersText' gives UnknownParameterName the type"),
             ("refuseDuplicateParameter", "(ParameterIsDuplicated)", "error: --parameters 'ParametersText' names DuplicateParameterName twice"),
-            ("refuseParametersWithDelete", "(ParametersWithDelete)", "error: --method DELETE has no body, so its command reads its Id from its route, while --parameters 'ParametersText' lists the fields of a body."),
+            ("refuseParametersWithDelete", "(ParametersWithDelete)", "error: --method DELETE has no body, so its command reads each of its fields from its route, while --route '/slice-route' does not name BodyFieldName of --parameters 'ParametersText'."),
         })
         {
             var action = actions.Single(action => action.GetProperty("id").GetString() == refusal);
@@ -1857,11 +1860,119 @@ public sealed class TemplatePackageTests
         foreach (var refusal in new[] { "refuseEveryWithOptions", "refuseDailyTimeWithOptions" })
             actions.Single(action => action.GetProperty("id").GetString() == refusal).GetProperty("manualInstructions")[0].GetProperty("text").GetString()!
                 .ShouldContain("while --parameters id, a list of parameters or --endpoint http asks for the opposite");
-        slice.ShouldContain("#elif (ParametersIsList)\n// The fields of the use case, each nullable: the validator refuses a command without one of them, naming it.\n");
+        slice.ShouldContain("#elif (FieldsIsList)\n// The fields of the use case, each nullable: the validator refuses a command without one of them, naming it.\n");
         Regex.Matches(slice, @"public sealed record CommandNameCommand\(ParameterDeclarations\)").Count.ShouldBe(5);
-        tests.ShouldContain("#if (ParametersIsList)\n        var command = new CommandNameCommand(ParameterValues);\n#else\n        var command = new CommandNameCommand(Guid.NewGuid());\n#endif");
+        tests.ShouldContain("#if (FieldsIsList)\n        var command = new CommandNameCommand(ParameterValues);\n#else\n        var command = new CommandNameCommand(Guid.NewGuid());\n#endif");
         tests.ShouldContain("PostAsJsonAsync(Route, new CommandNameCommand(ParameterNulls), TestContext.Current.CancellationToken)");
         tests.ShouldContain("mediator.Send(new CommandNameCommand(ParameterNulls), TestContext.Current.CancellationToken)");
+    }
+
+    // PB-154: each field that --route names between braces, whatever the method, is read from the route: a field of --parameters by
+    // its name, whatever its case, and a route parameter that the list does not name, typed by its constraint, before the others.
+    // A command with a body too ignores the fields of the route in its JSON, which its endpoint sets with with, and its test of the
+    // 400 names the fields of the body alone. --parameters id with a route that names parameters takes them alone, without body.
+    [Theory]
+    [InlineData("Role:string", "{id:guid}/role", "RB", "[property: JsonIgnore] Guid? Id, string? Role", "Guid id,", "Id = id", "\"role\"", "Guid.NewGuid(), null")]
+    [InlineData("", "{id:guid}/contacts/{contactId:guid}", "RR", "Guid? Id, Guid? ContactId", "Guid id, Guid contactId,", "Id = id, ContactId = contactId", "", "Guid.NewGuid(), Guid.NewGuid()")]
+    [InlineData("id", "{id:guid}/invitation/resend", "R", "Guid? Id", "Guid id,", "Id = id", "", "Guid.NewGuid()")]
+    [InlineData("Key:string,Subject:string,Body:string", "templates/{key}", "RBB", "[property: JsonIgnore] string? Key, string? Subject, string? Body", "string key,", "Key = key", "\"subject\", \"body\"", "\"value\", null, null")]
+    [InlineData("Label:string,code:string,KEY:string", "{key}/values/{Code:alpha}", "BRR", "string? Label, [property: JsonIgnore] string? code, [property: JsonIgnore] string? KEY", "string Code, string key,", "code = Code, KEY = key", "\"label\"", "null, \"value\", \"value\"")]
+    [InlineData("id", "{key}/values/{n:int:min(1)}/{flag:bool}/{when}", "RRRR", "string? Key, int? N, bool? Flag, string? When", "string key, int n, bool flag, string when,", "Key = key, N = n, Flag = flag, When = when", "", "\"value\", 1, true, \"value\"")]
+    [InlineData("ServiceDate:DateOnly,Note:string", "versions", "BB", "DateOnly? ServiceDate, string? Note", "", "", "\"serviceDate\", \"note\"", "null, null")]
+    public void Command_item_template_reads_from_its_route_each_field_that_its_route_names(
+        string parameters, string route, string kinds, string declarations, string routeParameters, string assignments, string keys, string valuesAndNulls)
+    {
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(CommandTemplateRoot(FindRepositoryRoot()), ".template.config", "template.json")));
+        var symbols = template.RootElement.GetProperty("symbols");
+        var inputs = new Dictionary<string, string> { ["Parameters"] = parameters, ["SliceRoute"] = route };
+
+        Evaluated(symbols, "FieldKinds", inputs).ShouldBe(kinds);
+        Evaluated(symbols, "HasRouteFields", inputs).ShouldBe(kinds.Contains('R') ? "true" : "false");
+        Evaluated(symbols, "HasBodyFields", inputs).ShouldBe(kinds.Contains('B') ? "true" : "false");
+        Evaluated(symbols, "ParameterDeclarations", inputs).ShouldBe(declarations);
+        Evaluated(symbols, "RouteFieldParameters", inputs).ShouldBe(routeParameters);
+        Evaluated(symbols, "RouteFieldAssignments", inputs).ShouldBe(assignments);
+        Evaluated(symbols, "ParameterKeys", inputs).ShouldBe(keys);
+        Evaluated(symbols, "RouteValuesAndBodyNulls", inputs).ShouldBe(valuesAndNulls);
+        Evaluated(symbols, "ParameterNulls", inputs).ShouldBe(string.Join(", ", kinds.Select(_ => "null")));
+    }
+
+    // PB-154: the test puts the value of each field of the route of the command in its route, as the binding of its type reads it, and
+    // a text field of the route takes any text, so that the validator holds the rules of its format.
+    [Fact]
+    public void Command_item_template_puts_each_field_of_its_route_in_the_route_of_its_tests()
+    {
+        var root = CommandTemplateRoot(FindRepositoryRoot());
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        var symbols = template.RootElement.GetProperty("symbols");
+        var actions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
+        var inputs = new Dictionary<string, string>
+        {
+            ["Parameters"] = "Key:string,When:DateOnly,At:TimeOnly,Moment:DateTimeOffset,Id:Guid,Note:string",
+            ["SliceRoute"] = "{key}/{when}/{at}/{moment}/{id:guid}",
+        };
+        string Formatted(string field, string format) =>
+            $"Uri.EscapeDataString(string.Create(CultureInfo.InvariantCulture, $\"{{command.{field}{format}}}\"))";
+
+        Evaluated(symbols, "RouteFieldReplacements", inputs).ShouldBe(string.Join("\n            ",
+            ".Replace(\"{key}\", Uri.EscapeDataString(command.Key!), StringComparison.Ordinal)",
+            $".Replace(\"{{when}}\", {Formatted("When", ":yyyy-MM-dd")}, StringComparison.Ordinal)",
+            $".Replace(\"{{at}}\", {Formatted("At", ":HH:mm:ss")}, StringComparison.Ordinal)",
+            $".Replace(\"{{moment}}\", {Formatted("Moment", ":O")}, StringComparison.Ordinal)",
+            $".Replace(\"{{id:guid}}\", {Formatted("Id", "")}, StringComparison.Ordinal)"));
+        Evaluated(symbols, "RouteFieldComments", inputs).ShouldBe(string.Join("\n",
+            "// Key, from the route parameter {key}: its binding takes any text, so the validator holds the rules of its format.",
+            "// When, from the route parameter {when}.",
+            "// At, from the route parameter {at}.",
+            "// Moment, from the route parameter {moment}.",
+            "// Id, from the route parameter {id:guid}."));
+        Evaluated(symbols, "RouteFieldBindings", inputs).ShouldBe("Key from {key}, When from {when}, At from {at}, Moment from {moment} and Id from {id:guid}");
+        Evaluated(symbols, "BodyFieldName", new Dictionary<string, string> { ["Parameters"] = "Id:Guid,Role:string", ["SliceRoute"] = "{id:guid}" }).ShouldBe("Role");
+        Evaluated(symbols, "RequireAuthorizationChain", new Dictionary<string, string> { ["Require"] = "AdminKey" }).ShouldBe("\n            .RequireAuthorization(\"AdminKey\")");
+        Evaluated(symbols, "RequireAuthorizationChain", new Dictionary<string, string> { ["Require"] = "" }).ShouldBe("");
+        symbols.GetProperty("FieldsIsList").GetProperty("value").GetString().ShouldBe("(ParametersIsList || (!ParametersIsNone && RouteHasParameters))");
+        symbols.GetProperty("ReadsRouteFields").GetProperty("value").GetString().ShouldBe("(FieldsIsList && HasRouteFields && !EndpointIsNone)");
+        actions.ShouldNotContain(action => action.GetProperty("id").GetString() == "refuseRouteThatHidesId");
+        var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "CommandName", "CommandName.cs"));
+        Regex.Matches(slice, @"\(RouteFieldParameters CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken\)").Count.ShouldBe(3);
+        Regex.Matches(slice, @"mediator\.Send\(command with \{ RouteFieldAssignments \}, cancellationToken\)").Count.ShouldBe(3);
+        Regex.Matches(slice, @"mediator\.Send\(new CommandNameCommand\(RouteFieldArguments\), cancellationToken\)").Count.ShouldBe(3);
+        Regex.Matches(slice, @"\.ProducesValidationProblem\(\)RequireAuthorizationChain;").Count.ShouldBe(6);
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"));
+        tests.ShouldContain("    private static string RouteOf(CommandNameCommand command) =>\n        Route\n            RouteFieldReplacements;\n");
+        tests.ShouldContain("        var command = new CommandNameCommand(RouteValuesAndBodyNulls);\n#endif\n");
+        tests.ShouldContain("#elif (ReadsRouteFields)\n        var response = await app.CreateClient().PostAsJsonAsync(RouteOf(command), command, TestContext.Current.CancellationToken);");
+    }
+
+    // PB-154: --result single with --parameters reads one DTO by the keys that its route names, such as a code, instead of its id: the
+    // validator, the filters of the route and their tests of --result filtered, and a 404 on a database of its own. A key that the
+    // route does not name is refused.
+    [Fact]
+    public void Query_item_template_reads_a_dto_by_the_keys_that_its_route_names()
+    {
+        var root = QueryTemplateRoot(FindRepositoryRoot());
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        var symbols = template.RootElement.GetProperty("symbols");
+        var actions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
+
+        symbols.GetProperty("ReadsByKey").GetProperty("value").GetString().ShouldBe("(ResultIsSingle && ParametersIsGiven)");
+        symbols.GetProperty("ReadsById").GetProperty("value").GetString().ShouldBe("(ResultIsSingle && !ParametersIsGiven)");
+        symbols.GetProperty("ResultTakesFilters").GetProperty("value").GetString()!.ShouldContain("ReadsByKey");
+        symbols.GetProperty("KeyOutsideRoute").GetProperty("value").GetString().ShouldBe("(ReadsByKey && FiltersAreGenerated && KindsHoldQueryString)");
+        symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("!KeyOutsideRoute");
+        Evaluated(symbols, "FilterKinds", new Dictionary<string, string> { ["Parameters"] = "Code:string", ["SliceRoute"] = "{code}" }).ShouldBe("S");
+        Evaluated(symbols, "FilterKinds", new Dictionary<string, string> { ["Parameters"] = "Code:string", ["SliceRoute"] = "codes" }).ShouldBe("Q");
+        var refusal = actions.Single(action => action.GetProperty("id").GetString() == "refuseKeyOutsideRoute");
+        refusal.GetProperty("condition").GetString().ShouldBe("(KeyOutsideRoute)");
+        refusal.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!
+            .ShouldStartWith("error: --result single reads one AggregateName by the keys of --parameters 'ParametersText', which --route '/slice-route' must name each between braces");
+        actions.Single(action => action.GetProperty("id").GetString() == "registerSlice").GetProperty("manualInstructions").EnumerateArray()
+            .Select(instruction => instruction.GetProperty("condition").GetString()).ShouldContain("(ResultIsSummary || ReadsByKey)");
+        var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "QueryName", "QueryName.cs"));
+        slice.ShouldContain("#elif (ReadsByKey)\n// Reads one AggregateName by the keys of its route: an unknown one is a null response, answered with 404.\nFilterComments\npublic sealed record QueryNameQuery(ParameterDeclarations) : IQuery<ResultDtoName?>;");
+        slice.ShouldContain("#elif (ResultIsSummary || ReadsByKey)\n        group.MapGet(\"/query-route\"");
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "QueryName", "QueryNameTests.cs"));
+        tests.ShouldContain("    public async Task Returns_404_for_unknown_keys()\n    {\n        await using var isolated = await database.CreateIsolatedAsync();");
     }
 
     // PB-104, PB-105: a route parameter that names a filter of --result filtered, whatever its case, its constraint or its optional mark,
@@ -1974,6 +2085,9 @@ public sealed class TemplatePackageTests
     {
         if (inputs.TryGetValue(symbol, out var input))
             return input;
+        // The name of the slice, which dotnet new gives every template: empty unless a test passes it.
+        if (symbol == "name")
+            return "";
         var definition = symbols.GetProperty(symbol);
         if (definition.GetProperty("type").GetString() != "generated")
             return "";
@@ -1989,6 +2103,7 @@ public sealed class TemplatePackageTests
                 : part.GetProperty("value").GetString())),
             "coalesce" => Source("sourceVariableName") is { Length: > 0 } value ? value : Source("fallbackVariableName"),
             "constant" => parameters.GetProperty("value").GetString()!,
+            "casing" => parameters.GetProperty("toLower").GetBoolean() ? Source("source").ToLowerInvariant() : Source("source").ToUpperInvariant(),
             var generator => throw new InvalidOperationException($"{symbol} uses the generator {generator}, which the tests do not evaluate."),
         };
     }
@@ -2000,8 +2115,8 @@ public sealed class TemplatePackageTests
         var slice = File.ReadAllText(
             Path.Combine(QueryTemplateRoot(FindRepositoryRoot()), "src", "MyApp", "Features", "ModuleName", "QueryName", "QueryName.cs"));
 
-        Regex.Matches(slice, @"db\.Set<AggregateName>\(\)\s+\.AsNoTracking\(\)").Count.ShouldBe(3);
-        Regex.Matches(slice, @"\.Select\(aggregate => new ResultDtoName\(").Count.ShouldBe(2);
+        Regex.Matches(slice, @"db\.Set<AggregateName>\(\)\s+\.AsNoTracking\(\)").Count.ShouldBe(4);
+        Regex.Matches(slice, @"\.Select\(aggregate => new ResultDtoName\(").Count.ShouldBe(3);
         Regex.Matches(slice, @"\.Select\(group => new ResultDtoName\(group\.Count\(\)\)\)").Count.ShouldBe(1);
         slice.ShouldNotContain("AsTracking()");
         slice.ShouldNotContain("SaveChanges");
@@ -2016,7 +2131,7 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(22);
+        refusals.Length.ShouldBe(23);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
@@ -2041,7 +2156,7 @@ public sealed class TemplatePackageTests
         foreach (var (symbol, value) in new[]
         {
             ("ResultIsSummary", "(Result == \"summary\")"),
-            ("ResultTakesFilters", "(ResultIsFiltered || ResultIsSummary || (ResultIsComputed && ParametersIsGiven))"),
+            ("ResultTakesFilters", "(ResultIsFiltered || ResultIsSummary || ReadsByKey || (ResultIsComputed && ParametersIsGiven))"),
             ("SummaryWithoutParameters", "(ResultIsSummary && !ParametersIsGiven)"),
             ("ParametersIsUnused", "(!ResultTakesFilters && ParametersIsGiven)"),
             ("ParametersIsMalformed", "(ResultTakesFilters && ParametersIsGiven && !ParametersIsWellFormed)"),
@@ -2055,7 +2170,7 @@ public sealed class TemplatePackageTests
             .ShouldStartWith("error: --result summary needs --parameters <Name>:<Type>[,<Name>:<Type>...]");
         var registration = postActions.Single(action => action.GetProperty("id").GetString() == "registerSlice")
             .GetProperty("manualInstructions").EnumerateArray()
-            .Single(instruction => instruction.GetProperty("condition").GetString() == "(ResultIsSummary)")
+            .Single(instruction => instruction.GetProperty("condition").GetString() == "(ResultIsSummary || ReadsByKey)")
             .GetProperty("text").GetString()!;
         registration.ShouldContain("using FluentValidation;\n");
         registration.ShouldContain("            .AddScoped<IRequestHandler<QueryNameQuery, ResultDtoName?>, QueryNameHandler>()\n"
@@ -2073,7 +2188,8 @@ public sealed class TemplatePackageTests
         slice.ShouldContain("            .GroupBy(aggregate => 1)\n            .Select(group => new ResultDtoName(group.Count()))\n            .SingleOrDefaultAsync(cancellationToken);\n");
         Regex.Matches(slice, @"async Task<Results<Ok<ResultDtoName>, NotFound>> \(\[AsParameters\] QueryNameQuery query, ").Count.ShouldBe(2);
         var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "QueryName", "QueryNameTests.cs"));
-        tests.ShouldContain("#elif (ResultTakesFilters)\n#if (ResultIsSummary)\n");
+        tests.ShouldContain("#elif (ResultTakesFilters)\n#if (ReadsByKey)\n");
+        tests.ShouldContain("#elif (ResultIsSummary)\n    // The values of the DTO count every AggregateName that the filters select");
         tests.ShouldContain("    public async Task Computes_its_dto_on_the_stored_aggregates_that_its_filters_select()\n    {\n"
             + "        await using var isolated = await database.CreateIsolatedAsync();\n        await StoreAggregateName(isolated);\n        await using var app = new AppFactory(isolated);\n");
         tests.ShouldContain("    public async Task Returns_404_when_its_filters_select_no_aggregate()\n    {\n"
@@ -4923,7 +5039,7 @@ public sealed class TemplatePackageTests
         // Every endpoint branch of an item template whose request has a validator, and those alone, chain ProducesValidationProblem().
         foreach (var (root, name, withValidator, withoutValidator) in new[]
             {
-                (CommandTemplateRoot(repository), "CommandName", 12, 2),
+                (CommandTemplateRoot(repository), "CommandName", 18, 2),
                 (QueryTemplateRoot(repository), "QueryName", 4, 4)
             })
         {
@@ -4932,7 +5048,7 @@ public sealed class TemplatePackageTests
             var branches = Regex.Split(endpoint, "\n#(?:if|elif|else)[^\n]*\n").Skip(1).Where(branch => branch.Contains("group.Map")).ToArray();
             branches.Count(branch => branch.Contains(".ProducesValidationProblem()")).ShouldBe(withValidator);
             branches.Count(branch => !branch.Contains(".ProducesValidationProblem()")).ShouldBe(withoutValidator);
-            Regex.Matches(slice, "\n            \\.ProducesValidationProblem\\(\\)[;\n]").Count.ShouldBe(withValidator);
+            Regex.Matches(slice, "\n            \\.ProducesValidationProblem\\(\\)(?:[;\n]|RequireAuthorizationChain;)").Count.ShouldBe(withValidator);
             endpoint.ShouldContain($"    // {name}Validator answers 400 before the handler, through the pipeline: ProducesValidationProblem() declares it in the OpenAPI");
             File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", name, $"{name}Tests.cs"))
                 .ShouldContain("problem.Errors.ShouldAllBe(error => error.Value.All(message => message.Contains($\"'{error.Key}'\")));");

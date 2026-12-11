@@ -40,7 +40,7 @@ public sealed class QueryNameTests(PostgresDatabase database)
             RouteFilterReplacements;
 #endif
 
-#if (ResultIsSingle)
+#if (ReadsById)
     [Fact]
     public async Task Reads_a_stored_aggregate_as_its_dto()
     {
@@ -89,7 +89,34 @@ public sealed class QueryNameTests(PostgresDatabase database)
     // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
 #endif
 #elif (ResultTakesFilters)
-#if (ResultIsSummary)
+#if (ReadsByKey)
+    [Fact]
+    public async Task Reads_a_stored_aggregate_by_its_keys_as_its_dto()
+    {
+        var id = await StoreAggregateName();
+        await using var app = new AppFactory(database);
+
+        var response = await app.CreateClient().GetAsync(RouteWith(), TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var dto = await response.Content.ReadFromJsonAsync<ResultDtoName>(TestContext.Current.CancellationToken);
+        dto.ShouldNotBeNull();
+        dto.Id.ShouldBe(id);
+        Assert.Fail("TODO(hardslice): store the AggregateName under the keys that RouteWith() puts in the route, then assert the values of ResultDtoName that the use case reads from it.");
+    }
+
+    // A database of its own holds no AggregateName: the keys name none, and the null response is answered with 404.
+    [Fact]
+    public async Task Returns_404_for_unknown_keys()
+    {
+        await using var isolated = await database.CreateIsolatedAsync();
+        await using var app = new AppFactory(isolated);
+
+        var response = await app.CreateClient().GetAsync(RouteWith(), TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+#elif (ResultIsSummary)
     // The values of the DTO count every AggregateName that the filters select: the test runs on a database of its own, which holds
     // the aggregates that it stores alone, while the other tests store theirs beside it in the shared one.
     [Fact]

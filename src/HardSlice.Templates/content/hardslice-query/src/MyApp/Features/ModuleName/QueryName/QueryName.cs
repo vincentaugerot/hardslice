@@ -19,9 +19,13 @@ using MyApp.Shared.Persistence;
 
 namespace MyApp.Features.ModuleName.QueryName;
 
-#if (ResultIsSingle)
+#if (ReadsById)
 // Reads one AggregateName by its identifier: an unknown one is a null response, answered with 404.
 public sealed record QueryNameQuery(Guid Id) : IQuery<ResultDtoName?>;
+#elif (ReadsByKey)
+// Reads one AggregateName by the keys of its route: an unknown one is a null response, answered with 404.
+FilterComments
+public sealed record QueryNameQuery(ParameterDeclarations) : IQuery<ResultDtoName?>;
 #elif (ResultIsFiltered)
 // Reads the AggregateName that its filters select. Add the other filters of the use case, each with its rule.
 FilterComments
@@ -106,6 +110,17 @@ internal sealed class QueryNameHandler : IRequestHandler<QueryNameQuery, ResultD
 // Reads a projection without tracking: a query never loads the aggregate, never saves, and runs outside any transaction.
 #endif
 #if (ResultIsComputed)
+#elif (ReadsByKey)
+// The keys name one AggregateName at most: a unique index of its mapping holds them, so that SingleOrDefaultAsync never finds two.
+internal sealed class QueryNameHandler(AppDbContext db) : IRequestHandler<QueryNameQuery, ResultDtoName?>
+{
+    public Task<ResultDtoName?> Handle(QueryNameQuery query, CancellationToken cancellationToken) =>
+        db.Set<AggregateName>()
+            .AsNoTracking()
+            // TODO(hardslice): keep the AggregateName that the keys of the query name, such as .Where(aggregate => aggregate.FirstFilterName == query.FirstFilterName), and give its mapping the unique index of those keys.
+            .Select(aggregate => new ResultDtoName(aggregate.Id.Value))
+            .SingleOrDefaultAsync(cancellationToken);
+}
 #elif (ResultIsSingle)
 internal sealed class QueryNameHandler(AppDbContext db) : IRequestHandler<QueryNameQuery, ResultDtoName?>
 {
@@ -168,11 +183,11 @@ internal static class QueryNameEndpoint
     // and an integration test asserts the 401.
 #endif
     public static void Map(RouteGroupBuilder group) =>
-#if (RequireIsGiven && ResultIsSingle)
+#if (RequireIsGiven && ReadsById)
         group.MapGet("/query-id-route", async Task<Results<Ok<ResultDtoName>, NotFound>> (Guid id, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(new QueryNameQuery(id), cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound())
             .RequireAuthorization(AuthorizationPolicyArgument);
-#elif (RequireIsGiven && ResultIsSummary)
+#elif (RequireIsGiven && (ResultIsSummary || ReadsByKey))
         group.MapGet("/query-route", async Task<Results<Ok<ResultDtoName>, NotFound>> ([AsParameters] QueryNameQuery query, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(query, cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound())
             .ProducesValidationProblem()
@@ -186,10 +201,10 @@ internal static class QueryNameEndpoint
         group.MapGet("/query-route", async (IMediator mediator, CancellationToken cancellationToken) =>
                 TypedResults.Ok(await mediator.Send(new QueryNameQuery(), cancellationToken)))
             .RequireAuthorization(AuthorizationPolicyArgument);
-#elif (ResultIsSingle)
+#elif (ReadsById)
         group.MapGet("/query-id-route", async Task<Results<Ok<ResultDtoName>, NotFound>> (Guid id, IMediator mediator, CancellationToken cancellationToken) =>
             await mediator.Send(new QueryNameQuery(id), cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound());
-#elif (ResultIsSummary)
+#elif (ResultIsSummary || ReadsByKey)
         group.MapGet("/query-route", async Task<Results<Ok<ResultDtoName>, NotFound>> ([AsParameters] QueryNameQuery query, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(query, cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound())
             .ProducesValidationProblem();
