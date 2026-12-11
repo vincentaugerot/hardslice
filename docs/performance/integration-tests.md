@@ -82,6 +82,10 @@ Chaque piste du ticket, dans l'ordre de ce que la mesure montre.
 
 La solution de mesure de ce rapport a aussi servi à mesurer le build qui suit chaque édition, `check --build`, avec et sans le document OpenAPI écrit au build, et le build des seuls projets touchés : le détail et les décisions sont dans [le rapport des analyseurs](analyzers.md), section « Build après édition ». Ce ticket n'ajoute aux tests d'intégration du template que `ApiDocumentEnvironmentTests`, deux cas sans base de données (moins d'une seconde), et ne change pas les tests des templates d'élément.
 
+## Revalidation sur Brenier (PB-164)
+
+Après PB-149 à PB-163, la vérification complète d'un clone de Brenier mis à niveau prend 376,6 s de CPU au lieu de 659,0 s, et la fin d'un tour qui a changé un module 150,2 s au lieu de 518,8 s : le détail est dans [la boucle de vérification](check-loop.md).
+
 ## Mesures brutes
 
 La solution de mesure, avant puis après, en alternance :
