@@ -6449,6 +6449,24 @@ CI verte sur le commit de version
 
 PB-166 est réservé : la mise à niveau de Brenier Demo Location vers `0.3.0-preview.7` par son propre agent, qui retire ses contournements, hors de cette file.
 
+### Arbitrage validé le 11/12/2026 : la limite de requêtes de l'API, avant l'étiquette de `0.3.0-preview.7`
+
+35. **Brenier 71, dans `0.3.0-preview.7` (PB-167).** L'entrée 71 de `brenier-demo-location/docs/hardslice-frictions.md`, écrite après l'arbitrage 34 : le limiteur global de `hardslice-api` compte chaque requête dans une fenêtre par adresse, les fichiers et les pages compris. En production, un rechargement du back office de Brenier en coûtait 31, et les six personnes d'une agence derrière la même box partageaient une fenêtre de 100 requêtes par minute. `UseRateLimiter` passait aussi avant l'authentification, et le limiteur ne pouvait pas lire la session.
+    - Option A : la proposition de Brenier, un préfixe des requêtes limitées, une fenêtre par utilisateur connecté à côté de celle d'une adresse, l'authentification avant le limiteur et le nom de la méthode qui le dit.
+    - Option B : A sans le préfixe, les fichiers servis avant le limiteur par `UseStaticFiles`. Une page servie par `MapFallbackToFile` et les fichiers de `MapStaticAssets` sont des endpoints, et resteraient comptés.
+    - Le mainteneur, le 11/12/2026 au soir : intégrer avant la préversion ce que l'agent recommandait, dont la 71. Décision : A. Le préfixe est un réglage de l'application, `RateLimiting:PathPrefix`, vide par défaut comme `routes.prefix`, que l'application ne lit pas à l'exécution. `PermitLimit` garde son sens, la limite d'une adresse, pour une solution sans authentification. Le compte de démonstration que Brenier partage par membre et par adresse reste propre à Brenier. L'étiquette `v0.3.0-preview.7` se pose sur le commit qui suit PB-167, et non plus sur `fa9217b`.
+
+### PB-167 : Limiter les requêtes de l'API, par utilisateur connecté ou par adresse
+
+Statut : fait le 11/12/2026, arbitrage 35. `RateLimitingServiceCollectionExtensions.cs` de `hardslice-api` : `AddRateLimitingOfTheApi` remplace `AddRateLimitingPerAddress`, ne compte que les requêtes sous `RateLimiting:PathPrefix` (toutes tant qu'il est vide, `StartsWithSegments`, `/apiary` hors de `/api`), dans une fenêtre par utilisateur connecté (`UserPermitLimit`, 300, la claim `NameIdentifier` ou le nom de l'identité) ou par adresse sans session (`PermitLimit`, 100, inchangé). Un préfixe qui ne commence pas par une barre ou qui finit par une barre, et une limite d'utilisateur non positive, arrêtent le démarrage. `Program.cs` marque la place de `app.UseAuthentication()` avant `app.UseRateLimiter()`, `appsettings.json` écrit les deux nouveaux réglages, `AppFactory` lève les deux limites. `RateLimitingTests` prouve le préfixe et la fenêtre d'un utilisateur, par un schéma du test qui lit l'utilisateur dans un en-tête, et les refus du démarrage : 11 cas verts sur Docker, dont 7 nouveaux, qui échouaient avant le changement (le préfixe et la limite d'utilisateur n'existaient pas). `HS015.md`, `add-slice`, `AGENTS.md`, `docs/deploying.md`, `docs/getting-started.md` et `CHANGELOG.md` le disent, et `TemplatePackageTests` vérifie leurs phrases. Ne rallonge pas la vérification d'une solution générée : deux tests d'intégration de plus, sur l'hôte de leur instance dérivée comme les autres tests du limiteur. Brenier : ferme l'entrée 71. Contournement à retirer à la mise à niveau (PB-166) : son partitionneur réécrit, gardé pour son compte de démonstration, et `UseSessions()` qui n'appelle plus l'authentification, `RateLimiting:PathPrefix` posé à `/api`. `dotnet build --no-restore` sans avertissement, `dotnet test --no-build` de `HardSlice.Analyzers.Tests` vert.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+CI de ci/pb-167, chaque groupe vert
+```
+
 ## 8. Incréments suivants
 
 | Incrément | Résultat produit | Contenu principal | Acceptation globale |
