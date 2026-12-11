@@ -16,6 +16,14 @@ using MyApp.Shared.Persistence;
 namespace MyApp.IntegrationTests;
 
 // One running instance of the application on the test database. Several factories on the same database act as several instances.
+// A factory on the shared database that changes nothing of the application, new AppFactory(database) used as is, runs on a host
+// that PostgresDatabase lends it: built and started once, then lent to one factory at a time, from its first request or use of
+// Services until it is disposed, so that a test does not pay for the start of the application. A host serves its tests one after
+// another as the application serves its clients: a test reads only the rows it created, and changes a service of the application,
+// such as with a fake, in an instance derived with WithWebHostBuilder. A factory that changes its host, with KeepHostedService,
+// KeepRateLimits, or WithWebHostBuilder before its own first use, and a factory on an isolated database, start a host of their own,
+// disposed with them, as does each instance derived with WithWebHostBuilder. ConfigureWebHost configures a host that may serve
+// other factories after this one: what it gives the host belongs to the host, such as the store below, never to this instance alone.
 // It runs in its own environment, IntegrationTests: the user secrets of the developer, which only Development loads, never reach a
 // test. It keeps what Development changes for the tests: every service registration is validated when the host starts, and a request
 // that cannot be read is thrown to the exception handlers. No hosted service that the application registers starts, those of its
@@ -37,16 +45,43 @@ namespace MyApp.IntegrationTests;
 // handler replaces the port of its effect with a fake that records its calls, sends the command, checks that nothing went out
 // before the publication, publishes, then checks the effect.
 // A store outside the database that the application registers in Shared/Persistence, such as a file or object store, gets a copy of
-// its own for each instance, given in ConfigureWebHost, such as a temporary folder by builder.UseSetting and deleted with the
-// factory: no test writes to the store of the developer, nor reads what another instance wrote.
+// its own for each host, given in ConfigureWebHost, such as a temporary folder created there, given by builder.UseSetting and
+// deleted when the host stops, by a service registered in ConfigureTestServices: no test writes to the store of the developer, and
+// each test writes and reads under names of its own, as in the database.
+// What the application makes slow on purpose in production, for its security, such as the hash of a password or the derivation of a
+// key, is set lower in the environment IntegrationTests, in ConfigureWebHost, such as the iterations of PasswordHasherOptions by
+// builder.ConfigureTestServices: never in the code of the application.
 public sealed class AppFactory : WebApplicationFactory<Program>
 {
     public const string TestEnvironment = "IntegrationTests";
 
+    // No host of the tests reloads its configuration files when they change: the watcher of each one would hold an inotify instance
+    // of the user on Linux for as long as the host lives, the whole run for a lent host, against a limit of 128 by default that every
+    // process of the user shares. WebApplication.CreateBuilder reads it from the environment, before the settings of ConfigureWebHost.
+    static AppFactory() => Environment.SetEnvironmentVariable("DOTNET_hostBuilder__reloadConfigOnChange", "false");
+
     private readonly string _connectionString;
 
+    // The hosts that this instance may borrow: those of the shared database, none on an isolated one.
+    private readonly AppFactoryHosts? _hosts;
+
+    // The host borrowed from _hosts, given back when this instance is disposed.
+    private IHost? _borrowedHost;
+
+    private bool _givenBack;
+
     // An instance on the database that the tests share.
-    public AppFactory(PostgresDatabase database) => _connectionString = database.ConnectionString;
+    public AppFactory(PostgresDatabase database)
+        : this(database, database.Hosts)
+    {
+    }
+
+    // An instance that borrows its host from <hosts>, for the tests of the hosts that AppFactory lends.
+    internal AppFactory(PostgresDatabase database, AppFactoryHosts hosts)
+    {
+        _connectionString = database.ConnectionString;
+        _hosts = hosts;
+    }
 
     // An instance on a database of one test alone, from database.CreateIsolatedAsync(), as the tests of a job over every row that
     // matches a rule start it. It behaves as one on the shared database.
@@ -80,9 +115,9 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         return this;
     }
 
-    private readonly CommitHolds _commitHolds = new();
-
-    private readonly OutboxMessagesOfTheInstance _outboxMessages = new();
+    // What this instance asked and wrote: the commands it holds and its outbox messages, on its host, borrowed or its own, and on
+    // the hosts of the instances derived from it.
+    private readonly AppFactoryInstance _instance = new();
 
     // Holds the next command TCommand that this instance runs, or an instance derived from it with WithWebHostBuilder: once its
     // handler has returned, before TransactionBehavior publishes its domain events, saves and commits, until the test calls
@@ -97,7 +132,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
             throw new InvalidOperationException(
                 $"HoldBeforeCommit: {Describe(typeof(TCommand))} is no ICommand<TResponse>. Only a command runs in a transaction that commits.");
 
-        return _commitHolds.Add(typeof(TCommand));
+        return _instance.CommitHolds.Add(typeof(TCommand));
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -112,26 +147,63 @@ public sealed class AppFactory : WebApplicationFactory<Program>
             if (!_keptRateLimits)
                 services.PostConfigure<RateLimitingOptions>(options => options.PermitLimit = int.MaxValue);
             services.AddSingleton<IStartupFilter, RemoteAddressStartupFilter>();
+            // The instance that the host serves, this one until the host is lent to another: the commands it holds and the ids of
+            // the outbox messages it writes, which PublishOutboxAsync publishes.
+            services.AddSingleton(new ServedInstance(_instance));
+            services.AddSingleton<IOutboxMonitor>(provider => provider.GetRequiredService<ServedInstance>());
+            services.AddSingleton<IStartupFilter, InstanceOfTheRequestStartupFilter>();
             // Registered after the behaviors of the application, so inside TransactionBehavior: between the handler and the commit.
-            services.AddSingleton(_commitHolds);
             services.AddScoped(typeof(IPipelineBehavior<,>), typeof(HoldBeforeCommitBehavior<,>));
-            // The ids of the outbox messages that this instance writes, which PublishOutboxAsync publishes.
-            services.AddSingleton(_outboxMessages);
-            services.AddSingleton<IOutboxMonitor>(_outboxMessages);
         });
+        _hosts?.Configure?.Invoke(builder);
+    }
+
+    // Each client names its instance, so that a request of a client of this instance, still running once its borrowed host is lent
+    // to another, holds nothing and writes no message of the other.
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.DefaultRequestHeaders.Add(InstanceHeader, _instance.Id.ToString());
     }
 
     public override async ValueTask DisposeAsync()
     {
-        _commitHolds.ReleaseAll();
-        await base.DisposeAsync();
+        _instance.CommitHolds.ReleaseAll();
+        if (_borrowedHost is null)
+        {
+            await base.DisposeAsync();
+            return;
+        }
+
+        // The host goes back to its hosts, which dispose of it: WebApplicationFactory would dispose of it with this instance.
+        if (_givenBack)
+            return;
+        _givenBack = true;
+        foreach (var derived in Factories)
+            await derived.DisposeAsync();
+        _borrowedHost.Services.GetRequiredService<ServedInstance>().Current = null;
+        _hosts!.GiveBack(_borrowedHost);
+        GC.SuppressFinalize(this);
+    }
+
+    // The host of this instance, borrowed from its hosts when it changes nothing of the application, or the host of an instance
+    // derived from it, which WebApplicationFactory asks here too: Factories lists them, so a host asked once one exists, or once
+    // this instance has its own, may be theirs and is never borrowed.
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        if (_hosts is null || _borrowedHost is not null || Factories.Count > 0 || _keptHostedServices.Count > 0 || _keptRateLimits)
+            return StartHost(builder);
+
+        _borrowedHost = _hosts.Lend(() => StartHost(builder));
+        _borrowedHost.Services.GetRequiredService<ServedInstance>().Current = _instance;
+        return _borrowedHost;
     }
 
     // As WebApplicationFactory builds and starts the host, then a line for each hosted service of the application that it did not
     // start: a test that waits for its work, or for the check of a setting it makes at start, reads why in the logs it captures.
     // The host starts on the thread of Program, which disposes it when its start fails: Start comes first, so that nothing reads
     // its services after that.
-    protected override IHost CreateHost(IHostBuilder builder)
+    private static IHost StartHost(IHostBuilder builder)
     {
         var host = builder.Build();
         host.Start();
@@ -175,6 +247,25 @@ public sealed class AppFactory : WebApplicationFactory<Program>
 
     // The header by which a client of CreateClientFrom names the remote address of its requests, which the test server leaves empty.
     internal const string RemoteAddressHeader = "X-AppFactory-Remote-Address";
+
+    // The header by which each client names the instance that created it.
+    private const string InstanceHeader = "X-AppFactory-Instance";
+
+    // First in the pipeline: the instance of the client that sends the request, the header removed, for the commands and the
+    // outbox messages of the request.
+    private sealed class InstanceOfTheRequestStartupFilter(ServedInstance served) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, nextMiddleware) =>
+            {
+                if (context.Request.Headers.Remove(InstanceHeader, out var instance))
+                    served.SetInstanceOfTheRequest(Guid.Parse(instance.ToString()));
+                return nextMiddleware(context);
+            });
+            next(app);
+        };
+    }
 
     // First in the pipeline, before the forwarded headers and the rate limiter: the remote address that the header names, as the
     // connection would give it, the header removed.
@@ -245,7 +336,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         }
     }
 
-    private sealed class CommitHolds
+    internal sealed class CommitHolds
     {
         private readonly List<CommitHold> _waiting = [];
         private readonly List<CommitHold> _all = [];
@@ -284,21 +375,126 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         }
     }
 
-    private sealed class HoldBeforeCommitBehavior<TCommand, TResponse>(CommitHolds holds) : IPipelineBehavior<TCommand, TResponse>
+    private sealed class HoldBeforeCommitBehavior<TCommand, TResponse>(ServedInstance served) : IPipelineBehavior<TCommand, TResponse>
         where TCommand : ICommand<TResponse>
     {
         public async Task<TResponse> Handle(TCommand command, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
         {
             var response = await next();
-            if (holds.Take(typeof(TCommand)) is { } hold)
+            if (served.Instance?.CommitHolds.Take(typeof(TCommand)) is { } hold)
                 await hold.HoldAsync(cancellationToken);
             return response;
         }
     }
 }
 
+// What an AppFactory and the instances derived from it asked and wrote.
+internal sealed class AppFactoryInstance
+{
+    public Guid Id { get; } = Guid.NewGuid();
+
+    public AppFactory.CommitHolds CommitHolds { get; } = new();
+
+    public OutboxMessagesOfTheInstance OutboxMessages { get; } = new();
+}
+
+// The instance that a host serves: the AppFactory that started it or borrowed it last, or none between two loans. A request names
+// the instance of its client, the code of a test runs for the instance whose host it uses.
+internal sealed class ServedInstance(AppFactoryInstance instance) : IOutboxMonitor
+{
+    // The instance of the client of the request in progress: null outside a request, none when its client is of another instance.
+    private static readonly AsyncLocal<RequestInstance?> OfTheRequest = new();
+
+    private volatile AppFactoryInstance? _current = instance;
+
+    public AppFactoryInstance? Current
+    {
+        get => _current;
+        set => _current = value;
+    }
+
+    public AppFactoryInstance? Instance => OfTheRequest.Value is { } request ? request.Instance : Current;
+
+    // Called first in the pipeline, in the flow of the request.
+    public void SetInstanceOfTheRequest(Guid id)
+    {
+        var current = Current;
+        OfTheRequest.Value = new RequestInstance(current?.Id == id ? current : null);
+    }
+
+    public void Written(IReadOnlyList<Guid> ids) => Instance?.OutboxMessages.Written(ids);
+
+    private sealed record RequestInstance(AppFactoryInstance? Instance);
+}
+
+// The hosts of the application that AppFactory lends to the factories that change nothing of it, one factory at a time, each
+// started once with the configuration <Configure> when none is free: those of the shared database, which PostgresDatabase holds and
+// disposes of at the end of the run.
+public sealed class AppFactoryHosts : IAsyncDisposable
+{
+    private readonly Stack<IHost> _free = new();
+    private readonly List<IHost> _all = [];
+    private bool _disposed;
+
+    // Hosts of the configuration <configure>, given to each host after that of AppFactory, for the tests of the loans.
+    internal AppFactoryHosts(Action<IWebHostBuilder>? configure = null) => Configure = configure;
+
+    internal Action<IWebHostBuilder>? Configure { get; }
+
+    // The hosts started so far.
+    internal int Count
+    {
+        get
+        {
+            lock (_free)
+                return _all.Count;
+        }
+    }
+
+    internal IHost Lend(Func<IHost> start)
+    {
+        lock (_free)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_free.TryPop(out var free))
+                return free;
+        }
+
+        var host = start();
+        lock (_free)
+            _all.Add(host);
+        return host;
+    }
+
+    internal void GiveBack(IHost host)
+    {
+        lock (_free)
+        {
+            if (!_disposed)
+                _free.Push(host);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        IHost[] hosts;
+        lock (_free)
+        {
+            _disposed = true;
+            hosts = [.. _all];
+            _free.Clear();
+        }
+
+        foreach (var host in hosts)
+        {
+            await host.StopAsync();
+            host.Dispose();
+        }
+    }
+}
+
 // The outbox messages written by the commands of an AppFactory and of the instances derived from it.
-internal sealed class OutboxMessagesOfTheInstance : IOutboxMonitor
+internal sealed class OutboxMessagesOfTheInstance
 {
     private readonly HashSet<Guid> _ids = [];
 
@@ -326,7 +522,7 @@ public static class AppFactoryOutbox
     // its delay, which a test on a FakeTimeProvider reaches by advancing it. Returns what became of each message.
     public static async Task<OutboxPublication> PublishOutboxAsync(this WebApplicationFactory<Program> app, CancellationToken cancellationToken = default)
     {
-        var ids = app.Services.GetRequiredService<OutboxMessagesOfTheInstance>().Ids;
+        var ids = app.Services.GetRequiredService<ServedInstance>().Instance?.OutboxMessages.Ids ?? [];
         var outcomes = await app.Services.GetRequiredService<OutboxProcessor>().PublishDueAsync(ids, cancellationToken);
         return new OutboxPublication(
             Of(OutboxOutcomeKind.Published),

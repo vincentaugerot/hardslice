@@ -28,6 +28,10 @@ public sealed class PostgresDatabase : IAsyncLifetime
 
     public string ConnectionString => _container.GetConnectionString();
 
+    // The hosts of the application that AppFactory lends to the tests on this database that change nothing of it, disposed of
+    // before the container.
+    internal AppFactoryHosts Hosts { get; } = new();
+
     public async ValueTask InitializeAsync()
     {
         await _container.StartAsync();
@@ -80,7 +84,11 @@ public sealed class PostgresDatabase : IAsyncLifetime
         await command.ExecuteNonQueryAsync();
     }
 
-    public ValueTask DisposeAsync() => _container.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await Hosts.DisposeAsync();
+        await _container.DisposeAsync();
+    }
 }
 
 // A database of one test, from PostgresDatabase.CreateIsolatedAsync(): migrated, with no row of the other tests. AppFactory takes it

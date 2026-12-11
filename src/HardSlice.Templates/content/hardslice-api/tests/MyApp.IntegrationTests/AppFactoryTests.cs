@@ -1,0 +1,161 @@
+using System.Collections.Concurrent;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using MyApp.IntegrationTests.Shared.Messaging;
+using MyApp.Shared.Messaging;
+using MyApp.Shared.Persistence;
+
+namespace MyApp.IntegrationTests;
+
+// The hosts that AppFactory lends to the factories that change nothing of the application, on hosts of these tests alone.
+public sealed class AppFactoryTests(PostgresDatabase database)
+{
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Lends_a_host_to_one_factory_at_a_time_and_lends_it_again_once_the_factory_is_disposed()
+    {
+        await using var hosts = new AppFactoryHosts();
+        IServiceProvider lent;
+
+        await using (var first = new AppFactory(database, hosts))
+        {
+            lent = first.Services;
+            await using var beside = new AppFactory(database, hosts);
+            beside.Services.ShouldNotBeSameAs(lent);
+        }
+
+        await using var next = new AppFactory(database, hosts);
+        next.Services.ShouldBeSameAs(lent);
+        hosts.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Starts_a_host_of_its_own_for_a_factory_that_changes_it_and_for_each_instance_derived_from_a_factory()
+    {
+        await using var hosts = new AppFactoryHosts();
+        IServiceProvider lent;
+        await using (var first = new AppFactory(database, hosts))
+            lent = first.Services;
+
+        await using (var app = new AppFactory(database, hosts).KeepRateLimits())
+            app.Services.ShouldNotBeSameAs(lent);
+        await using (var app = new AppFactory(database, hosts).KeepHostedService<OutboxPublisher>())
+            app.Services.ShouldNotBeSameAs(lent);
+        await using (var app = new AppFactory(database, hosts))
+        {
+            using var derived = app.WithWebHostBuilder(_ => { });
+            derived.Services.ShouldNotBeSameAs(lent);
+            app.Services.ShouldNotBeSameAs(lent, "A factory used after an instance derived from it never borrows a host.");
+        }
+
+        await using (var app = new AppFactory(database, hosts))
+        {
+            app.Services.ShouldBeSameAs(lent);
+            using var derived = app.WithWebHostBuilder(_ => { });
+            derived.Services.ShouldNotBeSameAs(lent);
+        }
+
+        hosts.Count.ShouldBe(1);
+    }
+
+    // A host lent for the whole run watches no configuration file: each watcher would hold an inotify instance of the user on Linux,
+    // whose limit the other processes of the machine share.
+    [Fact]
+    public async Task Watches_no_configuration_file_of_its_hosts()
+    {
+        await using var app = new AppFactory(database);
+        using var derived = app.WithWebHostBuilder(_ => { });
+
+        foreach (var services in new[] { app.Services, derived.Services })
+        {
+            var files = ((IConfigurationRoot)services.GetRequiredService<IConfiguration>()).Providers.OfType<FileConfigurationProvider>().ToList();
+            files.ShouldNotBeEmpty();
+            files.ShouldAllBe(file => !file.Source.ReloadOnChange);
+        }
+    }
+
+    // Factories in parallel, each on a host that another one used before it: each publishes only the outbox messages that its own
+    // requests and commands wrote, and holds only the commands that it asked to hold. Each one leaves behind a message it never
+    // publishes, a hold it never uses and a request held before its commit, released when it is disposed and finished on a host
+    // that another factory already borrowed.
+    [Fact]
+    public async Task Publishes_and_holds_only_what_its_own_factory_wrote_or_asked_on_hosts_lent_in_turn()
+    {
+        const int Workers = 4;
+        await OutboxProbeTable.CreateAsync(database.ConnectionString, Token);
+        var script = new OutboxScript(database.ConnectionString);
+        await using var hosts = new AppFactoryHosts(builder => builder.ConfigureTestServices(services => services
+            .ConfigureDbContext<AppDbContext>(options => options.ReplaceService<IModelCustomizer, OutboxProbeModelCustomizer>())
+            .AddSingleton(script)
+            .AddScoped<IRequestHandler<TouchOutboxProbe, bool>, TouchOutboxProbeHandler>()
+            .AddAfterCommitHandler<OutboxProbeTouched, OtherOutboxHandler>(OtherOutboxHandler.Name)
+            .AddSingleton<IStartupFilter, TouchProbeEndpoint>()));
+        var stragglers = new ConcurrentBag<Task<HttpResponseMessage>>();
+
+        await Parallel.ForEachAsync(Enumerable.Range(0, Workers * 4), new ParallelOptions { MaxDegreeOfParallelism = Workers, CancellationToken = Token },
+            async (_, cancellationToken) =>
+            {
+                var probe = Guid.NewGuid();
+                await using var app = new AppFactory(database, hosts);
+                var client = app.CreateClient();
+
+                (await client.PostAsync($"{TouchProbeEndpoint.Route}/{probe}?create=true", null, cancellationToken)).EnsureSuccessStatusCode();
+                using (var hold = app.HoldBeforeCommit<TouchOutboxProbe>())
+                {
+                    var held = SendInScopeAsync(app.Services, new TouchOutboxProbe(probe, Create: false));
+                    await hold.WaitUntilHeldAsync(cancellationToken);
+
+                    var published = (await app.PublishOutboxAsync(cancellationToken)).Published.ShouldHaveSingleItem();
+
+                    script.Calls.Single(call => call.Delivery.Key == published.Id).ProbeId.ShouldBe(probe);
+                    hold.Release();
+                    await held;
+                }
+
+                using var straggling = app.HoldBeforeCommit<TouchOutboxProbe>();
+                stragglers.Add(client.PostAsync($"{TouchProbeEndpoint.Route}/{probe}", null, cancellationToken));
+                await straggling.WaitUntilHeldAsync(cancellationToken);
+                using var unused = app.HoldBeforeCommit<TouchOutboxProbe>();
+            });
+
+        foreach (var straggler in stragglers)
+            (await straggler).EnsureSuccessStatusCode();
+        hosts.Count.ShouldBeLessThanOrEqualTo(Workers);
+    }
+
+    private static async Task SendInScopeAsync(IServiceProvider services, ICommand<bool> command)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IMediator>().Send(command, Token);
+    }
+
+    // POST /tests/touch-probe/{id}, ?create=true to create the probe: sends TouchOutboxProbe in the request, as an endpoint would.
+    private sealed class TouchProbeEndpoint : IStartupFilter
+    {
+        public const string Route = "/tests/touch-probe";
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, nextMiddleware) =>
+            {
+                if (!context.Request.Path.StartsWithSegments(Route, out var rest))
+                {
+                    await nextMiddleware(context);
+                    return;
+                }
+
+                var command = new TouchOutboxProbe(Guid.Parse(rest.Value!.TrimStart('/')), Create: context.Request.Query.ContainsKey("create"));
+                await context.RequestServices.GetRequiredService<IMediator>().Send(command, context.RequestAborted);
+                context.Response.StatusCode = StatusCodes.Status204NoContent;
+            });
+            next(app);
+        };
+    }
+}

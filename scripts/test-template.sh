@@ -2692,7 +2692,7 @@ probe_integration_isolation() {
   local project="src/$app_name/$app_name.csproj" service_file="$app_src/Shared/Behaviors/ProbeHostedService.cs"
   local test_file="$app/tests/$app_name.IntegrationTests/ProbeIsolationTests.cs" starts_file="$app/tests/$app_name.IntegrationTests/bin/Debug/net10.0/probe-hosted-service.log"
   local user_secrets_id known test_output
-  echo "==> Checking that $app_name has its own UserSecretsId and that its integration tests read no user secret and start no hosted service of the application, each one logged"
+  echo "==> Checking that $app_name has its own UserSecretsId and that its integration tests read no user secret and start no hosted service of the application, each one logged, on hosts lent to one factory at a time"
   user_secrets_id="$(sed -n 's|.*<UserSecretsId>\(.*\)</UserSecretsId>.*|\1|p' "$app/$project")"
   if [[ ! "$user_secrets_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
     grep -rIlF --exclude-dir=bin --exclude-dir=obj -- "$user_secrets_id" "$app" | grep -vFx -e "$app/$project" -e "$app/.hardslice/generation/$project"; then
@@ -2806,6 +2806,30 @@ public sealed class ProbeIsolationTests(PostgresDatabase database)
         }
     }
 }
+
+// PB-149: alone in its collection, which runs once the others are done, so that no other test borrows a host meanwhile.
+[Collection(nameof(ProbeLentHosts))]
+public sealed class ProbeLentHosts(PostgresDatabase database)
+{
+    [Fact]
+    public async Task Lends_the_host_of_a_disposed_factory_to_the_next_one_and_never_to_two_at_once()
+    {
+        IServiceProvider lent;
+        await using (var first = new AppFactory(database))
+        {
+            lent = first.Services;
+            await using var beside = new AppFactory(database);
+            beside.Services.ShouldNotBeSameAs(lent);
+        }
+
+        await using var next = new AppFactory(database);
+        next.Services.ShouldBeSameAs(lent);
+        next.Services.GetServices<IHostedService>().OfType<ProbeHostedService>().ShouldBeEmpty();
+    }
+}
+
+[CollectionDefinition(nameof(ProbeLentHosts), DisableParallelization = true)]
+public sealed class ProbeLentHostsCollection;
 CODE
   rm -f "$starts_file"
   test_output="$(
@@ -2822,7 +2846,7 @@ CODE
     echo "error: the hosted service of $app_name started $(grep -c '^started$' "$starts_file" 2>/dev/null || echo 0) times in its integration tests, instead of once, in the test that keeps it." >&2
     exit 1
   fi
-  echo "    ProbeHostedService started once, in the test that keeps it, its removal logged in the other one, and no test read Probe:Secret"
+  echo "    ProbeHostedService started once, in the test that keeps it, its removal logged in the other one, no test read Probe:Secret, and the host of a disposed factory went to the next one"
   rm "$service_file" "$test_file" "$starts_file"
   mv "$work/Program-isolation.backup" "$app_src/Program.cs"
   (cd "$app" && dotnet user-secrets clear --project "src/$app_name")

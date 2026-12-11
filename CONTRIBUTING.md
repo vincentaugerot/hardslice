@@ -14,6 +14,7 @@ scripts/test-template.sh
 scripts/demo-agent-fix.sh verify-reference "$(mktemp -d)"
 scripts/demo-add-feature.sh verify-recorded "$(mktemp -d)"
 scripts/measure-analyzers.sh
+scripts/measure-integration-tests.sh
 ```
 
 - `dotnet test` runs the analyzer tests, the tool tests and the tests of the template content, integration tests included: it needs a container runtime.
@@ -32,6 +33,7 @@ scripts/measure-analyzers.sh
 - `scripts/generated-workflow.sh lint|run` validates the workflow of a generated solution with actionlint, or runs the run steps of one of its jobs, in containers pinned by digest.
 - `scripts/demo-agent-fix.sh` and `scripts/demo-add-feature.sh` prepare and verify the [demonstrations](demos/README.md): `prepare` gives an agent a solution to work on, `verify` accepts its work only if the trusted check passes without any protected file, suppression or weakened test changed, and `verify-reference` and `verify-recorded` replay the reference fixes and the recorded runs.
 - `scripts/measure-analyzers.sh` measures the build time of a large generated application with and without the analyzers, and the checks of the hooks, then records the measurement in [the performance report](docs/performance/analyzers.md).
+- `scripts/measure-integration-tests.sh` measures the integration tests of a generated application grown by the item templates to the size of a real one, or of the solutions given with `--solution`, alternately, such as a clone of an application upgraded to a local build: their wall and CPU time and the time of each case. [The report of the integration tests](docs/performance/integration-tests.md) holds its measurements.
 
 CI runs on every push to `main`, to a branch `ci/<name>` and on every pull request, each job on a fresh runner from a fresh checkout, without cache: build and tests, template, demonstration, and generated workflow. The template runs as one job per group of `scripts/test-template.sh`, in parallel. To verify a change on every group before it reaches `main`, push it to a branch `ci/<ticket>`, such as `ci/pb-089`, and wait for its CI: that is faster than the full scenario on a workstation. Push the work and the status commits of a ticket at once, for a single CI. In a series of queued tickets, each ticket runs its local checks (`dotnet build --no-restore`, `dotnet test --no-build` and the `--only` groups of its area), commits on `main` locally with its ticket at the end of the message, then pushes all its commits at once with `git push origin HEAD:ci/<ticket>`, without waiting for the CI or pushing `main`. The last task of the series reads the CI of each `ci/` branch in order, fixes the first red one, then checks the CI of its own branch, which holds the whole series, and pushes `main`. A fifth job, performance, measures the analyzers on every push to `main` and on the pull requests that change the analyzers, the template, the tool or the measurement. [Releasing](docs/releasing.md) describes the release workflow.
 

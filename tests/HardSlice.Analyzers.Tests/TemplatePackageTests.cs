@@ -1186,13 +1186,55 @@ public sealed class TemplatePackageTests
         appFactory.ShouldContain("public void Release() => _released.TrySetResult();");
         // Added after the behaviors of the application, so the innermost one: the mediator runs the first registered outermost.
         appFactory.ShouldContain("services.AddScoped(typeof(IPipelineBehavior<,>), typeof(HoldBeforeCommitBehavior<,>));");
-        appFactory.ShouldContain("_commitHolds.ReleaseAll();");
+        appFactory.ShouldContain("_instance.CommitHolds.ReleaseAll();");
         appFactory.ShouldNotContain("#if");
         addSlice.ShouldContain("`using var hold = app.HoldBeforeCommit<<Slice>Command>();` on its `AppFactory`");
         addSlice.ShouldContain("An aggregate that a command leaves unchanged writes nothing and meets no token: the second command must change it");
         tests.ShouldNotContain("#if");
         tests.ShouldContain("public async Task Commits_a_second_change_of_the_same_row_and_answers_a_conflict_to_the_held_one_released_after_it()");
         tests.ShouldContain("public async Task Never_holds_a_command_of_another_type()");
+    }
+
+    // PB-149: a factory on the shared database that changes nothing of the application borrows a host that PostgresDatabase lends,
+    // one factory at a time, and gives it back when it is disposed. A factory that changes its host, on an isolated database or
+    // used after an instance derived from it, starts its own. The holds and the outbox messages are those of the instance that
+    // the host serves, or of the client that sends the request. No host watches its configuration files. AppFactory and add-module
+    // say that what production makes slow for its security is set lower under test, never in the code of the application.
+    [Fact]
+    public void AppFactory_lends_a_host_to_the_factories_that_change_nothing_of_it_and_lowers_under_test_what_production_makes_slow()
+    {
+        var template = TemplateRoot(FindRepositoryRoot());
+        var integrationTests = Path.Combine(template, "tests", "MyApp.IntegrationTests");
+        var appFactory = File.ReadAllText(Path.Combine(integrationTests, "AppFactory.cs"));
+        var database = File.ReadAllText(Path.Combine(integrationTests, "PostgresDatabase.cs"));
+        var tests = File.ReadAllText(Path.Combine(integrationTests, "AppFactoryTests.cs"));
+        var addModule = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-module", "SKILL.md"));
+
+        appFactory.ShouldContain("public AppFactory(PostgresDatabase database)\n        : this(database, database.Hosts)");
+        appFactory.ShouldContain("if (_hosts is null || _borrowedHost is not null || Factories.Count > 0 || _keptHostedServices.Count > 0 || _keptRateLimits)\n"
+            + "            return StartHost(builder);");
+        appFactory.ShouldContain("_hosts!.GiveBack(_borrowedHost);");
+        // A lent host lives for the whole run: its configuration files would each hold an inotify instance of the user.
+        appFactory.ShouldContain("static AppFactory() => Environment.SetEnvironmentVariable(\"DOTNET_hostBuilder__reloadConfigOnChange\", \"false\");");
+        appFactory.ShouldContain("client.DefaultRequestHeaders.Add(InstanceHeader, _instance.Id.ToString());");
+        appFactory.ShouldContain("if (served.Instance?.CommitHolds.Take(typeof(TCommand)) is { } hold)");
+        appFactory.ShouldContain("var ids = app.Services.GetRequiredService<ServedInstance>().Instance?.OutboxMessages.Ids ?? [];");
+        appFactory.ShouldContain("// What the application makes slow on purpose in production, for its security, such as the hash of a password or the derivation of a\n"
+            + "// key, is set lower in the environment IntegrationTests");
+        appFactory.ShouldNotContain("#if");
+        database.ShouldContain("internal AppFactoryHosts Hosts { get; } = new();");
+        database.ShouldContain("await Hosts.DisposeAsync();\n        await _container.DisposeAsync();");
+        tests.ShouldNotContain("#if");
+        tests.ShouldContain("public async Task Lends_a_host_to_one_factory_at_a_time_and_lends_it_again_once_the_factory_is_disposed()");
+        tests.ShouldContain("public async Task Starts_a_host_of_its_own_for_a_factory_that_changes_it_and_for_each_instance_derived_from_a_factory()");
+        tests.ShouldContain("public async Task Publishes_and_holds_only_what_its_own_factory_wrote_or_asked_on_hosts_lent_in_turn()");
+        tests.ShouldContain("public async Task Watches_no_configuration_file_of_its_hosts()");
+        // AppFactoryTests and the tests of the outbox create the table of the probes at the same time, one creation at a time.
+        tests.ShouldContain("await OutboxProbeTable.CreateAsync(database.ConnectionString, Token);");
+        File.ReadAllText(Path.Combine(integrationTests, "Shared", "Messaging", "OutboxProbes.cs")).ShouldContain("await Creating.WaitAsync(cancellationToken);");
+        addModule.ShouldContain("\n## Integration tests of a module\n");
+        addModule.ShouldContain("`services.Configure<PasswordHasherOptions>(options => options.IterationCount = 1)`");
+        addModule.ShouldContain("never in the code of the application nor in its settings, which production reads");
     }
 
     // PB-081: add-slice says how to protect an endpoint, where the scheme and the policy go, and how its tests authenticate.
@@ -3926,7 +3968,7 @@ public sealed class TemplatePackageTests
             + "modules use, such as a file or object store, with their options and their registration.");
         hs017.ShouldContain("`Persistence` for the database and the stores outside it");
         appFactory.ShouldContain("// A store outside the database that the application registers in Shared/Persistence, such as a file or object store, gets a copy of\n"
-            + "// its own for each instance");
+            + "// its own for each host");
 
         var hardsliceJson = File.ReadAllText(Path.Combine(templateRoot, "hardslice.json"));
         hardsliceJson.ShouldContain("\"allowedFolders\": [\"Messaging\", \"Persistence\", \"Behaviors\", \"Http\"]",

@@ -121,6 +121,30 @@ internal sealed class FailingOutboxProbeReaction(OutboxScript script) : IDomainE
 public sealed record OutboxCall(string Handler, Guid ProbeId, OutboxDelivery Delivery, bool ProbeCommitted);
 
 // What the after-commit handlers of the tests do, and what they recorded.
+// The table of OutboxProbe, created by each test that registers the probes: one creation at a time in the run, since two at once
+// on a database would both insert its type in the catalog of PostgreSQL, which refuses the second even with IF NOT EXISTS.
+public static class OutboxProbeTable
+{
+    private static readonly SemaphoreSlim Creating = new(1, 1);
+
+    public static async Task CreateAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        await Creating.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = new NpgsqlCommand(
+                "CREATE TABLE IF NOT EXISTS outbox_probes (\"Id\" uuid PRIMARY KEY, \"Note\" text NOT NULL)", connection);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        finally
+        {
+            Creating.Release();
+        }
+    }
+}
+
 public sealed class OutboxScript(string connectionString)
 {
     public ConcurrentQueue<OutboxCall> Calls { get; } = new();

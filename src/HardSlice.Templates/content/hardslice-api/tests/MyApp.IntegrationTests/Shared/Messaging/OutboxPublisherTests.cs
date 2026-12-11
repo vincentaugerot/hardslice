@@ -352,7 +352,7 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
         await ExecuteAsync(
             "INSERT INTO outbox_messages (id, event_name, handler_name, payload, written_at, attempts, next_attempt_at) "
             + $"VALUES ('{id}', '{eventName}', '{handlerName}', '{payload}'::jsonb, now(), 0, now())");
-        app.Services.GetRequiredService<OutboxMessagesOfTheInstance>().Written([id]);
+        app.Services.GetRequiredService<ServedInstance>().Written([id]);
 
         var failed = (await app.PublishOutboxAsync(Token)).Failed.ShouldHaveSingleItem();
 
@@ -442,6 +442,18 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
         (await db.Set<OutboxMessage>().Select(message => message.FailedAt != null).ToListAsync(Token)).ShouldBe([true]);
     }
 
+    // The tests of the outbox and AppFactoryTests run at the same time, each creating the table of the probes on the shared database.
+    [Fact]
+    public async Task Creates_the_table_of_the_probes_from_tests_that_create_it_at_once()
+    {
+        await using var isolated = await database.CreateIsolatedAsync();
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => OutboxProbeTable.CreateAsync(isolated.ConnectionString, Token)));
+
+        await using var db = isolated.CreateDbContext();
+        (await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM outbox_probes").SingleAsync(Token)).ShouldBe(0);
+    }
+
     // An instance of the application with the probes of the tests, and the handlers that the test registers, on the shared database
     // or on isolated, with the logs, the clock and the configuration of the test.
     private async Task<OutboxTest> AppAsync(
@@ -452,7 +464,7 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
         IsolatedDatabase? isolated = null)
     {
         var connectionString = isolated?.ConnectionString ?? database.ConnectionString;
-        await ExecuteAsync("CREATE TABLE IF NOT EXISTS outbox_probes (\"Id\" uuid PRIMARY KEY, \"Note\" text NOT NULL)", connectionString);
+        await OutboxProbeTable.CreateAsync(connectionString, Token);
         var script = new OutboxScript(connectionString);
         var factory = isolated is null ? new AppFactory(database) : new AppFactory(isolated);
         var app = factory.WithWebHostBuilder(builder =>

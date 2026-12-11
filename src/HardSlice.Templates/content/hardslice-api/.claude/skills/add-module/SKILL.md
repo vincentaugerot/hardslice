@@ -54,7 +54,7 @@ The factory runs once every module is registered, so the order of the lines of `
 
 Several modules that translate files of the same store, such as the reference data of a catalog, share one reader of those files, which gathers every error with its file and its JSON path. It belongs to the public contract of the module that owns the store, next to the store, such as a `ReferenceReader` beside `ReferenceCatalog` in the contract of `Sources`: never in the module that read the files first, whose other types HS012 forbids to the others, nor in a copy per module, which would drift. Each module keeps the translation of its own files into its domain.
 
-Under test, each `AppFactory` builds these services when it starts, from the stores that its test registers. A test that replaces a store with `WithWebHostBuilder` and `ConfigureTestServices`, such as a small catalog, rebuilds every service built at start from it, in its module and in the others: give that store data that every one of their factories accepts, or register those services too, built from it, otherwise every request of the test fails at `CreateClient()`. The test of data that a factory refuses reads its exception, with its message, through `app.StartFailure<TException>()`:
+Under test, each host of `AppFactory` builds these services when it starts, from the stores that its test registers: a host that changes nothing of the application builds them once, then serves test after test. A test that replaces a store with `WithWebHostBuilder` and `ConfigureTestServices`, such as a small catalog, rebuilds every service built at start from it, in its module and in the others: give that store data that every one of their factories accepts, or register those services too, built from it, otherwise every request of the test fails at `CreateClient()`. The test of data that a factory refuses reads its exception, with its message, through `app.StartFailure<TException>()`:
 
 ```csharp
 using var app = new AppFactory(database).WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
@@ -62,6 +62,12 @@ using var app = new AppFactory(database).WithWebHostBuilder(builder => builder.C
 
 app.StartFailure<ReferenceDataException>().Message.ShouldBe("data/2026/rates.json: $.rate is missing.");
 ```
+
+## Integration tests of a module
+
+`new AppFactory(database)`, used as is, runs on a host that the tests share in turn, started once: a test of the module creates its own rows, reads only those, and replaces a service of the module, such as a fake of an external effect, in an instance derived with `WithWebHostBuilder`, which starts a host of its own. A store of the module outside the database, such as a folder of files, is given per host in `ConfigureWebHost` of `AppFactory`, as its comment says, and each test writes there under names of its own.
+
+What the module makes slow on purpose in production, for its security, such as the hash of a password by ASP.NET Core Identity or the derivation of a key, is set lower for the integration tests in `ConfigureWebHost` of `AppFactory`, for the environment `IntegrationTests` alone, such as `services.Configure<PasswordHasherOptions>(options => options.IterationCount = 1)` in its `ConfigureTestServices`: never in the code of the application nor in its settings, which production reads. A test of that cost itself, such as the format of a stored hash, reads it from the options of its instance.
 
 ## Never
 
