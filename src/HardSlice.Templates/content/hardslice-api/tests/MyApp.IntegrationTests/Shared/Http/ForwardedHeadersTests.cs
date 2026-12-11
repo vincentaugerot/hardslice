@@ -5,7 +5,7 @@ using MyApp.Shared.Http;
 
 namespace MyApp.IntegrationTests.Shared.Http;
 
-// The address of the client, which the limit of requests by address reads, comes from X-Forwarded-For only when the connection comes
+// The address of the client, which the limit of requests of the API reads, comes from X-Forwarded-For only when the connection comes
 // from a proxy that the configuration names. The limit of one request by address shows which address the application read.
 public sealed class ForwardedHeadersTests(PostgresDatabase database)
 {

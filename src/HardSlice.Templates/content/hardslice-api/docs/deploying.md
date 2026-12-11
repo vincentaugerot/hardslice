@@ -20,8 +20,8 @@ curl http://127.0.0.1:8080/health
 |---|---|
 | `PORT` | The port on which the API listens, 8080 without it. |
 | `ConnectionStrings__Database` | The connection string of the database of production: a secret of the host, never in the repository. |
-| `ForwardedHeaders__KnownProxies__0` or `ForwardedHeaders__KnownNetworks__0` | The proxy in front of the API, or the network of the platform in CIDR, from which the API reads the address of the client in `X-Forwarded-For`. Without one, every client shares the window of the proxy in the limit of requests by address (`docs/rules/HS015.md`). |
-| `RateLimiting__PermitLimit`, `RateLimiting__WindowSeconds` | The limit of requests by address, 100 per 60 seconds in `src/MyApp/appsettings.json`. |
+| `ForwardedHeaders__KnownProxies__0` or `ForwardedHeaders__KnownNetworks__0` | The proxy in front of the API, or the network of the platform in CIDR, from which the API reads the address of the client in `X-Forwarded-For`. Without one, every client without a session shares the window of the proxy in the limit of requests (`docs/rules/HS015.md`). |
+| `RateLimiting__PermitLimit`, `RateLimiting__UserPermitLimit`, `RateLimiting__WindowSeconds`, `RateLimiting__PathPrefix` | The limit of requests of the API, 100 per address without a session and 300 per signed-in user, per 60 seconds, on every request, in `src/MyApp/appsettings.json`. `PathPrefix`, such as `/api`, limits only the requests under it, for an application that serves its pages beside its API. |
 
 ## The logs
 
@@ -29,7 +29,7 @@ The container writes its logs to the console, for the host to collect. The level
 
 ## The health check
 
-`GET /health` answers 200 and `Healthy` once the application has started. Give it to the host as the health check of a deployment, which routes the traffic to a new version only once it answers. It never reads the database: a database out of reach leaves the API up, instead of a host that restarts it for a fault that a restart does not fix. It is open to every caller, a `FallbackPolicy` included, limited by address as every request, and left out of the description of the API. A dependency without which the API serves nothing is checked by `AddHealthChecks()` in `src/MyApp/Shared/Http/ApiHealthCheckServiceCollectionExtensions.cs`, with the reason written here. The outbox has a health check of its own, `GET /health/outbox`, which `/health` leaves out: see [The outbox](#the-outbox).
+`GET /health` answers 200 and `Healthy` once the application has started. Give it to the host as the health check of a deployment, which routes the traffic to a new version only once it answers. It never reads the database: a database out of reach leaves the API up, instead of a host that restarts it for a fault that a restart does not fix. It is open to every caller, a `FallbackPolicy` included, limited as every request of the API, and left out of the description of the API. A dependency without which the API serves nothing is checked by `AddHealthChecks()` in `src/MyApp/Shared/Http/ApiHealthCheckServiceCollectionExtensions.cs`, with the reason written here. The outbox has a health check of its own, `GET /health/outbox`, which `/health` leaves out: see [The outbox](#the-outbox).
 
 ## The migrations of production
 

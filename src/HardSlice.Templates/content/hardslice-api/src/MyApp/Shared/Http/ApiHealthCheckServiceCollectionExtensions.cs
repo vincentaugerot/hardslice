@@ -24,7 +24,7 @@ public static class ApiHealthCheckServiceCollectionExtensions
         return services;
     }
 
-    // Open to every caller, under a FallbackPolicy too, and limited by address as every request of the API. Left out of the OpenAPI
+    // Open to every caller, under a FallbackPolicy too, and limited as every request of the API. Left out of the OpenAPI
     // document, which describes what the clients of the API call.
     public static IEndpointConventionBuilder MapHealthCheckOfTheApi(this IEndpointRouteBuilder endpoints)
     {

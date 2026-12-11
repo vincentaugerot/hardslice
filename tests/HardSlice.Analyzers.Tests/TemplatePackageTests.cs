@@ -5574,10 +5574,12 @@ public sealed class TemplatePackageTests
             section.ShouldContain(expected);
     }
 
-    // PB-129: the generated API limits the requests by address on the whole API, the counterpart of the FallbackPolicy, reads the
-    // address of a client behind a proxy from the forwarded headers of the proxies that the configuration names only, in that order in
-    // Program.cs, and marks the place of CORS without generating a policy. AppFactory lifts the limits, keeps them for a test and gives a
-    // request its remote address. HS015.md, add-slice, AGENTS.md and the getting started say where each goes.
+    // PB-129: the generated API limits the requests of the API, the counterpart of the FallbackPolicy, reads the address of a client
+    // behind a proxy from the forwarded headers of the proxies that the configuration names only, in that order in Program.cs, and marks
+    // the place of CORS without generating a policy. AppFactory lifts the limits, keeps them for a test and gives a request its remote
+    // address. HS015.md, add-slice, AGENTS.md and the getting started say where each goes. PB-167: the limit counts the requests under
+    // RateLimiting:PathPrefix only, per signed-in user beside the window of an address, and marks the place of the authentication before
+    // the rate limiter.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -5596,9 +5598,10 @@ public sealed class TemplatePackageTests
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(template, "AGENTS.md")), noSample);
         using var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(template, "src", "MyApp", "appsettings.json")));
 
-        program.ShouldContain("builder.Services.AddRateLimitingPerAddress();");
+        program.ShouldContain("builder.Services.AddRateLimitingOfTheApi();");
+        program.ShouldNotContain("AddRateLimitingPerAddress");
         program.ShouldContain("builder.Services.AddForwardedHeadersOfKnownProxies();");
-        var pipeline = new[] { "app.UseForwardedHeadersOfKnownProxies();", "app.UseExceptionHandler();", "app.UseCors()", "app.UseRateLimiter();" }
+        var pipeline = new[] { "app.UseForwardedHeadersOfKnownProxies();", "app.UseExceptionHandler();", "app.UseCors()", "app.UseAuthentication()", "app.UseRateLimiter();" }
             .Select(line => program.IndexOf(line, StringComparison.Ordinal))
             .ToArray();
         pipeline.ShouldAllBe(index => index >= 0);
@@ -5607,23 +5610,29 @@ public sealed class TemplatePackageTests
 
         rateLimiting.ShouldContain("limiter.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(");
         rateLimiting.ShouldContain("httpContext.Connection.RemoteIpAddress?.ToString() ?? UnknownAddress");
+        rateLimiting.ShouldContain("if (!httpContext.Request.Path.StartsWithSegments(options.PathPrefix))");
+        rateLimiting.ShouldContain(": FixedWindow($\"user:{user}\", options.UserPermitLimit, options);");
         rateLimiting.ShouldContain("limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;");
         rateLimiting.ShouldContain("public const string Section = \"RateLimiting\";");
         forwardedHeaders.ShouldContain("public const string Section = \"ForwardedHeaders\";");
         forwardedHeaders.ShouldContain("return settings.NamesAProxy ? app.UseForwardedHeaders() : app;");
+        settings.RootElement.GetProperty("RateLimiting").GetProperty("PathPrefix").GetString().ShouldBe("");
         settings.RootElement.GetProperty("RateLimiting").GetProperty("PermitLimit").GetInt32().ShouldBe(100);
+        settings.RootElement.GetProperty("RateLimiting").GetProperty("UserPermitLimit").GetInt32().ShouldBe(300);
         settings.RootElement.GetProperty("RateLimiting").GetProperty("WindowSeconds").GetInt32().ShouldBe(60);
         settings.RootElement.GetProperty("ForwardedHeaders").GetProperty("KnownProxies").GetArrayLength().ShouldBe(0);
         settings.RootElement.GetProperty("ForwardedHeaders").GetProperty("KnownNetworks").GetArrayLength().ShouldBe(0);
 
         appFactory.ShouldContain("public AppFactory KeepRateLimits()");
-        appFactory.ShouldContain("services.PostConfigure<RateLimitingOptions>(options => options.PermitLimit = int.MaxValue);");
+        appFactory.ShouldContain("services.PostConfigure<RateLimitingOptions>(options => options.PermitLimit = options.UserPermitLimit = int.MaxValue);");
         appFactory.ShouldContain("public static HttpClient CreateClientFrom(this WebApplicationFactory<Program> app, IPAddress remoteAddress)");
 
         var section = sheet.Split("## Responses of the middleware\n")[1].Split("\n## ")[0];
         foreach (var expected in new[]
         {
-            "The limit of requests by address is global, the counterpart of the `FallbackPolicy`",
+            "The limit of requests of the API is global, the counterpart of the `FallbackPolicy`",
+            "sets `PathPrefix` to the prefix of `routes.prefix` in `hardslice.json`",
+            "`app.UseAuthentication()`, once the application has a scheme, goes before `app.UseRateLimiter()`",
             "A module, the next one generated included, is covered without a line on its group.",
             "`RequireRateLimiting`",
             "`DisableRateLimiting()` takes an endpoint out of the global limit too",
@@ -5638,12 +5647,12 @@ public sealed class TemplatePackageTests
         addSlice.ShouldContain("## Limits of requests of a module or an endpoint");
         addSlice.ShouldContain("`.RequireRateLimiting(<name>)`");
         agents.ShouldContain(line => line.StartsWith("| `src/MyApp/Shared/Http/` | ", StringComparison.Ordinal)
-            && line.Contains("The limit of requests by address on the whole API (section `RateLimiting` of `src/MyApp/appsettings.json`)")
+            && line.Contains("The limit of requests of the API, per signed-in user or per address (section `RateLimiting` of `src/MyApp/appsettings.json`)")
             && line.Contains("where CORS goes"));
         agents.ShouldContain(line => line.Contains("Behind a proxy, name it in `ForwardedHeaders:KnownProxies`"));
         agents.ShouldContain(line => line.Contains("`KeepRateLimits()`") && line.Contains("`app.CreateClientFrom(address)`"));
         MarkdownLines(agents).ShouldBeLessThan(150);
-        gettingStarted.ShouldContain("100 requests per address and per minute, set in the section `RateLimiting` of `src/Rooms/appsettings.json`");
+        gettingStarted.ShouldContain("100 requests per address and per minute, 300 per signed-in user once the API signs its users in, set in the section `RateLimiting` of `src/Rooms/appsettings.json`");
         gettingStarted.ShouldContain("Name the proxy in `ForwardedHeaders:KnownProxies`, or the network of the platform in `ForwardedHeaders:KnownNetworks`");
     }
 

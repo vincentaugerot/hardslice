@@ -31,7 +31,7 @@ public static class ApiDocumentServiceCollectionExtensions
             });
         });
 
-    // Limited by address as every request of the API, and refused by a FallbackPolicy as any endpoint that does not allow anonymous
+    // Limited as every request of the API, and refused by a FallbackPolicy as any endpoint that does not allow anonymous
     // callers: an API that hides its description outside Development maps it in an if (app.Environment.IsDevelopment()) of Program.cs.
     public static IEndpointConventionBuilder MapApiDocument(this IEndpointRouteBuilder endpoints) =>
         endpoints.MapOpenApi(DocumentPath);

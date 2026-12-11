@@ -39,7 +39,7 @@ namespace MyApp.IntegrationTests;
 // An endpoint that requires an authorization policy is called with the client of await app.CreateAuthorizedClientAsync(policy), from
 // AuthorizedClients, which may sign a member in and open their session.
 // The test of data that the application refuses when it starts reads why with app.StartFailure<TException>().
-// The limit of requests by address of Shared/Http is lifted, so that no test meets a 429 it did not ask for, unless the test keeps it
+// The limit of requests of the API of Shared/Http is lifted, so that no test meets a 429 it did not ask for, unless the test keeps it
 // with KeepRateLimits(). A request of the test server has no remote address: app.CreateClientFrom(address) gives one to every request
 // of its client, as the connection of a client or of a proxy would.
 // The test of the 409 of two commands that change the same aggregate holds the first one before its commit with
@@ -144,7 +144,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         return this;
     }
 
-    // Keeps the limit of requests by address of the configuration in this instance, and in those derived from it with
+    // Keeps the limit of requests of the API of the configuration in this instance, and in those derived from it with
     // WithWebHostBuilder: for the tests of the limit, which may lower it with builder.UseSetting, such as RateLimiting:PermitLimit.
     // Call it before the first request and the first use of Services.
     public AppFactory KeepRateLimits()
@@ -189,7 +189,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
             services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
             RemoveHostedServicesOfTheApplication(services);
             if (!_keptRateLimits)
-                services.PostConfigure<RateLimitingOptions>(options => options.PermitLimit = int.MaxValue);
+                services.PostConfigure<RateLimitingOptions>(options => options.PermitLimit = options.UserPermitLimit = int.MaxValue);
             services.AddSingleton<IStartupFilter, RemoteAddressStartupFilter>();
             // The instance that the host serves, this one until the host is lent to another: the commands it holds and the ids of
             // the outbox messages it writes, which PublishOutboxAsync publishes.
@@ -671,7 +671,7 @@ public static class AppFactoryRemoteAddresses
 {
     // A client of the application <app>, an AppFactory or an instance derived from it with WithWebHostBuilder, whose every request
     // comes from the remote address <remoteAddress>: a client, or a proxy that writes the address of its client in X-Forwarded-For,
-    // for the tests of what reads the address of a request, such as the limit of requests by address.
+    // for the tests of what reads the address of a request, such as the limit of requests of the API.
     public static HttpClient CreateClientFrom(this WebApplicationFactory<Program> app, IPAddress remoteAddress)
     {
         var client = app.CreateClient();
