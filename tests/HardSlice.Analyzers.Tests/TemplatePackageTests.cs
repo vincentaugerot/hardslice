@@ -274,7 +274,9 @@ public sealed class TemplatePackageTests
             "(EveryIsGiven && !RetryIsGiven && ResponseIsId && AtStart)", "(EveryIsGiven && !RetryIsGiven && ResponseIsDto && AtStart)",
             "(EveryIsGiven && RetryIsGiven && ResponseIsId && AtStart)", "(EveryIsGiven && RetryIsGiven && ResponseIsDto && AtStart)",
             "(DailyAtIsGiven && !RetryIsGiven && ResponseIsId && AtStart)", "(DailyAtIsGiven && !RetryIsGiven && ResponseIsDto && AtStart)",
-            "(DailyAtIsGiven && RetryIsGiven && ResponseIsId && AtStart)", "(DailyAtIsGiven && RetryIsGiven && ResponseIsDto && AtStart)"]);
+            "(DailyAtIsGiven && RetryIsGiven && ResponseIsId && AtStart)", "(DailyAtIsGiven && RetryIsGiven && ResponseIsDto && AtStart)",
+            "(AtStartOnly && !RetryIsGiven && ResponseIsId)", "(AtStartOnly && !RetryIsGiven && ResponseIsDto)",
+            "(AtStartOnly && RetryIsGiven && ResponseIsId)", "(AtStartOnly && RetryIsGiven && ResponseIsDto)"]);
         registrations.Where(registration => registration.Key.Contains("&& ParametersIsNone", StringComparison.Ordinal)
                 || registration.Key.StartsWith("(EveryIsGiven", StringComparison.Ordinal) || registration.Key.StartsWith("(DailyAtIsGiven", StringComparison.Ordinal))
             .ShouldAllBe(registration => !registration.Value.Contains("Validator") && !registration.Value.Contains("FluentValidation"));
@@ -523,7 +525,7 @@ public sealed class TemplatePackageTests
         }
         symbols.GetProperty("TimeZoneOrDefault").GetProperty("replaces").GetString().ShouldBe("RecurringTimeZone");
         symbols.GetProperty("DefaultTimeZone").GetProperty("parameters").GetProperty("value").GetString().ShouldBe("UTC");
-        symbols.GetProperty("ScheduleIsGiven").GetProperty("value").GetString().ShouldBe("(EveryIsGiven || DailyAtIsGiven)");
+        symbols.GetProperty("ScheduleIsGiven").GetProperty("value").GetString().ShouldBe("(EveryIsGiven || DailyAtIsGiven || AtStart)");
         symbols.GetProperty("DailyAtContradictsOptions").GetProperty("value").GetString()
             .ShouldBe("(DailyAtIsGiven && (ParametersNamesId || ParametersIsList || Endpoint == \"http\"))");
         symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain(
@@ -569,7 +571,7 @@ public sealed class TemplatePackageTests
         var service = File.ReadAllText(Path.Combine(template, "src", "MyApp", "Shared", "Messaging", "RecurringCommand.cs"));
         var cycles = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "RecurringCommandCycles.cs"));
 
-        service.ShouldContain("public static IServiceCollection AddRecurringCommand<TCommand, TResponse>(this IServiceCollection services, string section, RecurringSchedule schedule)\n        where TCommand : ICommand<TResponse>, new()");
+        service.ShouldContain("public static IServiceCollection AddRecurringCommand<TCommand, TResponse>(this IServiceCollection services, string section, RecurringSchedule schedule, string? label = null)\n        where TCommand : ICommand<TResponse>, new()");
         service.ShouldNotContain("where TCommand : ISystemCommand<TResponse>");
         service.ShouldContain("public static RecurringSchedule DailyAt(TimeOnly time, string timeZone)");
         service.ShouldContain("public RecurringSchedule WithRetries(TimeSpan delay, int retries)");
@@ -612,7 +614,7 @@ public sealed class TemplatePackageTests
         service.ShouldContain("public interface IRecurringCommandCondition<TCommand>\n{\n");
         service.ShouldContain("    Task<string?> CheckAsync(RecurringCycle cycle, CancellationToken cancellationToken);");
         service.ShouldContain("public sealed record RecurringCycle(DateTimeOffset Due, bool AtStart, int Retry);");
-        service.ShouldContain("public RecurringSchedule AlsoAtStart() => this with { AtStart = true };");
+        service.ShouldContain("public RecurringSchedule AlsoAtStart() => this with { SendsAtStart = true };");
         service.ShouldContain("scope.ServiceProvider.GetServices<IRecurringCommandCondition<TCommand>>()");
         service.ShouldContain("logger.LogInformation(\"{Command} is not sent: {Reason}\", command, reason);");
         cycles.ShouldContain("public void Held(string reason) => _outcomes.Writer.TryWrite(() => throw new HeldCycleException(reason));");
@@ -890,9 +892,10 @@ public sealed class TemplatePackageTests
     }
 
     // PB-094: --at-start, with --every or --daily-at, chains AlsoAtStart() to the schedule that the template prints and generates the
-    // test of the cycle at start, at TestInstants.Start. It is refused without a schedule.
+    // test of the cycle at start, at TestInstants.Start. PB-161: alone, it sends the command at start only, and refuses parameters or
+    // an endpoint, as --every does.
     [Fact]
-    public void Command_item_template_sends_a_recurring_command_at_start_too_and_refuses_it_without_a_schedule()
+    public void Command_item_template_sends_a_recurring_command_at_start_too_and_at_start_only_without_a_schedule()
     {
         var root = CommandTemplateRoot(FindRepositoryRoot());
         using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
@@ -902,11 +905,15 @@ public sealed class TemplatePackageTests
 
         symbols.GetProperty("AtStart").GetProperty("datatype").GetString().ShouldBe("bool");
         host.RootElement.GetProperty("symbolInfo").GetProperty("AtStart").GetProperty("longName").GetString().ShouldBe("at-start");
-        symbols.GetProperty("AtStartWithoutSchedule").GetProperty("value").GetString().ShouldBe("(AtStart && !ScheduleIsGiven)");
-        symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain(" && !AtStartWithoutSchedule");
+        symbols.GetProperty("ScheduleIsGiven").GetProperty("value").GetString().ShouldBe("(EveryIsGiven || DailyAtIsGiven || AtStart)");
+        symbols.GetProperty("AtStartOnly").GetProperty("value").GetString().ShouldBe("(AtStart && !EveryIsGiven && !DailyAtIsGiven)");
+        symbols.GetProperty("AtStartContradictsOptions").GetProperty("value").GetString()
+            .ShouldBe("(AtStartOnly && (ParametersNamesId || ParametersIsList || Endpoint == \"http\"))");
+        symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain(" && !AtStartContradictsOptions");
+        symbols.TryGetProperty("AtStartWithoutSchedule", out _).ShouldBeFalse();
         var postActions = config.GetProperty("postActions").EnumerateArray().ToArray();
-        postActions.Single(action => action.GetProperty("id").GetString() == "refuseAtStartWithoutSchedule")
-            .GetProperty("condition").GetString().ShouldBe("(AtStartWithoutSchedule)");
+        postActions.Single(action => action.GetProperty("id").GetString() == "refuseAtStartWithOptions")
+            .GetProperty("condition").GetString().ShouldBe("(AtStartContradictsOptions)");
         var registrations = postActions.Single(action => action.GetProperty("id").GetString() == "registerSlice")
             .GetProperty("manualInstructions").EnumerateArray()
             .ToDictionary(instruction => instruction.GetProperty("condition").GetString()!, instruction => instruction.GetProperty("text").GetString()!);
@@ -928,6 +935,41 @@ public sealed class TemplatePackageTests
         tests.ShouldContain("        var cycles = new RecurringCommandCycles<CommandNameCommand, Guid>(app, start: TestInstants.Start);");
         tests.ShouldContain("        (await cycles.NextDueAsync()).ShouldBe(TestInstants.Start);");
         Regex.Count(tests, Regex.Escape("#if (AtStart)\n\n        // The cycle at start comes first, at TestInstants.Start")).ShouldBe(2);
+
+        var atStartOnly = registrations.Where(registration => registration.Key.StartsWith("(AtStartOnly", StringComparison.Ordinal)).ToArray();
+        atStartOnly.Length.ShouldBe(4);
+        atStartOnly.ShouldAllBe(registration => registration.Value.Contains("\", RecurringSchedule.AtStart()") && !registration.Value.Contains("AlsoAtStart"));
+        registrations["(AtStartOnly && RetryIsGiven && ResponseIsDto)"].ShouldContain(
+            "            .AddRecurringCommand<CommandNameCommand, ResponseTypeName>(\"ModuleName:CommandName\", RecurringSchedule.AtStart()"
+            + ".WithRetries(TimeSpan.Parse(\"RecurringDelayOfRetries\", CultureInfo.InvariantCulture), RecurringCountOfRetries))\n");
+        tests.ShouldContain("    public async Task Creates_at_start_what_is_missing_then_never_writes_it_again()");
+        tests.ShouldContain("        var second = new RecurringCommandCycles<CommandNameCommand, Guid>(app, start: TestInstants.Start.AddDays(1));");
+        tests.ShouldContain("#if (AtStartOnly)\n        (await Should.ThrowAsync<InvalidOperationException>(() => cycles.NextDueAsync())).Message.ShouldContain(\"has no next cycle\"");
+    }
+
+    // PB-161 (Brenier 14, 42, 44 and 68): AddRecurringCommand gives each cycle end to the journals of the application, a label and
+    // the next cycle of each task to IRecurringTaskStatus, a schedule at start only, and a cycle at start after the one of another
+    // command. RecurringCommandCycles tells that a schedule at start only has no next cycle.
+    [Fact]
+    public void Recurring_commands_journal_each_cycle_tell_their_status_and_order_their_cycles_at_start()
+    {
+        var template = TemplateRoot(FindRepositoryRoot());
+        var service = File.ReadAllText(Path.Combine(template, "src", "MyApp", "Shared", "Messaging", "RecurringCommand.cs"));
+        var cycles = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "RecurringCommandCycles.cs"));
+        var tests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.Tests", "Shared", "Messaging", "RecurringCommandTests.cs"));
+
+        service.ShouldContain("public interface IRecurringCycleJournal\n{\n    Task RecordAsync(RecurringCycleEnd end, CancellationToken cancellationToken);\n}");
+        service.ShouldContain("public sealed record RecurringCycleEnd(string Command, RecurringCycle Cycle, DateTimeOffset StartedAt, DateTimeOffset EndedAt, string? HeldBecause, Exception? Failure)");
+        service.ShouldContain("public sealed record RecurringTask(string Command, string Label, RecurringSchedule Schedule, RecurringCycle? Next, bool Running);");
+        service.ShouldContain("public interface IRecurringTaskStatus\n{\n    IReadOnlyList<RecurringTask> Tasks { get; }\n}");
+        service.ShouldContain("public static RecurringSchedule AtStart() => new() { SendsAtStart = true };");
+        service.ShouldContain("public RecurringSchedule After<TCommand>() => this with { RunsAfter = typeof(TCommand) };");
+        service.ShouldContain("await JournalAsync(new RecurringCycleEnd(command, cycle, startedAt, timeProvider.GetUtcNow(), reason, failure), stoppingToken);");
+        cycles.ShouldContain("public void Ended() => _waits.Writer.TryComplete();");
+        tests.ShouldContain("public async Task Tells_its_journals_how_each_cycle_ended_held_failed_or_succeeded()");
+        tests.ShouldContain("public async Task Tells_each_task_its_label_its_schedule_and_the_cycle_its_service_waits_for()");
+        tests.ShouldContain("public async Task Sends_a_schedule_at_start_once_with_its_retries_then_never_again()");
+        tests.ShouldContain("public async Task Starts_its_cycle_at_start_once_the_one_of_the_command_it_follows_has_ended()");
     }
 
     // PB-094: RecurringCommandCycles starts the application of its cycles at start, TestInstants.Start by default, so that a test of
@@ -944,7 +986,7 @@ public sealed class TemplatePackageTests
         cycles.ShouldContain("        Clock = new FakeTimeProvider(start ?? TestInstants.Start);");
         cycles.ShouldContain("Clock is\n    // set to it before the host starts, so a test never moves Clock with SetUtcNow before the first use of Services.");
         agents.ShouldContain("`dotnet new hardslice-condition --project src/MyApp/MyApp.csproj --module <Module> --command <Slice>` generates it with its tests, for a new or an existing command.");
-        agents.ShouldContain("which `--every`, `--daily-at`, `--retry` and `--at-start` (`AlsoAtStart()`, also sent once at start) print");
+        agents.ShouldContain("which `--every`, `--daily-at`, `--retry` and `--at-start` (`AlsoAtStart()`, also sent once at start, or alone `RecurringSchedule.AtStart()`, at start only");
         addSlice.ShouldContain("dotnet new hardslice-condition --project src/MyApp/MyApp.csproj --module <Module> --command <Slice>\n");
         addSlice.ShouldContain("With either, `--at-start` also sends the command once when the application starts, before the first instant of its schedule");
         addSlice.ShouldContain("An existing command without parameter gets its schedule the same way. No template writes that line: test its cycles with `RecurringCommandCycles`");

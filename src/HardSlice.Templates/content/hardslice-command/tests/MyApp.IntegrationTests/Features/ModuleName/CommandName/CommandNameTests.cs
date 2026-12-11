@@ -40,6 +40,9 @@ namespace MyApp.IntegrationTests.Features.ModuleName.CommandName;
 #elif (EveryIsGiven)
 // AddRecurringCommand sends the command at each interval: its tests run its cycles one at a time on a FakeTimeProvider, as the
 // application does, without any real wait. No other test starts the recurring command.
+#elif (AtStartOnly)
+// AddRecurringCommand sends the command once when the application starts: its tests run its cycle at start on a FakeTimeProvider, as
+// the application does, without any real wait. No other test starts the recurring command.
 #elif (EndpointIsNone)
 // A system command has no endpoint: its tests send it through IMediator, in a scope of their own, as the type of module ModuleName
 // that sends it does.
@@ -98,8 +101,34 @@ public sealed class CommandNameTests(PostgresDatabase database)
 
         Assert.Fail("TODO(hardslice): assert the business outcome of three cycles of CommandName, such as the state stored in PostgreSQL, read with database.CreateDbContext().");
     }
+#elif (AtStartOnly)
+    // RecurringSchedule.AtStart sends the command once when the application starts, and never again until the next start. Each
+    // start sends it again: the second one, on the same database, finds what the first one created and writes nothing.
+    [Fact]
+    public async Task Creates_at_start_what_is_missing_then_never_writes_it_again()
+    {
+        await using var app = new AppFactory(database);
+#if (ResponseIsId)
+        var first = new RecurringCommandCycles<CommandNameCommand, Guid>(app);
+#else
+        var first = new RecurringCommandCycles<CommandNameCommand, ResponseTypeName>(app);
 #endif
-#if (AtStart)
+
+        (await first.NextDueAsync()).ShouldBe(TestInstants.Start);
+        // CommandNameHandler throws its NotImplementedException until it is replaced by the use case.
+        var created = await first.RunNextAsync();
+        (await Should.ThrowAsync<InvalidOperationException>(() => first.NextDueAsync())).Message.ShouldContain("has no next cycle");
+#if (ResponseIsId)
+        var second = new RecurringCommandCycles<CommandNameCommand, Guid>(app, start: TestInstants.Start.AddDays(1));
+#else
+        var second = new RecurringCommandCycles<CommandNameCommand, ResponseTypeName>(app, start: TestInstants.Start.AddDays(1));
+#endif
+        var again = await second.RunNextAsync();
+
+        Assert.Fail("TODO(hardslice): assert what the first start of CommandName created, read with database.CreateDbContext(), and that the second start wrote nothing, such as the same rows with the same RowVersion.");
+    }
+#endif
+#if (AlsoAtStart)
 
     // AlsoAtStart sends the command once when the application starts, before the first instant of its schedule: the cycles start
     // the application at start, TestInstants.Start here, and its first cycle is due then, without moving the clock. Pass another
@@ -147,6 +176,9 @@ public sealed class CommandNameTests(PostgresDatabase database)
             cycles.Clock.GetUtcNow().ShouldBe(failed + retry * retryDelay);
         }
 
+#if (AtStartOnly)
+        (await Should.ThrowAsync<InvalidOperationException>(() => cycles.NextDueAsync())).Message.ShouldContain("has no next cycle", customMessage: "A schedule at start only waits for the next start after its last retry.");
+#else
         var next = await cycles.NextDueAsync();
         next.ShouldBeGreaterThan(cycles.Clock.GetUtcNow());
 #if (DailyAtIsGiven)
@@ -157,6 +189,7 @@ public sealed class CommandNameTests(PostgresDatabase database)
         var interval = TimeSpan.Parse("RecurringInterval", CultureInfo.InvariantCulture);
         ((next - TestInstants.Start).Ticks % interval.Ticks).ShouldBe(0, "The next cycle comes at an instant of the interval from the start.");
         (next - cycles.Clock.GetUtcNow()).ShouldBeLessThanOrEqualTo(interval, "The next interval comes after the last retry.");
+#endif
 #endif
     }
 #endif

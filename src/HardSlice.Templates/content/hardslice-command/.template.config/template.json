@@ -9,7 +9,7 @@
   ],
   "identity": "HardSlice.Templates.Command",
   "name": "HardSlice command slice",
-  "description": "A command slice of a hardslice-api solution: command, validator, handler, endpoint, validator tests and integration tests, or, with --parameters none, an empty command without validator nor validator tests. --parameters <Name>:<Type>[,...] names its fields, such as --parameters From:DateOnly,To:DateOnly. --route and --method choose its endpoint. With --endpoint none, a system command that only the application sends, without endpoint nor HTTP test, and with --every <interval> or --daily-at <hh:mm> --time-zone <id>, one that AddRecurringCommand sends at regular intervals or every day, with --retry <delay>x<count> to send it again after a failed cycle and --at-start to send it once when the application starts too. --response <Dto> --not-found makes its DTO nullable, answered with 404 and tested. --require <policy> protects its endpoint with an authorization policy of the application, and tests its 401. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
+  "description": "A command slice of a hardslice-api solution: command, validator, handler, endpoint, validator tests and integration tests, or, with --parameters none, an empty command without validator nor validator tests. --parameters <Name>:<Type>[,...] names its fields, such as --parameters From:DateOnly,To:DateOnly. --route and --method choose its endpoint. With --endpoint none, a system command that only the application sends, without endpoint nor HTTP test, and with --every <interval> or --daily-at <hh:mm> --time-zone <id>, one that AddRecurringCommand sends at regular intervals or every day, with --retry <delay>x<count> to send it again after a failed cycle and --at-start to send it once when the application starts too, or, alone, once when the application starts and never again. --response <Dto> --not-found makes its DTO nullable, answered with 404 and tested. --require <policy> protects its endpoint with an authorization policy of the application, and tests its 401. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
   "shortName": "hardslice-command",
   "sourceName": "CommandName",
   "preferNameDirectory": false,
@@ -39,12 +39,12 @@
     "Parameters": {
       "type": "parameter",
       "datatype": "text",
-      "description": "What the command takes from the request: id (a Guid Id to replace with the fields of the use case, checked by a validator, by default), none (an empty record, without validator: what it needs comes from the database, the configuration or a service of its module), or the list of its fields as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, such as ServiceDate:DateOnly or From:DateOnly,To:DateOnly, followed by ? for an optional field, such as Address:string?, or the type file for a file that the command receives as a byte[], such as Logo:file, its only field: the endpoint reads it from a body in multipart/form-data, up to the limit that the validator checks. Each field is nullable. A required field has a rule of the validator and its unit test, and its key in the test of the 400. An optional field has no rule of presence, the command without it is valid, and an optional Guid refuses Guid.Empty when it is given. A field that --route names between braces, such as Key:string with --route templates/{key}, is read from the route, never missing, so that its ? is ignored, and ignored in the JSON of the body, and every other field is read from the body. A route parameter that the list does not name is a field too, typed by its constraint, such as Guid for {id:guid}, and with --parameters id the command takes the fields of its route alone. A DELETE has no body: each of its fields comes from its route. --every and --daily-at imply none."
+      "description": "What the command takes from the request: id (a Guid Id to replace with the fields of the use case, checked by a validator, by default), none (an empty record, without validator: what it needs comes from the database, the configuration or a service of its module), or the list of its fields as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, such as ServiceDate:DateOnly or From:DateOnly,To:DateOnly, followed by ? for an optional field, such as Address:string?, or the type file for a file that the command receives as a byte[], such as Logo:file, its only field: the endpoint reads it from a body in multipart/form-data, up to the limit that the validator checks. Each field is nullable. A required field has a rule of the validator and its unit test, and its key in the test of the 400. An optional field has no rule of presence, the command without it is valid, and an optional Guid refuses Guid.Empty when it is given. A field that --route names between braces, such as Key:string with --route templates/{key}, is read from the route, never missing, so that its ? is ignored, and ignored in the JSON of the body, and every other field is read from the body. A route parameter that the list does not name is a field too, typed by its constraint, such as Guid for {id:guid}, and with --parameters id the command takes the fields of its route alone. A DELETE has no body: each of its fields comes from its route. --every, --daily-at and --at-start alone imply none."
     },
     "Endpoint": {
       "type": "parameter",
       "datatype": "choice",
-      "description": "How the command is sent: http (an endpoint of the module, by default) or none (a system command, which implements ISystemCommand<TResponse>: only a type of its module sends it, such as a hosted service, and HS004 refuses an endpoint for it). --every implies none.",
+      "description": "How the command is sent: http (an endpoint of the module, by default) or none (a system command, which implements ISystemCommand<TResponse>: only a type of its module sends it, such as a hosted service, and HS004 refuses an endpoint for it). --every, --daily-at and --at-start alone imply none.",
       "choices": [
         {
           "choice": "http",
@@ -89,13 +89,13 @@
     "Retry": {
       "type": "parameter",
       "datatype": "text",
-      "description": "Sends the command again after a failed cycle of --every or --daily-at: <delay>x<count>, the delay as [d.]hh:mm:ss, longer than zero and under 49 days, and the count from 1 to 99, such as 01:00:00x3 for three retries an hour apart, which the keys <Module>:<Name>:RetryDelay and <Module>:<Name>:Retries of the configuration replace. A retry that succeeds ends them, and the next instant of the schedule comes after the last one. Its integration test fails a cycle and each retry. Refused without --every or --daily-at."
+      "description": "Sends the command again after a failed cycle of --every or --daily-at: <delay>x<count>, the delay as [d.]hh:mm:ss, longer than zero and under 49 days, and the count from 1 to 99, such as 01:00:00x3 for three retries an hour apart, which the keys <Module>:<Name>:RetryDelay and <Module>:<Name>:Retries of the configuration replace. A retry that succeeds ends them, and the next instant of the schedule comes after the last one. Its integration test fails a cycle and each retry. Refused without --every, --daily-at or --at-start."
     },
     "AtStart": {
       "type": "parameter",
       "datatype": "bool",
       "defaultValue": "false",
-      "description": "Also sends the command of --every or --daily-at once when the application starts, before the first instant of its schedule, such as an import that must not wait for the night: the registration chains AlsoAtStart() to its schedule, which the key <Module>:<Name>:AtStart of the configuration replaces, and an integration test runs the cycle at start at TestInstants.Start. The conditions of the command decide on it as on any cycle (dotnet new hardslice-condition), and --retry sends it again after a failure. Refused without --every or --daily-at."
+      "description": "Also sends the command of --every or --daily-at once when the application starts, before the first instant of its schedule, such as an import that must not wait for the night: the registration chains AlsoAtStart() to its schedule, which the key <Module>:<Name>:AtStart of the configuration replaces, and an integration test runs the cycle at start at TestInstants.Start. Without --every nor --daily-at, sends it once when the application starts and never again until the next start, such as the reference data that a module declares in its code and creates when the database misses them: the registration passes RecurringSchedule.AtStart(), and an integration test runs the cycle at start twice, as two starts of the application, for the second one to find what the first one created and write nothing. It implies --endpoint none and --parameters none then. The conditions of the command decide on it as on any cycle (dotnet new hardslice-condition), and --retry sends it again after a failure."
     },
     "Aggregate": {
       "type": "parameter",
@@ -2415,7 +2415,15 @@
     },
     "ScheduleIsGiven": {
       "type": "computed",
-      "value": "(EveryIsGiven || DailyAtIsGiven)"
+      "value": "(EveryIsGiven || DailyAtIsGiven || AtStart)"
+    },
+    "AtStartOnly": {
+      "type": "computed",
+      "value": "(AtStart && !EveryIsGiven && !DailyAtIsGiven)"
+    },
+    "AlsoAtStart": {
+      "type": "computed",
+      "value": "(AtStart && (EveryIsGiven || DailyAtIsGiven))"
     },
     "ParametersNamesId": {
       "type": "computed",
@@ -2469,9 +2477,9 @@
       "type": "computed",
       "value": "(RetryIsGiven && !ScheduleIsGiven)"
     },
-    "AtStartWithoutSchedule": {
+    "AtStartContradictsOptions": {
       "type": "computed",
-      "value": "(AtStart && !ScheduleIsGiven)"
+      "value": "(AtStartOnly && (ParametersNamesId || ParametersIsList || Endpoint == \"http\"))"
     },
     "NotFoundWithoutDto": {
       "type": "computed",
@@ -2581,7 +2589,7 @@
     },
     "Accepted": {
       "type": "computed",
-      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && ResponseIsAccepted && !ResponseNeedsParameters && RouteIsValid && !RouteIsEmpty && MethodIsAccepted && !EndpointOptionsWithoutEndpoint && !EveryContradictsOptions && EveryIsValid && RequireIsValid && !RequireWithoutEndpoint && DailyAtIsValid && TimeZoneIsValid && RetryIsValid && !EveryWithDailyAt && !DailyAtContradictsOptions && !TimeZoneWithoutDailyAt && !RetryWithoutSchedule && !AtStartWithoutSchedule && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !ParametersWithDelete && !FileIsNotAlone && !FileWithoutEndpoint && !NotFoundWithoutDto && !NotFoundWithoutEndpoint && !NotFoundWithoutIdentifier && !AggregateIsNotSingleton && !SingletonWithId && !AcceptedWithoutEndpoint)"
+      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && ResponseIsAccepted && !ResponseNeedsParameters && RouteIsValid && !RouteIsEmpty && MethodIsAccepted && !EndpointOptionsWithoutEndpoint && !EveryContradictsOptions && EveryIsValid && RequireIsValid && !RequireWithoutEndpoint && DailyAtIsValid && TimeZoneIsValid && RetryIsValid && !EveryWithDailyAt && !DailyAtContradictsOptions && !TimeZoneWithoutDailyAt && !RetryWithoutSchedule && !AtStartContradictsOptions && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !ParametersWithDelete && !FileIsNotAlone && !FileWithoutEndpoint && !NotFoundWithoutDto && !NotFoundWithoutEndpoint && !NotFoundWithoutIdentifier && !AggregateIsNotSingleton && !SingletonWithId && !AcceptedWithoutEndpoint)"
     },
     "FieldsIsList": {
       "type": "computed",
@@ -3256,7 +3264,7 @@
     {
       "id": "refuseRetryWithoutSchedule",
       "condition": "(RetryWithoutSchedule)",
-      "description": "Refuses --retry without --every or --daily-at.",
+      "description": "Refuses --retry without --every, --daily-at or --at-start.",
       "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
       "args": {
         "jsonFileName": "hardslice-command.refused.json",
@@ -3266,15 +3274,15 @@
       },
       "manualInstructions": [
         {
-          "text": "error: --retry sends a recurring command again after a failed cycle, while the slice has no schedule: pass --every <interval> or --daily-at <hh:mm> with it, or remove it. Nothing was created."
+          "text": "error: --retry sends a recurring command again after a failed cycle, while the slice has no schedule: pass --every <interval>, --daily-at <hh:mm> or --at-start with it, or remove it. Nothing was created."
         }
       ],
       "continueOnError": false
     },
     {
-      "id": "refuseAtStartWithoutSchedule",
-      "condition": "(AtStartWithoutSchedule)",
-      "description": "Refuses --at-start without --every or --daily-at.",
+      "id": "refuseAtStartWithOptions",
+      "condition": "(AtStartContradictsOptions)",
+      "description": "Refuses --at-start without --every nor --daily-at, a command sent at start only, with --parameters id or a list or --endpoint http.",
       "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
       "args": {
         "jsonFileName": "hardslice-command.refused.json",
@@ -3284,7 +3292,7 @@
       },
       "manualInstructions": [
         {
-          "text": "error: --at-start sends a recurring command once when the application starts too, while the slice has no schedule: pass --every <interval> or --daily-at <hh:mm> with it, or remove it. To send a command that keeps its endpoint at start too, register it with AddRecurringCommand and a RecurringSchedule that chains AlsoAtStart(), as the skill add-slice shows. Nothing was created."
+          "text": "error: --at-start without --every nor --daily-at sends a new command once when the application starts, built without parameter and sent by the application only, so it implies --parameters none and --endpoint none, while --parameters id, a list of parameters or --endpoint http asks for the opposite. Remove them, or generate the slice without --at-start. To send a command that keeps its endpoint at start too, register it with AddRecurringCommand and RecurringSchedule.AtStart(), as the skill add-slice shows. Nothing was created."
         }
       ],
       "continueOnError": false
@@ -3444,6 +3452,22 @@
         {
           "condition": "(DailyAtIsGiven && RetryIsGiven && ResponseIsDto && AtStart)",
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing System.Globalization;\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract, without validator since the command has no parameter, and send the command every day at RecurringDailyAt in RecurringTimeZone, or at ModuleName:CommandName:DailyAt in ModuleName:CommandName:TimeZone of the configuration when they are set, and again at most RecurringCountOfRetries times, RecurringDelayOfRetries apart, after a failed cycle, or as ModuleName:CommandName:Retries and ModuleName:CommandName:RetryDelay of the configuration say, and once when the application starts, before the first instant of its schedule, or as ModuleName:CommandName:AtStart of the configuration says:\n            .AddScoped<IRequestHandler<CommandNameCommand, ResponseTypeName>, CommandNameHandler>()\n            .AddRecurringCommand<CommandNameCommand, ResponseTypeName>(\"ModuleName:CommandName\", RecurringSchedule.DailyAt(new TimeOnly(RecurringHour, RecurringMinute), \"RecurringTimeZone\").AlsoAtStart().WithRetries(TimeSpan.Parse(\"RecurringDelayOfRetries\", CultureInfo.InvariantCulture), RecurringCountOfRetries))\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
+        },
+        {
+          "condition": "(AtStartOnly && !RetryIsGiven && ResponseIsId)",
+          "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract, without validator since the command has no parameter, and send the command once when the application starts, and never again until the next start:\n            .AddScoped<IRequestHandler<CommandNameCommand, Guid>, CommandNameHandler>()\n            .AddRecurringCommand<CommandNameCommand, Guid>(\"ModuleName:CommandName\", RecurringSchedule.AtStart())\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
+        },
+        {
+          "condition": "(AtStartOnly && !RetryIsGiven && ResponseIsDto)",
+          "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract, without validator since the command has no parameter, and send the command once when the application starts, and never again until the next start:\n            .AddScoped<IRequestHandler<CommandNameCommand, ResponseTypeName>, CommandNameHandler>()\n            .AddRecurringCommand<CommandNameCommand, ResponseTypeName>(\"ModuleName:CommandName\", RecurringSchedule.AtStart())\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
+        },
+        {
+          "condition": "(AtStartOnly && RetryIsGiven && ResponseIsId)",
+          "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing System.Globalization;\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract, without validator since the command has no parameter, and send the command once when the application starts, and never again until the next start, and again at most RecurringCountOfRetries times, RecurringDelayOfRetries apart, after a failed cycle at start, or as ModuleName:CommandName:Retries and ModuleName:CommandName:RetryDelay of the configuration say:\n            .AddScoped<IRequestHandler<CommandNameCommand, Guid>, CommandNameHandler>()\n            .AddRecurringCommand<CommandNameCommand, Guid>(\"ModuleName:CommandName\", RecurringSchedule.AtStart().WithRetries(TimeSpan.Parse(\"RecurringDelayOfRetries\", CultureInfo.InvariantCulture), RecurringCountOfRetries))\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
+        },
+        {
+          "condition": "(AtStartOnly && RetryIsGiven && ResponseIsDto)",
+          "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing System.Globalization;\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract, without validator since the command has no parameter, and send the command once when the application starts, and never again until the next start, and again at most RecurringCountOfRetries times, RecurringDelayOfRetries apart, after a failed cycle at start, or as ModuleName:CommandName:Retries and ModuleName:CommandName:RetryDelay of the configuration say:\n            .AddScoped<IRequestHandler<CommandNameCommand, ResponseTypeName>, CommandNameHandler>()\n            .AddRecurringCommand<CommandNameCommand, ResponseTypeName>(\"ModuleName:CommandName\", RecurringSchedule.AtStart().WithRetries(TimeSpan.Parse(\"RecurringDelayOfRetries\", CultureInfo.InvariantCulture), RecurringCountOfRetries))\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         }
       ],
       "continueOnError": true

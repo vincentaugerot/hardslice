@@ -253,6 +253,15 @@ internal sealed class OutboxCycleMonitor : IRecurringCommandMonitor<TouchOutboxP
     public void Held(string reason) => Outcomes.Writer.TryWrite(new InvalidOperationException(reason));
 }
 
+// The cycles of TouchOutboxProbeOnSchedule that the journal of the cycles hears, with whether their probe was committed then.
+internal sealed class OutboxCycleJournal(OutboxScript script) : IRecurringCycleJournal
+{
+    public ConcurrentQueue<(RecurringCycleOutcome Outcome, int Retry, bool Committed)> Ends { get; } = new();
+
+    public async Task RecordAsync(RecurringCycleEnd end, CancellationToken cancellationToken) =>
+        Ends.Enqueue((end.Outcome, end.Cycle.Retry, await script.IsCommittedAsync(script.RecurringProbe, cancellationToken)));
+}
+
 // The lines that the application logs, with their level and their exception.
 internal sealed class RecordedLogs : ILoggerProvider
 {

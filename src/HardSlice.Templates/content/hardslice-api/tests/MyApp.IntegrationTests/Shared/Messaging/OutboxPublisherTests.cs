@@ -286,9 +286,9 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
 
     // A cycle that fails after it raised the event writes nothing: its retry, committed, writes the only message, published after it.
     // RecurringCommandCycles keeps a recurring command that the application registers: this one, registered by the test, runs with a
-    // monitor of its own.
+    // monitor of its own. PB-161: the journal of the cycles hears each end once its transaction has rolled back or committed.
     [Fact]
-    public async Task Publishes_the_message_of_a_recurring_command_after_its_cycle_once_for_a_cycle_retried()
+    public async Task Publishes_the_message_of_a_recurring_command_after_its_cycle_once_for_a_cycle_retried_and_journals_each_cycle_after_its_transaction()
     {
         var clock = new FakeTimeProvider(TestInstants.Start);
         var monitor = new OutboxCycleMonitor();
@@ -296,6 +296,8 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
             .AddAfterCommitHandler<OutboxProbeTouched, RecordingOutboxHandler>(RecordingOutboxHandler.Name)
             .AddScoped<IRequestHandler<TouchOutboxProbeOnSchedule, bool>, TouchOutboxProbeOnScheduleHandler>()
             .AddSingleton<IRecurringCommandMonitor<TouchOutboxProbeOnSchedule, bool>>(monitor)
+            .AddSingleton<OutboxCycleJournal>()
+            .AddSingleton<IRecurringCycleJournal>(provider => provider.GetRequiredService<OutboxCycleJournal>())
             .AddRecurringCommand<TouchOutboxProbeOnSchedule, bool>(
                 "Tests:TouchOutboxProbeOnSchedule", RecurringSchedule.Every(TimeSpan.FromHours(1)).WithRetries(TimeSpan.FromMinutes(1), 1)),
             clock: clock);
@@ -309,6 +311,7 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
         clock.SetUtcNow(await monitor.Waits.Reader.ReadAsync(Token));
         (await monitor.Outcomes.Reader.ReadAsync(Token)).ShouldBeNull();
 
+        app.Services.GetRequiredService<OutboxCycleJournal>().Ends.ShouldBe([(RecurringCycleOutcome.Failed, 0, false), (RecurringCycleOutcome.Succeeded, 1, true)]);
         var written = (await MessagesOfAsync(script.RecurringProbe)).ShouldHaveSingleItem();
         script.Calls.ShouldBeEmpty();
         (await app.PublishOutboxAsync(Token)).Published.ShouldHaveSingleItem().Id.ShouldBe(written.Id);

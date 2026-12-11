@@ -31,12 +31,22 @@ namespace MyApp.Features.ModuleName.CommandName;
 // After a failed cycle, it is sent again at most RecurringCountOfRetries times, RecurringDelayOfRetries apart, then the next interval
 // after the last one comes.
 #endif
+#elif (AtStartOnly)
+// A system command sent at start: AddRecurringCommand, in ModuleNameModule, sends a new one once when the application starts, with
+// RecurringSchedule.AtStart(), and never again until the next start. Each start sends it again: it creates what the database
+// misses, such as the reference data that the module declares in its code, and writes nothing when a previous start created it.
+// It has no endpoint (HS004), and goes through the pipeline of every command: a failed cycle rolls its transaction back and is
+// logged.
+#if (RetryIsGiven)
+// After a failed cycle, it is sent again at most RecurringCountOfRetries times, RecurringDelayOfRetries apart, then not until the
+// next start.
+#endif
 #elif (EndpointIsNone)
 // A system command: only the application sends it, never an HTTP request. A type of module ModuleName creates it and sends it
 // through IMediator in a scope of its own, such as a hosted service of this slice. It has no endpoint (HS004), and goes through
 // the pipeline of every command: validation, then the transaction.
 #endif
-#if (AtStart)
+#if (AlsoAtStart)
 // It is also sent once when the application starts, before the first instant of its schedule, unless
 // ModuleName:CommandName:AtStart of the configuration is false.
 #endif

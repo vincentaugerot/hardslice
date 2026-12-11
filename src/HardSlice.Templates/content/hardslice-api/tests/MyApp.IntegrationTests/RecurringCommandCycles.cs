@@ -12,7 +12,8 @@ namespace MyApp.IntegrationTests;
 // Runs the cycles of a command that AddRecurringCommand sends, one at a time, in an instance of AppFactory that keeps its
 // RecurringCommandService and replaces the clock of the application with Clock, a FakeTimeProvider set to the instant start of
 // the constructor, TestInstants.Start by default: the application starts at that instant, its schedule counts from it, and its
-// cycle at start of RecurringSchedule.AlsoAtStart is due then.
+// cycle at start of RecurringSchedule.AlsoAtStart or RecurringSchedule.AtStart is due then. A cycle at start that comes after the
+// one of another command, with RecurringSchedule.After, does not wait for it: the service of the other command does not run.
 // RunNextAsync waits until the service waits for its next instant, moves Clock to it and waits for the end of the cycle it
 // starts, whatever the schedule: an interval, a time of day or a retry. No test waits for the real instant. The other instances
 // of AppFactory never start the recurring command.
@@ -59,7 +60,8 @@ public sealed class RecurringCommandCycles<TCommand, TResponse>
     // the retries of its schedule. An endpoint that sends the command in the meantime fails the same way.
     public void FailNext(int cycles) => Interlocked.Exchange(ref _failures, cycles);
 
-    // The instant of the next cycle, once the service waits for it, without moving Clock.
+    // The instant of the next cycle, once the service waits for it, without moving Clock. With RecurringSchedule.AtStart, once its
+    // cycle at start has ended, its retries included, it throws an InvalidOperationException: there is no next cycle.
     public async Task<DateTimeOffset> NextDueAsync()
     {
         _due ??= await ReadAsync(_monitor.Waits, "did not wait for a next instant");
@@ -95,6 +97,10 @@ public sealed class RecurringCommandCycles<TCommand, TResponse>
         {
             throw new TimeoutException($"{typeof(TCommand).Name} {failure}.");
         }
+        catch (ChannelClosedException)
+        {
+            throw new InvalidOperationException($"{typeof(TCommand).Name} has no next cycle: its schedule sends it at start only, and its cycle at start has ended.");
+        }
     }
 
     private sealed class CycleMonitor : IRecurringCommandMonitor<TCommand, TResponse>
@@ -121,6 +127,8 @@ public sealed class RecurringCommandCycles<TCommand, TResponse>
         }
 
         public void Held(string reason) => _outcomes.Writer.TryWrite(() => throw new HeldCycleException(reason));
+
+        public void Ended() => _waits.Writer.TryComplete();
     }
 
     private sealed class FailingCycles(RecurringCommandCycles<TCommand, TResponse> cycles) : IPipelineBehavior<TCommand, TResponse>

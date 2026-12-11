@@ -463,13 +463,218 @@ public sealed class RecurringCommandTests
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 
+    // PB-161 (Brenier 14): each end of a cycle reaches the journals, a cycle held back by a condition included, with its instant,
+    // its retry, its outcome and its duration, in a scope of their own.
+    [Fact]
+    public async Task Tells_its_journals_how_each_cycle_ended_held_failed_or_succeeded()
+    {
+        var cycles = new Cycles(1) { Takes = TimeSpan.FromSeconds(2) };
+        var waits = new Waits();
+        var gate = new Gate { Reason = "Ticks:Key is not set" };
+        var journal = new RecordingJournal();
+        using var host = await StartAsync(cycles, RecurringSchedule.Every(Interval).WithRetries(TimeSpan.FromSeconds(5), 1), waits: waits, gate: gate,
+            configure: services => services.AddSingleton(journal).AddScoped<IRecurringCycleJournal, ScopedJournal>());
+        var clock = host.Services.GetRequiredService<FakeTimeProvider>();
+
+        clock.SetUtcNow(await waits.NextAsync());
+        await waits.HeldAsync();
+        gate.Reason = null;
+        clock.SetUtcNow(await waits.NextAsync());
+        (await cycles.NextAsync()).ShouldBe(1);
+        clock.SetUtcNow(await waits.NextAsync());
+        (await cycles.NextAsync()).ShouldBe(2);
+        await waits.NextAsync();
+
+        var ends = journal.Ends;
+        ends.Select(end => (end.Command, end.Cycle, end.Outcome, end.Duration)).ShouldBe([
+            ("Tick", new RecurringCycle(Start + Interval, false, 0), RecurringCycleOutcome.Held, TimeSpan.Zero),
+            ("Tick", new RecurringCycle(Start + 2 * Interval, false, 0), RecurringCycleOutcome.Failed, TimeSpan.FromSeconds(2)),
+            ("Tick", new RecurringCycle(Start + 2 * Interval + TimeSpan.FromSeconds(5), false, 1), RecurringCycleOutcome.Succeeded, TimeSpan.FromSeconds(2))]);
+        ends[0].HeldBecause.ShouldBe("Ticks:Key is not set");
+        ends[1].Failure.ShouldBeOfType<InvalidOperationException>().Message.ShouldBe("Cycle 1 fails.");
+        ends[2].StartedAt.ShouldBe(ends[2].Cycle.Due);
+        journal.Scopes.Count.ShouldBe(3);
+        journal.Scopes.ShouldNotContain(cycles.Scopes.First());
+        journal.Scopes.Distinct().Count().ShouldBe(3, "Each end is recorded in a scope of its own, never in the one of the command.");
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Logs_a_journal_that_throws_and_keeps_its_schedule()
+    {
+        var cycles = new Cycles();
+        var waits = new Waits();
+        var logs = new RecordingLoggerProvider();
+        using var host = await StartAsync(cycles, waits: waits, logs: logs,
+            configure: services => services.AddSingleton<IRecurringCycleJournal, ThrowingJournal>());
+        var clock = host.Services.GetRequiredService<FakeTimeProvider>();
+
+        clock.SetUtcNow(await waits.NextAsync());
+        (await cycles.NextAsync()).ShouldBe(1);
+        (await waits.NextAsync()).ShouldBe(Start + 2 * Interval);
+
+        var failure = logs.Entries.Where(entry => entry.Level == LogLevel.Error).ShouldHaveSingleItem();
+        failure.Message.ShouldBe($"ThrowingJournal did not record the cycle of Tick due at {Start + Interval}");
+        failure.Exception.ShouldBeOfType<InvalidOperationException>();
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    // PB-161 (Brenier 42): the status of the tasks gives the label, the schedule and the next cycle of each, a retry included.
+    [Fact]
+    public async Task Tells_each_task_its_label_its_schedule_and_the_cycle_its_service_waits_for()
+    {
+        var cycles = new Cycles(1);
+        var waits = new Waits();
+        var schedule = RecurringSchedule.Every(Interval).WithRetries(TimeSpan.FromSeconds(5), 1);
+        using var host = await StartAsync(cycles, schedule, waits: waits, label: "Clock ticks", configure: services => services
+            .AddScoped<IRequestHandler<Tock, int>, TockHandler>()
+            .AddRecurringCommand<Tock, int>("Tocks", Nightly));
+        var clock = host.Services.GetRequiredService<FakeTimeProvider>();
+        var status = host.Services.GetRequiredService<IRecurringTaskStatus>();
+        var night = new DateTimeOffset(2100, 1, 4, 9, 30, 0, TimeSpan.Zero);
+
+        clock.SetUtcNow(await waits.NextAsync());
+        (await cycles.NextAsync()).ShouldBe(1);
+        (await waits.NextAsync()).ShouldBe(Start + Interval + TimeSpan.FromSeconds(5));
+
+        status.Tasks.ShouldBe([
+            new RecurringTask("Tick", "Clock ticks", schedule, new RecurringCycle(Start + Interval + TimeSpan.FromSeconds(5), false, 1), false),
+            new RecurringTask("Tock", "Tock", Nightly, new RecurringCycle(night, false, 0), false)]);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+        status.Tasks.ShouldAllBe(task => task.Next == null, "A service that stopped waits for no cycle.");
+    }
+
+    // PB-161 (Brenier 44): a schedule at start only sends its command once, with its retries, then never again until the next start.
+    [Fact]
+    public async Task Sends_a_schedule_at_start_once_with_its_retries_then_never_again()
+    {
+        var cycles = new Cycles(1);
+        var waits = new Waits();
+        var logs = new RecordingLoggerProvider();
+        using var host = await StartAsync(cycles, RecurringSchedule.AtStart().WithRetries(TimeSpan.FromMinutes(5), 2), waits: waits, logs: logs);
+        var clock = host.Services.GetRequiredService<FakeTimeProvider>();
+
+        (await waits.NextAsync()).ShouldBe(Start);
+        (await cycles.NextAsync()).ShouldBe(1);
+        clock.SetUtcNow(await waits.NextAsync());
+        (await cycles.NextAsync()).ShouldBe(2);
+        await waits.EndedAsync();
+        clock.Advance(TimeSpan.FromDays(2));
+
+        cycles.Sent.ShouldBe(2);
+        cycles.Contexts.ShouldBe([new RecurringCycle(Start, true, 0), new RecurringCycle(Start.AddMinutes(5), true, 1)]);
+        host.Services.GetRequiredService<IRecurringTaskStatus>().Tasks.ShouldHaveSingleItem().Next.ShouldBeNull();
+        logs.Messages("Tick ").ShouldBe([
+            "Tick is sent once at start, sent again at most 2 times 00:05:00 apart after a failed cycle",
+            "Tick failed: retry 1 of 2 is sent in 00:05:00",
+            "Tick succeeded at retry 1 of 2"]);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Logs_a_schedule_at_start_that_failed_each_retry_until_the_next_start()
+    {
+        var cycles = new Cycles(1, 2);
+        var waits = new Waits();
+        var logs = new RecordingLoggerProvider();
+        using var host = await StartAsync(cycles, RecurringSchedule.AtStart().WithRetries(TimeSpan.FromMinutes(1), 1), waits: waits, logs: logs);
+        var clock = host.Services.GetRequiredService<FakeTimeProvider>();
+
+        (await waits.NextAsync()).ShouldBe(Start);
+        clock.SetUtcNow(await waits.NextAsync());
+        await waits.EndedAsync();
+
+        cycles.Sent.ShouldBe(2);
+        logs.Entries.Where(entry => entry.Level == LogLevel.Error).Select(entry => entry.Message).Last()
+            .ShouldBe("Tick failed: its schedule sends it at start only, so it is sent again when the application starts again");
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Refuses_to_start_with_neither_a_schedule_nor_a_cycle_at_start()
+    {
+        var exception = await Should.ThrowAsync<OptionsValidationException>(
+            () => StartAsync(new Cycles(), RecurringSchedule.AtStart(), configuration: new() { ["Ticks:AtStart"] = "false" }));
+
+        exception.Message.ShouldContain("Ticks: Tick is sent either every Ticks:Interval or every day at Ticks:DailyAt, so exactly one of them is set, "
+            + "or once at start only, with Ticks:AtStart and neither of them.");
+    }
+
+    // PB-161 (Brenier 68): a cycle at start that comes after another one waits for its end, its retries included.
+    [Fact]
+    public async Task Starts_its_cycle_at_start_once_the_one_of_the_command_it_follows_has_ended()
+    {
+        var cycles = new Cycles(1);
+        using var host = await StartAsync(cycles, RecurringSchedule.Every(Interval).AlsoAtStart().After<Tock>(), configure: services => services
+            .AddScoped<IRequestHandler<Tock, int>, TockHandler>()
+            .AddRecurringCommand<Tock, int>("Tocks", RecurringSchedule.AtStart().WithRetries(TimeSpan.FromMinutes(5), 1)));
+        var clock = host.Services.GetRequiredService<FakeTimeProvider>();
+
+        (await cycles.NextAsync()).ShouldBe(1);
+        cycles.Commands.ShouldHaveSingleItem().ShouldBeOfType<Tock>();
+        clock.Advance(TimeSpan.FromMinutes(5));
+        (await cycles.NextAsync()).ShouldBe(2);
+        (await cycles.NextAsync()).ShouldBe(3);
+
+        cycles.Commands.Select(command => command.GetType()).ShouldBe([typeof(Tock), typeof(Tock), typeof(Tick)]);
+        cycles.Contexts.Last().ShouldBe(new RecurringCycle(Start.AddMinutes(5), true, 0));
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    // The integration tests of a command keep its service alone: its cycle at start does not wait for a service that does not run.
+    [Fact]
+    public async Task Sends_its_cycle_at_start_at_once_when_the_service_it_follows_does_not_run()
+    {
+        var cycles = new Cycles();
+        var logs = new RecordingLoggerProvider();
+        using var host = await StartAsync(cycles, RecurringSchedule.AtStart().After<Tock>(), logs: logs, configure: services =>
+        {
+            services.AddScoped<IRequestHandler<Tock, int>, TockHandler>().AddRecurringCommand<Tock, int>("Tocks", RecurringSchedule.AtStart());
+            services.Remove(services.Single(service => service.ImplementationType == typeof(RecurringCommandService<Tock, int>)));
+        });
+
+        (await cycles.NextAsync()).ShouldBe(1);
+
+        cycles.Commands.ShouldHaveSingleItem().ShouldBeOfType<Tick>();
+        logs.Messages("Tick is sent at start").ShouldBe(["Tick is sent at start without waiting for Tock, whose service does not run"]);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Theory]
+    [InlineData("none", "the cycle at start of Tick comes after the one of Tock, which AddRecurringCommand does not send")]
+    [InlineData("nightly", "the cycle at start of Tick comes after the one of Tock, which has none")]
+    [InlineData("each other", "the cycles at start of Tick after Tock after Tick wait for each other")]
+    public async Task Refuses_to_start_a_cycle_at_start_after_a_command_without_one_or_that_waits_for_it(string tock, string message)
+    {
+        var exception = await Should.ThrowAsync<InvalidOperationException>(() => StartAsync(new Cycles(), RecurringSchedule.AtStart().After<Tock>(), configure: services =>
+        {
+            if (tock == "none")
+                return;
+            services.AddScoped<IRequestHandler<Tock, int>, TockHandler>().AddRecurringCommand<Tock, int>(
+                "Tocks", tock == "nightly" ? Nightly : RecurringSchedule.AtStart().After<Tick>());
+        }));
+
+        exception.Message.ShouldContain(message);
+    }
+
+    [Fact]
+    public void Describes_each_schedule_in_its_logs()
+    {
+        RecurringSchedule.AtStart().ToString().ShouldBe("once at start");
+        Nightly.AlsoAtStart().After<Tock>().WithRetries(TimeSpan.FromHours(1), 3).ToString()
+            .ShouldBe("every day at 04:30 in America/Toronto, and once at start after the cycle at start of Tock, sent again at most 3 times 01:00:00 apart after a failed cycle");
+        RecurringSchedule.Every(Interval).AlsoAtStart().ToString().ShouldBe("every 00:00:30, and once at start");
+    }
+
     private static async Task<IHost> StartAsync(
         Cycles cycles,
         RecurringSchedule? schedule = null,
         Dictionary<string, string?>? configuration = null,
         Waits? waits = null,
         RecordingLoggerProvider? logs = null,
-        Gate? gate = null)
+        Gate? gate = null,
+        string? label = null,
+        Action<IServiceCollection>? configure = null)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         foreach (var (key, value) in configuration ?? [])
@@ -489,7 +694,8 @@ public sealed class RecurringCommandTests
             .AddScoped<ScopeMarker>()
             .AddMediator()
             .AddScoped<IRequestHandler<Tick, int>, TickHandler>()
-            .AddRecurringCommand<Tick, int>("Ticks", schedule ?? RecurringSchedule.Every(Interval));
+            .AddRecurringCommand<Tick, int>("Ticks", schedule ?? RecurringSchedule.Every(Interval), label);
+        configure?.Invoke(builder.Services);
 
         var host = builder.Build();
         try
@@ -509,6 +715,9 @@ public sealed class RecurringCommandTests
     // A command that an endpoint would also send: AddRecurringCommand takes any command without parameter.
     public sealed record Ping : ICommand<int>;
 
+    // A second recurring command, which the cycle at start of Tick may follow.
+    public sealed record Tock : ISystemCommand<int>;
+
     // Counts the commands its handlers receive, and makes the cycles numbered failing throw.
     private sealed class Cycles(params int[] failing)
     {
@@ -523,6 +732,9 @@ public sealed class RecurringCommandTests
         public ConcurrentQueue<RecurringCycle?> Contexts { get; } = new();
 
         public int Sent => Commands.Count;
+
+        // How long each command takes on the clock of the test, which its handler advances.
+        public TimeSpan Takes { get; init; }
 
         public int Record(object command, RecurringCycle? sentBy = null)
         {
@@ -583,8 +795,14 @@ public sealed class RecurringCommandTests
     {
         private readonly Channel<DateTimeOffset> _waits = Channel.CreateUnbounded<DateTimeOffset>();
         private readonly Channel<string> _held = Channel.CreateUnbounded<string>();
+        private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Waiting(DateTimeOffset due) => _waits.Writer.TryWrite(due);
+
+        public void Ended() => _ended.TrySetResult();
+
+        // Once the service has ended its schedule at start only, within 10 seconds.
+        public Task EndedAsync() => _ended.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         public void Completed(int response)
         {
@@ -610,13 +828,49 @@ public sealed class RecurringCommandTests
         }
     }
 
-    private sealed class TickHandler(Cycles cycles, ScopeMarker scope, RecurringCycleContext context) : IRequestHandler<Tick, int>
+    private sealed class TickHandler(Cycles cycles, ScopeMarker scope, RecurringCycleContext context, FakeTimeProvider clock) : IRequestHandler<Tick, int>
     {
         public Task<int> Handle(Tick command, CancellationToken cancellationToken)
         {
             cycles.Scopes.Enqueue(scope);
+            clock.Advance(cycles.Takes);
             return Task.FromResult(cycles.Record(command, context.Current));
         }
+    }
+
+    private sealed class TockHandler(Cycles cycles, RecurringCycleContext context) : IRequestHandler<Tock, int>
+    {
+        public Task<int> Handle(Tock command, CancellationToken cancellationToken) => Task.FromResult(cycles.Record(command, context.Current));
+    }
+
+    // The ends of the cycles that ScopedJournal hears, and the scope of each.
+    private sealed class RecordingJournal
+    {
+        private readonly ConcurrentQueue<RecurringCycleEnd> _ends = new();
+
+        public ConcurrentQueue<ScopeMarker> Scopes { get; } = new();
+
+        public RecurringCycleEnd[] Ends => [.. _ends];
+
+        public void Record(RecurringCycleEnd end, ScopeMarker scope)
+        {
+            Scopes.Enqueue(scope);
+            _ends.Enqueue(end);
+        }
+    }
+
+    private sealed class ScopedJournal(RecordingJournal journal, ScopeMarker scope) : IRecurringCycleJournal
+    {
+        public Task RecordAsync(RecurringCycleEnd end, CancellationToken cancellationToken)
+        {
+            journal.Record(end, scope);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class ThrowingJournal : IRecurringCycleJournal
+    {
+        public Task RecordAsync(RecurringCycleEnd end, CancellationToken cancellationToken) => throw new InvalidOperationException("The journal fails.");
     }
 
     private sealed class PingHandler(Cycles cycles) : IRequestHandler<Ping, int>
