@@ -30,7 +30,8 @@ namespace MyApp.IntegrationTests;
 // packages included, unless the test keeps it with KeepHostedService, and each one it removes is logged before the host starts.
 // ASP.NET Core registers its own after them: they always run, as does the publisher of the health checks that AddHealthChecks registers
 // in Shared/Http, which publishes nothing until the application registers an IHealthCheckPublisher.
-// An endpoint that requires an authorization policy is called with app.CreateAuthorizedClient(policy), from AuthorizedClients.
+// An endpoint that requires an authorization policy is called with the client of await app.CreateAuthorizedClientAsync(policy), from
+// AuthorizedClients, which may sign a member in and open their session.
 // The test of data that the application refuses when it starts reads why with app.StartFailure<TException>().
 // The limit of requests by address of Shared/Http is lifted, so that no test meets a 429 it did not ask for, unless the test keeps it
 // with KeepRateLimits(). A request of the test server has no remote address: app.CreateClientFrom(address) gives one to every request
@@ -87,12 +88,27 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     // matches a rule start it. It behaves as one on the shared database.
     public AppFactory(IsolatedDatabase database) => _connectionString = database.ConnectionString;
 
-    // The client of each authorization policy of the application, by the name of the policy, filled once here: it makes a client of
-    // this instance satisfy the policy, such as one that sends the test key that ConfigureWebHost gives the application with
-    // builder.UseSetting, as in [AdminKey.Policy] = client => client.DefaultRequestHeaders.Add(AdminKey.Header, AdminApiKey).
-    internal static readonly Dictionary<string, Action<HttpClient>> AuthorizedClients = new(StringComparer.OrdinalIgnoreCase)
-    {
-    };
+    // The client of each authorization policy of the application, by the name of the policy, filled once here: it creates a client of
+    // the instance it receives, an AppFactory or an instance derived from it with WithWebHostBuilder, that satisfies the policy. One
+    // that sends the test key that ConfigureWebHost gives the application with builder.UseSetting, as in
+    // [AdminKey.Policy] = AuthorizedBy(client => client.DefaultRequestHeaders.Add(AdminKey.Header, AdminApiKey)). One that opens a
+    // session, as in [Policies.Admin] = async app => { ... }: it stores a member with the role that the policy asks in the database
+    // of the instance, under an e-mail of its own, and signs them in with a client of app.CreateClient(), which keeps its cookies,
+    // with the BaseAddress https://localhost for a Secure cookie. When the application asks an antiforgery token with each write, it
+    // reads the token of the session and sends it in a default header of the client.
+    internal static readonly Dictionary<string, Func<WebApplicationFactory<Program>, Task<HttpClient>>> AuthorizedClients =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+        };
+
+    // The entry of AuthorizedClients of a client that <authorize> makes satisfy its policy, such as by a header.
+    internal static Func<WebApplicationFactory<Program>, Task<HttpClient>> AuthorizedBy(Action<HttpClient> authorize) =>
+        app =>
+        {
+            var client = app.CreateClient();
+            authorize(client);
+            return Task.FromResult(client);
+        };
 
     private readonly HashSet<Type> _keptHostedServices = [];
 
@@ -553,17 +569,15 @@ public static class AppFactoryClients
     // A client of the application that satisfies the authorization policy <policy>, from AppFactory.AuthorizedClients, for the tests
     // of an endpoint that requires it: on an AppFactory, or on an instance derived from it with WithWebHostBuilder. A request without
     // authentication goes through CreateClient(), as the test of its 401 does.
-    public static HttpClient CreateAuthorizedClient(this WebApplicationFactory<Program> app, string policy)
+    public static Task<HttpClient> CreateAuthorizedClientAsync(this WebApplicationFactory<Program> app, string policy)
     {
-        if (!AppFactory.AuthorizedClients.TryGetValue(policy, out var authorize))
+        if (!AppFactory.AuthorizedClients.TryGetValue(policy, out var create))
             throw new InvalidOperationException(
                 $"AppFactory has no client for the authorization policy '{policy}'. Add one to AuthorizedClients, in AppFactory.cs of the "
-                + "integration tests: an entry named after the policy that makes a client satisfy it, such as one that sends the test key "
-                + "that ConfigureWebHost gives the application with builder.UseSetting.");
+                + "integration tests: an entry named after the policy that creates a client that satisfies it, such as one that sends the "
+                + "test key that ConfigureWebHost gives the application with builder.UseSetting, or one that signs a member in.");
 
-        var client = app.CreateClient();
-        authorize(client);
-        return client;
+        return create(app);
     }
 }
 

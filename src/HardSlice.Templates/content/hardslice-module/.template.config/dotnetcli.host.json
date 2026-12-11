@@ -4,6 +4,10 @@
     "Route": {
       "longName": "route",
       "shortName": ""
+    },
+    "Require": {
+      "longName": "require",
+      "shortName": ""
     }
   }
 }

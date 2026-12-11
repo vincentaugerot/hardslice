@@ -11,6 +11,9 @@ using MyApp.Domain.ModuleName;
 #endif
 using MyApp.Features.ModuleName;
 using MyApp.Features.ModuleName.QueryName;
+#if (RequireIsConstant)
+using MyApp.Shared.Http;
+#endif
 
 namespace MyApp.IntegrationTests.Features.ModuleName.QueryName;
 
@@ -62,10 +65,16 @@ public sealed class QueryNameTests(PostgresDatabase database)
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
-#if (RequireIsGiven)
+#if (SendsPolicyClient)
 
+#if (RequireIsGiven)
     // The policy AuthorizationPolicyName refuses a request without authentication before the endpoint: its 401 is not in the signature
     // of the endpoint (HS015), this test stands for it. The other tests send the client of the policy, which AppFactory holds.
+#else
+    // The policy of the group of the module, ModuleNameModule.Policy, refuses a request without authentication before the endpoint: its
+    // 401 is not in the signature of the endpoint (HS015), this test stands for it. The other tests send the client of the policy,
+    // which AppFactory holds.
+#endif
     [Fact]
     public async Task Rejects_a_request_without_authentication_before_its_handler()
     {
@@ -76,6 +85,8 @@ public sealed class QueryNameTests(PostgresDatabase database)
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
+
+    // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
 #endif
 #elif (ResultTakesFilters)
 #if (ResultIsSummary)
@@ -256,10 +267,16 @@ public sealed class QueryNameTests(PostgresDatabase database)
         problem.Errors.Keys.ShouldBe([filter]);
     }
 #endif
-#if (RequireIsGiven)
+#if (SendsPolicyClient)
 
+#if (RequireIsGiven)
     // The policy AuthorizationPolicyName refuses a request without authentication before the endpoint: its 401 is not in the signature
     // of the endpoint (HS015), this test stands for it. The other tests send the client of the policy, which AppFactory holds.
+#else
+    // The policy of the group of the module, ModuleNameModule.Policy, refuses a request without authentication before the endpoint: its
+    // 401 is not in the signature of the endpoint (HS015), this test stands for it. The other tests send the client of the policy,
+    // which AppFactory holds.
+#endif
     [Fact]
     public async Task Rejects_a_request_without_authentication_before_its_handler()
     {
@@ -276,6 +293,8 @@ public sealed class QueryNameTests(PostgresDatabase database)
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
+
+    // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
 #endif
 #elif (ResultIsComputed)
     [Fact]
@@ -300,10 +319,16 @@ public sealed class QueryNameTests(PostgresDatabase database)
         Assert.Fail("TODO(hardslice): assert each value of ResultDtoName that the handler computes.");
 #endif
     }
-#if (RequireIsGiven)
+#if (SendsPolicyClient)
 
+#if (RequireIsGiven)
     // The policy AuthorizationPolicyName refuses a request without authentication before the endpoint: its 401 is not in the signature
     // of the endpoint (HS015), this test stands for it. The other tests send the client of the policy, which AppFactory holds.
+#else
+    // The policy of the group of the module, ModuleNameModule.Policy, refuses a request without authentication before the endpoint: its
+    // 401 is not in the signature of the endpoint (HS015), this test stands for it. The other tests send the client of the policy,
+    // which AppFactory holds.
+#endif
     [Fact]
     public async Task Rejects_a_request_without_authentication_before_its_handler()
     {
@@ -314,6 +339,8 @@ public sealed class QueryNameTests(PostgresDatabase database)
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
+
+    // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
 #endif
 #else
     [Fact]
@@ -330,10 +357,16 @@ public sealed class QueryNameTests(PostgresDatabase database)
         dtos.Select(dto => dto.Id).ShouldContain(id);
         Assert.Fail("TODO(hardslice): assert the values of ResultDtoName that the use case reads, and its filter and order if any.");
     }
-#if (RequireIsGiven)
+#if (SendsPolicyClient)
 
+#if (RequireIsGiven)
     // The policy AuthorizationPolicyName refuses a request without authentication before the endpoint: its 401 is not in the signature
     // of the endpoint (HS015), this test stands for it. The other tests send the client of the policy, which AppFactory holds.
+#else
+    // The policy of the group of the module, ModuleNameModule.Policy, refuses a request without authentication before the endpoint: its
+    // 401 is not in the signature of the endpoint (HS015), this test stands for it. The other tests send the client of the policy,
+    // which AppFactory holds.
+#endif
     [Fact]
     public async Task Rejects_a_request_without_authentication_before_its_handler()
     {
@@ -344,6 +377,8 @@ public sealed class QueryNameTests(PostgresDatabase database)
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
+
+    // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
 #endif
 #endif
 #if (!ResultIsComputed)

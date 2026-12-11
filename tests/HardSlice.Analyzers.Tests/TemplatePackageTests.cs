@@ -225,7 +225,7 @@ public sealed class TemplatePackageTests
         template.RootElement.GetProperty("sources")[0].GetProperty("modifiers")[0].GetProperty("condition").GetString().ShouldBe("(!Accepted)");
         // The lines to add, then, with --require, what its policy asks (PB-081): nothing else is printed.
         postActions.Where(action => !action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal))
-            .Select(action => action.GetProperty("condition").GetString()).ShouldBe(["(Accepted)", "(Accepted && RequireIsGiven)"]);
+            .Select(action => action.GetProperty("condition").GetString()).ShouldBe(["(Accepted)", "(Accepted && SendsPolicyClient && ModuleHasPolicy)", "(Accepted && RequireIsGiven)"]);
     }
 
     // PB-064: --parameters none generates an empty command without validator nor validator tests, and refuses --response none, whose
@@ -1095,27 +1095,23 @@ public sealed class TemplatePackageTests
         foreach (var (given, value, matches) in new[] { ("RequireIsGiven", "", false), ("RequireIsGiven", "AdminKey", true) })
             Matches(symbols, given, value).ShouldBe(matches);
 
-        // The client of the tests: the policy's own with --require, the anonymous one without, at the same call sites.
+        // The client of the tests: the policy's own with --require, awaited (PB-153), the anonymous one without, at the same call sites.
         var client = symbols.GetProperty("TestClient");
         client.GetProperty("replaces").GetString().ShouldBe("app.CreateClient().");
-        client.GetProperty("parameters").GetProperty("source").GetString().ShouldBe("RequireOrUnbound");
-        var steps = client.GetProperty("parameters").GetProperty("steps").EnumerateArray()
-            .Select(step => (Regex: step.GetProperty("regex").GetString()!, Replacement: step.GetProperty("replacement").GetString()!))
-            .ToArray();
-        string Client(string policy) => steps.Aggregate(policy, (value, step) => Regex.Replace(value, step.Regex, step.Replacement));
-        Client("AdminKey").ShouldBe("app.CreateAuthorizedClient(\"AdminKey\").");
-        Client("").ShouldBe("app.CreateClient().");
+        client.GetProperty("parameters").GetProperty("source").GetString().ShouldBe("ClientPolicy");
+        Client(symbols, "AdminKey", "").ShouldBe("(await app.CreateAuthorizedClientAsync(\"AdminKey\")).");
+        Client(symbols, "", "").ShouldBe("app.CreateClient().");
 
         var postActions = config.GetProperty("postActions").EnumerateArray().ToArray();
         postActions.Single(action => action.GetProperty("id").GetString() == "refuseInvalidPolicy").GetProperty("condition").GetString().ShouldBe("(!RequireIsValid)");
         var instruction = postActions.Single(action => action.GetProperty("id").GetString() == "requirePolicy");
         instruction.GetProperty("condition").GetString().ShouldBe("(Accepted && RequireIsGiven)");
         instruction.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!.ShouldContain(
-            "Its integration tests send their requests through app.CreateAuthorizedClient(\"AuthorizationPolicyName\"), which fails until AuthorizedClients, in tests/MyApp.IntegrationTests/AppFactory.cs, holds the client of that policy");
+            "Its integration tests send their requests through await app.CreateAuthorizedClientAsync(AuthorizationPolicyArgument), which fails until AuthorizedClients, in tests/MyApp.IntegrationTests/AppFactory.cs, holds the client of that policy");
         Array.IndexOf(postActions, instruction).ShouldBe(postActions.Length - 1);
 
         var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", name, $"{name}.cs"));
-        Regex.Matches(slice, "\n            \\.RequireAuthorization\\(\"AuthorizationPolicyName\"\\);\n").Count.ShouldBe(endpoints);
+        Regex.Matches(slice, "\n            \\.RequireAuthorization\\(AuthorizationPolicyArgument\\);\n").Count.ShouldBe(endpoints);
         var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", name, $"{name}Tests.cs"));
         Regex.Matches(tests, "public async Task Rejects_a_request_without_authentication_before_its_handler\\(\\)").Count.ShouldBe(unauthorizedTests);
         Regex.Matches(tests, "var anonymous = app\\.CreateClient\\(\\);").Count.ShouldBe(unauthorizedTests);
@@ -1130,6 +1126,186 @@ public sealed class TemplatePackageTests
         postActions.Single(action => action.GetProperty("id").GetString() == "refuseRequireWithoutEndpoint").GetProperty("condition").GetString()
             .ShouldBe("(RequireWithoutEndpoint)");
     }
+
+    // PB-153: hardslice-module --require holds the policy of the group in <Module>Module.Policy.cs, which the slice templates find
+    // in HardSliceSliceFiles: without --require of their own, the tests of a slice of that module send the client of the constant of
+    // the module, and test its 401. The policy of --require comes first, and a module without that file keeps app.CreateClient().
+    [Theory]
+    [InlineData("hardslice-command", 2)]
+    [InlineData("hardslice-query", 4)]
+    public void Slice_item_templates_send_the_client_of_the_policy_of_the_group_of_their_module(string templateName, int unauthorizedTests)
+    {
+        var repository = FindRepositoryRoot();
+        var root = templateName == "hardslice-command" ? CommandTemplateRoot(repository) : QueryTemplateRoot(repository);
+        var name = templateName == "hardslice-command" ? "CommandName" : "QueryName";
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        var config = template.RootElement;
+        var symbols = config.GetProperty("symbols");
+        const string Rooms = "/s/src/App/Features/Rooms/RoomsModule.cs;/s/src/App/Features/Rooms/Book/Book.cs";
+        const string Policy = ";/s/src/App/Features/Rooms/RoomsModule.Policy.cs";
+
+        symbols.GetProperty("SliceFiles").GetProperty("binding").GetString().ShouldBe("msbuild:HardSliceSliceFiles");
+        Client(symbols, "", Rooms + Policy).ShouldBe("(await app.CreateAuthorizedClientAsync(RoomsModule.Policy)).");
+        Client(symbols, "", @"C:\s\src\App\Features\Rooms\RoomsModule.Policy.cs;C:\s\src\App\Features\Rooms\RoomsModule.cs")
+            .ShouldBe("(await app.CreateAuthorizedClientAsync(RoomsModule.Policy)).");
+        Client(symbols, "AdminKey", Rooms + Policy).ShouldBe("(await app.CreateAuthorizedClientAsync(\"AdminKey\")).");
+        Client(symbols, "", Rooms).ShouldBe("app.CreateClient().");
+        Client(symbols, "", Rooms + ";/s/src/App/Features/Bookings/BookingsModule.Policy.cs").ShouldBe("app.CreateClient().");
+        Client(symbols, "", Rooms + ";/s/src/App/Features/Rooms/Book/RoomsModule.Policy.cs").ShouldBe("app.CreateClient().");
+        Client(symbols, "", "").ShouldBe("app.CreateClient().");
+        var inputs = new Dictionary<string, string> { ["Module"] = "Rooms", ["SliceFiles"] = Rooms + Policy };
+        Evaluated(symbols, "ModuleHasPolicy", inputs).ShouldBe("true");
+        symbols.GetProperty("SendsPolicyClient").GetProperty("value").GetString()!.ShouldContain("(RequireIsGiven || ModuleHasPolicy)");
+
+        var postActions = config.GetProperty("postActions").EnumerateArray().ToArray();
+        var instruction = postActions.Single(action => action.GetProperty("id").GetString() == "modulePolicy");
+        instruction.GetProperty("condition").GetString().ShouldBe("(Accepted && SendsPolicyClient && ModuleHasPolicy)");
+        instruction.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!.ShouldContain(
+            "The integration tests of the slice send their requests through await app.CreateAuthorizedClientAsync(ModuleNameModule.Policy), which fails until AuthorizedClients");
+
+        // The test of the 401 of either policy, and the marker of the test of a 403, which the template cannot know.
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", name, $"{name}Tests.cs"));
+        Regex.Matches(tests, "#if \\(SendsPolicyClient\\)\n\n#if \\(RequireIsGiven\\)\n").Count.ShouldBe(unauthorizedTests);
+        tests.ShouldNotContain("#if (RequireIsGiven)\n\n");
+        Regex.Matches(tests, "\n    // The policy of the group of the module, ModuleNameModule.Policy, refuses a request without authentication").Count.ShouldBe(unauthorizedTests);
+        Regex.Matches(tests, "\n    // TODO\\(hardslice\\): when the policy admits some authenticated clients and refuses others, such as members by their role, "
+            + "test the 403 of a client that it refuses; otherwise remove this marker\\.\n#endif\n").Count.ShouldBe(unauthorizedTests);
+    }
+
+    // PB-153: --require takes a constant of the application, PascalCase names joined by dots, written as is with the using of Shared/Http,
+    // or a name, written as a string, in the endpoint, the tests and the contract of a module.
+    [Theory]
+    [InlineData("Policies.Admin", "Policies.Admin", true)]
+    [InlineData("MyApp.Shared.Http.Policies.Admin", "MyApp.Shared.Http.Policies.Admin", true)]
+    [InlineData("Admin.Key", "Admin.Key", true)]
+    [InlineData("Admin_Key2", "\"Admin_Key2\"", false)]
+    [InlineData("AdminKey", "\"AdminKey\"", false)]
+    [InlineData("admin.key", "\"admin.key\"", false)]
+    [InlineData("Policies.admin", "\"Policies.admin\"", false)]
+    [InlineData("scope:write", "\"scope:write\"", false)]
+    [InlineData("Admin-Key.Read", "\"Admin-Key.Read\"", false)]
+    [InlineData("", "", false)]
+    public void Item_templates_write_a_policy_given_by_its_constant_as_is(string policy, string argument, bool constant)
+    {
+        var repository = FindRepositoryRoot();
+        foreach (var root in new[] { CommandTemplateRoot(repository), QueryTemplateRoot(repository), ModuleTemplateRoot(repository) })
+        {
+            using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+            var symbols = template.RootElement.GetProperty("symbols");
+
+            Evaluated(symbols, "RequireArgument", new Dictionary<string, string> { ["Require"] = policy }).ShouldBe(argument);
+            Matches(symbols, "RequireIsConstant", policy).ShouldBe(constant);
+            Matches(symbols, "RequireIsValid", policy).ShouldBeTrue();
+            symbols.GetProperty("RequireArgument").GetProperty("replaces").GetString().ShouldBe("AuthorizationPolicyArgument");
+        }
+
+        foreach (var file in new[]
+        {
+            Path.Combine(CommandTemplateRoot(repository), "src", "MyApp", "Features", "ModuleName", "CommandName", "CommandName.cs"),
+            Path.Combine(CommandTemplateRoot(repository), "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"),
+            Path.Combine(QueryTemplateRoot(repository), "src", "MyApp", "Features", "ModuleName", "QueryName", "QueryName.cs"),
+            Path.Combine(QueryTemplateRoot(repository), "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "QueryName", "QueryNameTests.cs"),
+            Path.Combine(ModuleTemplateRoot(repository), "src", "MyApp", "Features", "ModuleName", "ModuleNameModule.Policy.cs"),
+        })
+            File.ReadAllText(file).ShouldContain("#if (RequireIsConstant)\nusing MyApp.Shared.Http;\n");
+    }
+
+    // PB-153: hardslice-module --require <policy> chains the policy on the group of the module, and holds it in the constant Policy
+    // of <Module>Module.Policy.cs, the file that the slice templates find. Without --require, the contract is the one of before, alone.
+    [Fact]
+    public void Module_item_template_requires_the_policy_of_require_on_its_group()
+    {
+        var repository = FindRepositoryRoot();
+        var root = ModuleTemplateRoot(repository);
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        using var host = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "dotnetcli.host.json")));
+        var config = template.RootElement;
+        var symbols = config.GetProperty("symbols");
+
+        symbols.GetProperty("Require").GetProperty("datatype").GetString().ShouldBe("text");
+        symbols.GetProperty("Require").TryGetProperty("defaultValue", out _).ShouldBeFalse();
+        host.RootElement.GetProperty("symbolInfo").GetProperty("Require").GetProperty("longName").GetString().ShouldBe("require");
+        symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("RequireIsValid");
+        foreach (var (name, valid) in new[] { ("Admin", true), ("Policies.Admin", true), ("", true), ("probe admin", false), ("admin\"key", false) })
+            Matches(symbols, "RequireIsValid", name).ShouldBe(valid);
+        var policyFile = config.GetProperty("sources")[0].GetProperty("modifiers").EnumerateArray()
+            .Single(modifier => modifier.GetProperty("condition").GetString() == "(!RequireIsGiven)");
+        policyFile.GetProperty("exclude").EnumerateArray().Select(path => path.GetString()).ShouldBe(["src/MyApp/Features/ModuleName/ModuleNameModule.Policy.cs"]);
+
+        var contract = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "ModuleNameModule.cs"));
+        contract.ShouldContain("#if (RequireIsGiven)\npublic static partial class ModuleNameModule\n#else\npublic static class ModuleNameModule\n#endif\n");
+        contract.ShouldContain("        var group = endpoints.MapGroup(Route).RequireAuthorization(Policy);\n");
+        contract.ShouldContain("#else\n    // Each slice maps its endpoint on the group of the module: <Slice>Endpoint.Map(group).\n"
+            + "    public static IEndpointRouteBuilder MapModuleNameModule(this IEndpointRouteBuilder endpoints)\n    {\n"
+            + "        var group = endpoints.MapGroup(Route);\n        return endpoints;\n    }\n#endif\n}\n");
+        var policy = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "ModuleNameModule.Policy.cs"));
+        policy.ShouldContain("public static partial class ModuleNameModule\n");
+        policy.ShouldContain("    public const string Policy = AuthorizationPolicyArgument;\n");
+
+        // The file that the slice templates find is the one that the module template creates.
+        using var command = JsonDocument.Parse(File.ReadAllText(Path.Combine(CommandTemplateRoot(repository), ".template.config", "template.json")));
+        Evaluated(command.RootElement.GetProperty("symbols"), "ModulePolicy",
+            new Dictionary<string, string> { ["Module"] = "ModuleName", ["SliceFiles"] = "/s/src/MyApp/Features/ModuleName/ModuleNameModule.Policy.cs" })
+            .ShouldBe("ModuleNameModule.Policy");
+
+        var postActions = config.GetProperty("postActions").EnumerateArray().ToArray();
+        postActions.Single(action => action.GetProperty("id").GetString() == "refuseInvalidPolicy").GetProperty("condition").GetString().ShouldBe("(!RequireIsValid)");
+        var instruction = postActions.Single(action => action.GetProperty("id").GetString() == "requirePolicy");
+        instruction.GetProperty("condition").GetString().ShouldBe("(Accepted && RequireIsGiven)");
+        instruction.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!.ShouldContain(
+            "The integration tests of the slices that dotnet new hardslice-command and hardslice-query generate in the module send their requests through await app.CreateAuthorizedClientAsync(ModuleNameModule.Policy)");
+    }
+
+    // PB-153: an application that filled AuthorizedClients with entries of the synchronous dictionary keeps them through dotnet
+    // hardslice upgrade, which merges AppFactory.cs: their lines meet the changed lines of the declaration in a conflict, which the
+    // upgrade lists. An AppFactory without entry takes the new declaration without conflict.
+    [Fact]
+    public async Task Upgrade_signals_the_synchronous_entries_of_AuthorizedClients_by_a_conflict()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        const string Synchronous = "    internal static readonly Dictionary<string, Action<HttpClient>> AuthorizedClients = new(StringComparer.OrdinalIgnoreCase)\n    {\n    };";
+        const string Asynchronous = "    internal static readonly Dictionary<string, Func<WebApplicationFactory<Program>, Task<HttpClient>>> AuthorizedClients =\n"
+            + "        new(StringComparer.OrdinalIgnoreCase)\n        {\n        };";
+        const string Entry = "        [AdminKey.Policy] = client => client.DefaultRequestHeaders.Add(AdminKey.Header, AdminApiKey),";
+        var template = File.ReadAllText(Path.Combine(TemplateRoot(FindRepositoryRoot()), "tests", "MyApp.IntegrationTests", "AppFactory.cs"));
+        template.ShouldContain(Asynchronous);
+        var @base = template.Replace(Asynchronous, Synchronous);
+        var folder = Directory.CreateTempSubdirectory("hardslice-authorized-clients-");
+        try
+        {
+            async Task<(int ExitCode, string Merged)> MergeAsync(string solution)
+            {
+                await File.WriteAllTextAsync(Path.Combine(folder.FullName, "solution.cs"), solution, cancellationToken);
+                await File.WriteAllTextAsync(Path.Combine(folder.FullName, "base.cs"), @base, cancellationToken);
+                await File.WriteAllTextAsync(Path.Combine(folder.FullName, "template.cs"), template, cancellationToken);
+                var start = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = folder.FullName, RedirectStandardOutput = true, RedirectStandardError = true };
+                foreach (var argument in new[] { "merge-file", "-p", "--diff3", "solution.cs", "base.cs", "template.cs" })
+                    start.ArgumentList.Add(argument);
+                using var process = System.Diagnostics.Process.Start(start)!;
+                var merged = await process.StandardOutput.ReadToEndAsync(cancellationToken);
+                await process.WaitForExitAsync(cancellationToken);
+                return (process.ExitCode, merged);
+            }
+
+            var (exitCode, merged) = await MergeAsync(@base.Replace(Synchronous, Synchronous.Replace("    {\n", "    {\n" + Entry + "\n")));
+            exitCode.ShouldBe(1);
+            merged.ShouldContain("<<<<<<< solution.cs\n" + Synchronous.Split('\n')[0]);
+            merged.ShouldContain(Entry);
+
+            (exitCode, merged) = await MergeAsync(@base);
+            exitCode.ShouldBe(0);
+            merged.ShouldBe(template);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    // The client that the tests of a slice of the module Rooms send, from the symbols of its template, for <require> given to --require
+    // and the files <sliceFiles> that HardSliceSliceFiles lists.
+    private static string Client(JsonElement symbols, string require, string sliceFiles) =>
+        Evaluated(symbols, "TestClient", new Dictionary<string, string> { ["Require"] = require, ["Module"] = "Rooms", ["SliceFiles"] = sliceFiles });
 
     // PB-081: the policy is written in a string of the endpoint and in the printed lines: a name the code could not hold is refused.
     [Theory]
@@ -1157,15 +1333,21 @@ public sealed class TemplatePackageTests
     }
 
     // PB-081: AppFactory, which the application owns, holds the client of each authorization policy, filled once, and names where to
-    // add a missing one.
+    // add a missing one. PB-153: the client of an entry is created asynchronously, so that it can open a session, and AuthorizedBy
+    // keeps the shape of an entry that only changes a client, such as by a header.
     [Fact]
     public void AppFactory_holds_the_client_of_each_authorization_policy()
     {
         var appFactory = File.ReadAllText(Path.Combine(TemplateRoot(FindRepositoryRoot()), "tests", "MyApp.IntegrationTests", "AppFactory.cs"));
 
-        appFactory.ShouldContain("internal static readonly Dictionary<string, Action<HttpClient>> AuthorizedClients = new(StringComparer.OrdinalIgnoreCase)\n    {\n    };");
+        appFactory.ShouldContain("internal static readonly Dictionary<string, Func<WebApplicationFactory<Program>, Task<HttpClient>>> AuthorizedClients =\n"
+            + "        new(StringComparer.OrdinalIgnoreCase)\n        {\n        };");
+        appFactory.ShouldContain("internal static Func<WebApplicationFactory<Program>, Task<HttpClient>> AuthorizedBy(Action<HttpClient> authorize) =>");
+        appFactory.ShouldContain("[AdminKey.Policy] = AuthorizedBy(client => client.DefaultRequestHeaders.Add(AdminKey.Header, AdminApiKey))");
+        appFactory.ShouldContain("One that opens a\n    // session, as in [Policies.Admin] = async app => { ... }");
         // An extension of WebApplicationFactory<Program>: an instance derived with WithWebHostBuilder, as Ghostline's tests use, has it too.
-        appFactory.ShouldContain("public static HttpClient CreateAuthorizedClient(this WebApplicationFactory<Program> app, string policy)");
+        appFactory.ShouldContain("public static Task<HttpClient> CreateAuthorizedClientAsync(this WebApplicationFactory<Program> app, string policy)");
+        appFactory.ShouldNotContain("CreateAuthorizedClient(");
         appFactory.ShouldContain("$\"AppFactory has no client for the authorization policy '{policy}'. Add one to AuthorizedClients, in AppFactory.cs of the \"");
         appFactory.ShouldNotContain("#if");
     }
@@ -1253,12 +1435,16 @@ public sealed class TemplatePackageTests
         section.ShouldContain("dotnet new hardslice-command --project src/MyApp/MyApp.csproj --module <Module> --name <Slice> --route <route> --require <policy>");
         section.ShouldContain("`--require` is refused with `--endpoint none`, `--every` and `--daily-at`");
         section.ShouldContain("an entry of `AuthorizedClients` named after the policy");
-        // PB-092: the generated literal gives way to the constant of the application, so that a renamed policy keeps one name. The pack
-        // copies add-slice into .agents/skills/ as is, which the test of the pack checks.
-        section.ShouldContain(
-            "`--require` writes the name of the policy as a literal, in the endpoint and in the tests: when the application names its policy in a "
-            + "constant, such as `AdminKey.Policy` in `Shared/Http`, replace each literal with that constant, `.RequireAuthorization(AdminKey.Policy)` "
-            + "and `app.CreateAuthorizedClient(AdminKey.Policy)`, with the `using` of its namespace, so that the policy keeps one name.");
+        // PB-092, then PB-153: the constant of the application, which --require now writes as is, so that a renamed policy keeps one
+        // name. The pack copies add-slice into .agents/skills/ as is, which the test of the pack checks.
+        section.ShouldContain("the constant of the policy, such as `--require AdminKey.Policy` for a constant of `Shared/Http`, or its full name, written as is");
+        section.ShouldContain("Prefer the constant, so that the policy keeps one name");
+        // PB-153: the asynchronous client of a session, the policy of the group of a module, and the marker of the test of a 403.
+        section.ShouldContain("`[AdminKey.Policy] = AuthorizedBy(client => client.DefaultRequestHeaders.Add(AdminKey.Header, AdminApiKey))`");
+        section.ShouldContain("A session: `[Policies.Admin] = async app => { ... }`");
+        section.ShouldContain("A policy on the group comes from `dotnet new hardslice-module --require <policy>`");
+        section.ShouldContain("test the 403 of a client that it refuses");
+        section.ShouldNotContain("CreateAuthorizedClient(");
         section.ShouldContain("`docs/rules/HS015.md`");
         addSlice.ShouldNotContain("add-authorization");
     }
@@ -1837,7 +2023,7 @@ public sealed class TemplatePackageTests
         template.RootElement.GetProperty("sources")[0].GetProperty("modifiers")[0].GetProperty("condition").GetString().ShouldBe("(!Accepted)");
         // The lines to add, then, with --require, what its policy asks (PB-081): nothing else is printed.
         postActions.Where(action => !action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal))
-            .Select(action => action.GetProperty("condition").GetString()).ShouldBe(["(Accepted)", "(Accepted && RequireIsGiven)"]);
+            .Select(action => action.GetProperty("condition").GetString()).ShouldBe(["(Accepted)", "(Accepted && SendsPolicyClient && ModuleHasPolicy)", "(Accepted && RequireIsGiven)"]);
     }
 
     // PB-106: --result summary computes one nullable DTO on the aggregates that the filters of --parameters select, read as those of
@@ -2089,12 +2275,12 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(6);
+        refusals.Length.ShouldBe(7);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
         template.RootElement.GetProperty("sources")[0].GetProperty("modifiers")[0].GetProperty("condition").GetString().ShouldBe("(!Accepted)");
-        postActions.Last().GetProperty("condition").GetString().ShouldBe("(Accepted)");
+        postActions.Single(action => action.GetProperty("id").GetString() == "registerModule").GetProperty("condition").GetString().ShouldBe("(Accepted)");
     }
 
     // hardslice-aggregate generates the root, its identifier, its mapping in the module and its unit tests, and nothing else: no migration.
@@ -4865,7 +5051,8 @@ public sealed class TemplatePackageTests
     [
         ".template.config/dotnetcli.host.json",
         ".template.config/template.json",
-        "src/MyApp/Features/ModuleName/ModuleNameModule.cs"
+        "src/MyApp/Features/ModuleName/ModuleNameModule.cs",
+        "src/MyApp/Features/ModuleName/ModuleNameModule.Policy.cs"
     ];
 
     private static readonly string[] AggregateTemplateFiles =

@@ -4,6 +4,9 @@ using FluentValidation;
 #if ((ResponseIsNone || DtoOrNotFound) && !EndpointIsNone)
 using Microsoft.AspNetCore.Http.HttpResults;
 #endif
+#if (RequireIsConstant)
+using MyApp.Shared.Http;
+#endif
 using MyApp.Shared.Messaging;
 
 namespace MyApp.Features.ModuleName.CommandName;
@@ -170,37 +173,37 @@ internal static class CommandNameEndpoint
 #if (RequireIsGiven && ParametersIsNone)
         group.MapPost("/command-route", async (IMediator mediator, CancellationToken cancellationToken) =>
                 TypedResults.Ok(await mediator.Send(new CommandNameCommand(), cancellationToken)))
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven && ReadsIdFromRoute && ResponseIsNone)
         group.MapPost("/command-id-route", async Task<Results<NoContent, NotFound>> (Guid id, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(new CommandNameCommand(id), cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())
             .ProducesValidationProblem()
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven && ReadsIdFromRoute && DtoOrNotFound)
         group.MapPost("/command-id-route", async Task<Results<Ok<ResponseTypeName>, NotFound>> (Guid id, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(new CommandNameCommand(id), cancellationToken) is { } response ? TypedResults.Ok(response) : TypedResults.NotFound())
             .ProducesValidationProblem()
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven && ReadsIdFromRoute)
         group.MapPost("/command-id-route", async (Guid id, IMediator mediator, CancellationToken cancellationToken) =>
                 TypedResults.Ok(await mediator.Send(new CommandNameCommand(id), cancellationToken)))
             .ProducesValidationProblem()
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven && ResponseIsNone)
         group.MapPost("/command-route", async Task<Results<NoContent, NotFound>> (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(command, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())
             .ProducesValidationProblem()
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven && DtoOrNotFound)
         group.MapPost("/command-route", async Task<Results<Ok<ResponseTypeName>, NotFound>> (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(command, cancellationToken) is { } response ? TypedResults.Ok(response) : TypedResults.NotFound())
             .ProducesValidationProblem()
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven)
         group.MapPost("/command-route", async (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
                 TypedResults.Ok(await mediator.Send(command, cancellationToken)))
             .ProducesValidationProblem()
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (ParametersIsNone)
         group.MapPost("/command-route", async (IMediator mediator, CancellationToken cancellationToken) =>
             TypedResults.Ok(await mediator.Send(new CommandNameCommand(), cancellationToken)));

@@ -86,7 +86,7 @@
     "Require": {
       "type": "parameter",
       "datatype": "text",
-      "description": "Protects the endpoint with the authorization policy of that name, which the application registers in Shared/Http with its authentication scheme, such as AdminKey: the endpoint chains .RequireAuthorization(\"<policy>\"), an integration test asserts its 401 without authentication, and the other tests send their requests through app.CreateAuthorizedClient(\"<policy>\"), the client of that policy that AppFactory.AuthorizedClients holds. A name of letters, digits, '.', '_', ':' and '-', starting with a letter."
+      "description": "Protects the endpoint with the authorization policy of that name, which the application registers in Shared/Http with its authentication scheme, such as AdminKey: the endpoint chains .RequireAuthorization(\"<policy>\"), an integration test asserts its 401 without authentication, and the other tests send their requests through await app.CreateAuthorizedClientAsync(\"<policy>\"), the client of that policy that AppFactory.AuthorizedClients holds. A name of letters, digits, '.', '_', ':' and '-', starting with a letter, written as a string, or a constant of the application, PascalCase names joined by dots, such as Policies.Admin, of Shared/Http or by its full name, written as is. Without it, the slice of a module whose group requires a policy, which hardslice-module --require holds in <Module>Module.Policy.cs, has the same tests with the client of that policy."
     },
     "Dto": {
       "type": "parameter",
@@ -102,6 +102,10 @@
     "ModuleFiles": {
       "type": "bind",
       "binding": "msbuild:HardSliceModuleFiles"
+    },
+    "SliceFiles": {
+      "type": "bind",
+      "binding": "msbuild:HardSliceSliceFiles"
     },
     "Unbound": {
       "type": "generated",
@@ -146,16 +150,135 @@
         "pattern": "^(?:|[A-Za-z][A-Za-z0-9_.:-]*)$"
       }
     },
+    "RequireIsConstant": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "RequireOrUnbound",
+        "pattern": "^[A-Z][A-Za-z0-9_]*(?:\\.[A-Z][A-Za-z0-9_]*)+$"
+      }
+    },
+    "RequireArgument": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "RequireOrUnbound",
+        "steps": [
+          {
+            "regex": "^(?![A-Z][A-Za-z0-9_]*(?:\\.[A-Z][A-Za-z0-9_]*)+$)(.+)$",
+            "replacement": "\"$1\""
+          }
+        ]
+      },
+      "fileRename": "AuthorizationPolicyArgument",
+      "replaces": "AuthorizationPolicyArgument"
+    },
+    "SliceFilesOrEmpty": {
+      "type": "generated",
+      "generator": "coalesce",
+      "parameters": {
+        "sourceVariableName": "SliceFiles",
+        "fallbackVariableName": "Unbound"
+      }
+    },
+    "ModulePolicyProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "Module"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "SliceFilesOrEmpty"
+          }
+        ]
+      }
+    },
+    "ModuleHasPolicy": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "ModulePolicyProbe",
+        "pattern": "^([A-Za-z0-9]+)\\|(?:.*;)?[^;]*[/\\\\]Features[/\\\\]\\1[/\\\\]\\1Module\\.Policy\\.cs(?:;|$)"
+      }
+    },
+    "ModulePolicy": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "ModulePolicyProbe",
+        "steps": [
+          {
+            "regex": "^([A-Za-z0-9]+)\\|(?:.*;)?[^;]*[/\\\\]Features[/\\\\]\\1[/\\\\]\\1Module\\.Policy\\.cs(?:;.*)?$",
+            "replacement": "$1Module.Policy"
+          },
+          {
+            "regex": "^[^|]*\\|.*$",
+            "replacement": ""
+          }
+        ]
+      }
+    },
+    "ClientPolicyProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "RequireArgument"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "ModulePolicy"
+          }
+        ]
+      }
+    },
+    "ClientPolicy": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "ClientPolicyProbe",
+        "steps": [
+          {
+            "regex": "^\\|(.*)$",
+            "replacement": "$1"
+          },
+          {
+            "regex": "^([^|]+)\\|.*$",
+            "replacement": "$1"
+          }
+        ]
+      }
+    },
+    "SendsPolicyClient": {
+      "type": "computed",
+      "value": "(RequireIsGiven || ModuleHasPolicy)"
+    },
     "TestClient": {
       "type": "generated",
       "generator": "regex",
       "replaces": "app.CreateClient().",
       "parameters": {
-        "source": "RequireOrUnbound",
+        "source": "ClientPolicy",
         "steps": [
           {
             "regex": "^(.+)$",
-            "replacement": "app.CreateAuthorizedClient(\"$1\")."
+            "replacement": "(await app.CreateAuthorizedClientAsync($1))."
           },
           {
             "regex": "^$",
@@ -1938,6 +2061,24 @@
       "continueOnError": true
     },
     {
+      "id": "modulePolicy",
+      "condition": "(Accepted && SendsPolicyClient && ModuleHasPolicy)",
+      "description": "What the policy of the group of the module asks of the tests.",
+      "actionId": "AC1156F7-BB77-4DB8-B28F-24EEBCCA1E5C",
+      "applyFileRenamesToManualInstructions": true,
+      "manualInstructions": [
+        {
+          "condition": "(!RequireIsGiven)",
+          "text": "The group of the module requires its authorization policy, ModuleNameModule.Policy, in src/MyApp/Features/ModuleName/ModuleNameModule.Policy.cs. The integration tests of the slice send their requests through await app.CreateAuthorizedClientAsync(ModuleNameModule.Policy), which fails until AuthorizedClients, in tests/MyApp.IntegrationTests/AppFactory.cs, holds the client of that policy, and assert its 401 without authentication."
+        },
+        {
+          "condition": "(RequireIsGiven)",
+          "text": "The group of the module also requires its authorization policy, ModuleNameModule.Policy, in src/MyApp/Features/ModuleName/ModuleNameModule.Policy.cs: the client of the policy of --require, which the integration tests of the slice send, satisfies both."
+        }
+      ],
+      "continueOnError": true
+    },
+    {
       "id": "requirePolicy",
       "condition": "(Accepted && RequireIsGiven)",
       "description": "What the policy of the endpoint asks of the application and of its tests.",
@@ -1945,7 +2086,7 @@
       "applyFileRenamesToManualInstructions": true,
       "manualInstructions": [
         {
-          "text": "The endpoint requires the authorization policy AuthorizationPolicyName, which the application registers in src/MyApp/Shared/Http/ with its authentication scheme (docs/rules/HS015.md). Its integration tests send their requests through app.CreateAuthorizedClient(\"AuthorizationPolicyName\"), which fails until AuthorizedClients, in tests/MyApp.IntegrationTests/AppFactory.cs, holds the client of that policy, and assert its 401 without authentication."
+          "text": "The endpoint requires the authorization policy AuthorizationPolicyName, which the application registers in src/MyApp/Shared/Http/ with its authentication scheme (docs/rules/HS015.md). Its integration tests send their requests through await app.CreateAuthorizedClientAsync(AuthorizationPolicyArgument), which fails until AuthorizedClients, in tests/MyApp.IntegrationTests/AppFactory.cs, holds the client of that policy, and assert its 401 without authentication."
         }
       ],
       "continueOnError": true

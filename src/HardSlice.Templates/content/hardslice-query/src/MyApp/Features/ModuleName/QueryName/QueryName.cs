@@ -9,6 +9,9 @@ using Microsoft.EntityFrameworkCore;
 // --aggregate names a type of this namespace: an unknown aggregate does not compile here.
 using MyApp.Domain.ModuleName;
 #endif
+#if (RequireIsConstant)
+using MyApp.Shared.Http;
+#endif
 using MyApp.Shared.Messaging;
 #if (!ResultIsComputed)
 using MyApp.Shared.Persistence;
@@ -168,21 +171,21 @@ internal static class QueryNameEndpoint
 #if (RequireIsGiven && ResultIsSingle)
         group.MapGet("/query-id-route", async Task<Results<Ok<ResultDtoName>, NotFound>> (Guid id, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(new QueryNameQuery(id), cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound())
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven && ResultIsSummary)
         group.MapGet("/query-route", async Task<Results<Ok<ResultDtoName>, NotFound>> ([AsParameters] QueryNameQuery query, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(query, cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound())
             .ProducesValidationProblem()
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven && EndpointTakesQuery)
         group.MapGet("/query-route", async ([AsParameters] QueryNameQuery query, IMediator mediator, CancellationToken cancellationToken) =>
                 TypedResults.Ok(await mediator.Send(query, cancellationToken)))
             .ProducesValidationProblem()
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven)
         group.MapGet("/query-route", async (IMediator mediator, CancellationToken cancellationToken) =>
                 TypedResults.Ok(await mediator.Send(new QueryNameQuery(), cancellationToken)))
-            .RequireAuthorization("AuthorizationPolicyName");
+            .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (ResultIsSingle)
         group.MapGet("/query-id-route", async Task<Results<Ok<ResultDtoName>, NotFound>> (Guid id, IMediator mediator, CancellationToken cancellationToken) =>
             await mediator.Send(new QueryNameQuery(id), cancellationToken) is { } dto ? TypedResults.Ok(dto) : TypedResults.NotFound());

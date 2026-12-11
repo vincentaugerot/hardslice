@@ -32,7 +32,9 @@
 # one of the route and one of the query string, tests both.
 # It generates a command, a command without parameters and a query protected by --require, on a key scheme in Shared/Http, through the
 # refusals of --require: their tests of the 401 pass, and those that send the client of the policy fail with the message of AppFactory
-# until it holds that client, then pass after their reference completion.
+# until it holds that client, then pass after their reference completion. The query names its policy by a constant. Then a module
+# generated with --require, on a session in a cookie in Shared/Http, whose slices generated without --require send the client of its
+# policy: an asynchronous entry of AuthorizedClients that opens the session makes their tests pass as they are generated.
 # It generates an aggregate with dotnet new hardslice-aggregate through each of its refusals, proves it builds without HardSlice diagnostic,
 # that the check fails on its TODO(hardslice): test, then on its missing migration, and passes once the printed migration is added.
 # It generates two child entities of an aggregate with dotnet new hardslice-entity through each of its refusals, one held in a
@@ -5245,10 +5247,12 @@ probe_computed_query() {
   mv "$work/module-computed.backup" "$module_file"
 }
 
-# PB-081: --require <policy> protects the endpoint of a slice. In module <module>, the command <name>, the command without parameters
-# <parameterless-name> and the query <query-name> of <aggregate> are generated with --require ProbeKey, the policy of the key scheme
-# that write_probe_key_scheme writes in Shared/Http: each endpoint chains .RequireAuthorization("ProbeKey"), each test sends the
-# client of app.CreateAuthorizedClient("ProbeKey") but the test of the 401, which sends none. Before, --require is refused
+# PB-081: --require <policy> protects the endpoint of a slice. In module <module>, the command <name> and the command without parameters
+# <parameterless-name> are generated with --require ProbeKey, the policy of the key scheme that write_probe_key_scheme writes in
+# Shared/Http, and the query <query-name> of <aggregate> with its constant, --require ProbeKeyAuthentication.Policy (PB-153): each
+# endpoint chains .RequireAuthorization("ProbeKey"), or the constant with the using of Shared/Http, each test sends the client of
+# await app.CreateAuthorizedClientAsync("ProbeKey"), or of the constant, but the test of the 401, which sends none, followed by the
+# TODO(hardslice): marker of the test of a 403. Before, --require is refused
 # with exit 105 with --endpoint none, --every and a name that the code could not hold. While AppFactory has no client for the policy,
 # the tests that send it fail with the message that says where to add it, and the tests of the 401 pass. Once the client is in
 # AppFactory, the check fails on the TODO(hardslice): tests only, then passes after the reference completion, in which <create>
@@ -5270,7 +5274,13 @@ probe_protected_endpoints() {
   local check_output
   local failures
   local expected_failures
+  local index
+  local policy_marker="    // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses"
   local -a fields
+  local -a outputs=()
+  local -a slices
+  local -a policies
+  local -a arguments
 
   cp "$app_src/Program.cs" "$work/program.backup"
   cp "$module_file" "$work/module-protected.backup"
@@ -5293,35 +5303,43 @@ probe_protected_endpoints() {
     fi
   done
 
-  echo "==> Generating $module/$name, $module/$parameterless_name (--parameters none) and $module/$query_name with --require ProbeKey in $app_name, whose key scheme is in Shared/Http"
+  echo "==> Generating $module/$name, $module/$parameterless_name (--parameters none) with --require ProbeKey and $module/$query_name with --require ProbeKeyAuthentication.Policy in $app_name, whose key scheme is in Shared/Http"
   write_probe_key_scheme Http
   generate_command "$module" "$name" --route protections --require ProbeKey
   register_slice hardslice-command "$command_output"
+  outputs+=("$command_output")
   generate_command "$module" "$parameterless_name" --route protected-imports --parameters none --require ProbeKey
   register_slice hardslice-command "$command_output"
-  generate_query "$module" "$query_name" --aggregate "$aggregate" --route protected-readings --require ProbeKey
+  outputs+=("$command_output")
+  generate_query "$module" "$query_name" --aggregate "$aggregate" --route protected-readings --require ProbeKeyAuthentication.Policy
   register_slice hardslice-query "$query_output"
-  for slice in "$name|$command_output" "$parameterless_name|$command_output" "$query_name|$query_output"; do
-    if [[ "${slice#*|}" != *"The endpoint requires the authorization policy ProbeKey, which the application registers in src/$app_name/Shared/Http/ with its authentication scheme (docs/rules/HS015.md). Its integration tests send their requests through app.CreateAuthorizedClient(\"ProbeKey\"), which fails until AuthorizedClients, in tests/$app_name.IntegrationTests/AppFactory.cs, holds the client of that policy"* ]]; then
-      printf '%s\n' "${slice#*|}" >&2
-      echo "error: dotnet new did not say what the policy ProbeKey of $module/${slice%%|*} asks of AppFactory." >&2
+  outputs+=("$query_output")
+  slices=("$name" "$parameterless_name" "$query_name")
+  policies=(ProbeKey ProbeKey ProbeKeyAuthentication.Policy)
+  arguments=('"ProbeKey"' '"ProbeKey"' ProbeKeyAuthentication.Policy)
+  for index in 0 1 2; do
+    slice="${slices[$index]}"
+    if [[ "${outputs[$index]}" != *"The endpoint requires the authorization policy ${policies[$index]}, which the application registers in src/$app_name/Shared/Http/ with its authentication scheme (docs/rules/HS015.md). Its integration tests send their requests through await app.CreateAuthorizedClientAsync(${arguments[$index]}), which fails until AuthorizedClients, in tests/$app_name.IntegrationTests/AppFactory.cs, holds the client of that policy"* ]]; then
+      printf '%s\n' "${outputs[$index]}" >&2
+      echo "error: dotnet new did not say what the policy ${policies[$index]} of $module/$slice asks of AppFactory." >&2
       exit 1
     fi
-    slice="${slice%%|*}"
-    if ! grep -Fxq '            .RequireAuthorization("ProbeKey");' "$app_src/Features/$module/$slice/$slice.cs"; then
+    if ! grep -Fxq "            .RequireAuthorization(${arguments[$index]});" "$app_src/Features/$module/$slice/$slice.cs" ||
+      { [[ "$index" == 2 ]] && ! grep -Fxq "using $app_name.Shared.Http;" "$app_src/Features/$module/$slice/$slice.cs"; }; then
       cat "$app_src/Features/$module/$slice/$slice.cs" >&2
-      echo "error: the endpoint of $module/$slice generated with --require ProbeKey does not chain .RequireAuthorization(\"ProbeKey\")." >&2
+      echo "error: the endpoint of $module/$slice generated with --require ${policies[$index]} does not chain .RequireAuthorization(${arguments[$index]}), with the using of Shared/Http for a constant." >&2
       exit 1
     fi
-    if ! grep -Fq 'app.CreateAuthorizedClient("ProbeKey").' "$tests/$slice/${slice}Tests.cs" || grep -Fq 'app.CreateClient().' "$tests/$slice/${slice}Tests.cs" ||
+    if ! grep -Fq "(await app.CreateAuthorizedClientAsync(${arguments[$index]}))." "$tests/$slice/${slice}Tests.cs" || grep -Fq 'app.CreateClient().' "$tests/$slice/${slice}Tests.cs" ||
       ! grep -Fxq '    public async Task Rejects_a_request_without_authentication_before_its_handler()' "$tests/$slice/${slice}Tests.cs" ||
-      ! grep -Fxq '        var anonymous = app.CreateClient();' "$tests/$slice/${slice}Tests.cs"; then
+      ! grep -Fxq '        var anonymous = app.CreateClient();' "$tests/$slice/${slice}Tests.cs" ||
+      ! grep -Fq "$policy_marker" "$tests/$slice/${slice}Tests.cs"; then
       cat "$tests/$slice/${slice}Tests.cs" >&2
-      echo "error: the tests of $module/$slice generated with --require ProbeKey do not send the client of the policy, or have no test of the 401 without it." >&2
+      echo "error: the tests of $module/$slice generated with --require ${policies[$index]} do not send the client of the policy, or have no test of the 401 without it, or no marker of the test of a 403." >&2
       exit 1
     fi
   done
-  echo "    .RequireAuthorization(\"ProbeKey\"), CreateAuthorizedClient(\"ProbeKey\") and the test of the 401"
+  echo "    .RequireAuthorization(\"ProbeKey\") or of its constant, CreateAuthorizedClientAsync, the test of the 401 and the marker of the test of a 403"
 
   # AppFactory as generated: no client for ProbeKey. The tests that send it fail with its message, the tests of the 401 pass.
   echo "==> Checking that the tests that send the client of ProbeKey fail with the message of AppFactory while it has none, and that the tests of the 401 pass"
@@ -5347,9 +5365,9 @@ probe_protected_endpoints() {
   # imports Shared.Http since PB-129: the using is added only when it is missing, as for Program.cs.
   echo "==> Checking that, with the client of ProbeKey in AppFactory, $app_name fails the check on the TODO(hardslice): tests of the protected slices only"
   if ! { grep -Fxq "using $app_name.Shared.Http;" "$work/app-factory.backup" || printf 'using %s.Shared.Http;\n' "$app_name"; awk '
-      /^    internal static readonly Dictionary<string, Action<HttpClient>> AuthorizedClients = / { declared = 1 }
+      /^    internal static readonly Dictionary<string, Func<WebApplicationFactory<Program>, Task<HttpClient>>> AuthorizedClients =$/ { declared = 1 }
       { print }
-      declared && /^    \{$/ && !added { print "        [ProbeKeyAuthentication.Policy] = client => client.DefaultRequestHeaders.Add(\"X-Probe-Key\", \"probe\"),"; added = 1 }
+      declared && /^        \{$/ && !added { print "            [ProbeKeyAuthentication.Policy] = AuthorizedBy(client => client.DefaultRequestHeaders.Add(\"X-Probe-Key\", \"probe\")),"; added = 1 }
       END { if (!added) exit 1 }' "$work/app-factory.backup"; } > "$app_factory"; then
     echo "error: the AppFactory of $app_name has no AuthorizedClients to hold the client of ProbeKey." >&2
     exit 1
@@ -5363,6 +5381,7 @@ probe_protected_endpoints() {
   complete_command "$module" "$name"
   complete_parameterless_command "$module" "$parameterless_name" id
   complete_query_tests "$aggregate" "$create" "$tests/$query_name/${query_name}Tests.cs"
+  remove_policy_marker "$tests/$query_name/${query_name}Tests.cs"
   # The client of the policy also serves an instance derived with WithWebHostBuilder, as tests that replace a service build them.
   if ! awk '
       { lines[NR] = $0 }
@@ -5375,7 +5394,9 @@ probe_protected_endpoints() {
         print "        await using var app = new AppFactory(database);"
         print "        await using var derived = app.WithWebHostBuilder(_ => { });"
         print ""
-        print "        var response = await derived.CreateAuthorizedClient(\"ProbeKey\").PostAsync(Route, content: null, TestContext.Current.CancellationToken);"
+        print "        var client = await derived.CreateAuthorizedClientAsync(\"ProbeKey\");"
+        print ""
+        print "        var response = await client.PostAsync(Route, content: null, TestContext.Current.CancellationToken);"
         print ""
         print "        response.StatusCode.ShouldBe(HttpStatusCode.OK);"
         print "    }"
@@ -5399,6 +5420,247 @@ probe_protected_endpoints() {
   mv "$work/module-protected.backup" "$module_file"
   mv "$work/app-factory.backup" "$app_factory"
   mv "$work/program.backup" "$app_src/Program.cs"
+}
+
+# PB-153: writes in Shared/Http a session in a cookie, which POST /probe-sessions?role=<role> opens, and the policy ProbeAdmin, held in
+# the constant ProbeSessions.Admin, that asks the role admin: as an application whose members sign in, and registers both in Program.cs.
+write_probe_session_scheme() {
+  cat > "$app_src/Shared/Http/ProbeSessions.cs" <<EOF
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http.HttpResults;
+
+namespace $app_name.Shared.Http;
+
+public static class ProbeSessions
+{
+    public const string Admin = "ProbeAdmin";
+
+    public const string Route = "/probe-sessions";
+
+    public static IServiceCollection AddProbeSessions(this IServiceCollection services)
+    {
+        services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+            .AddCookie(options =>
+            {
+                options.Events.OnRedirectToLogin = context =>
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return Task.CompletedTask;
+                };
+                options.Events.OnRedirectToAccessDenied = context =>
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return Task.CompletedTask;
+                };
+            });
+        services.AddAuthorizationBuilder().AddPolicy(Admin, policy => policy.RequireRole("admin"));
+        return services;
+    }
+
+    public static IEndpointRouteBuilder MapProbeSessions(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapPost(Route, async Task<NoContent> (string role, HttpContext context) =>
+        {
+            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, "probe"), new Claim(ClaimTypes.Role, role)],
+                CookieAuthenticationDefaults.AuthenticationScheme);
+            await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+            return TypedResults.NoContent();
+        });
+        return endpoints;
+    }
+}
+EOF
+  perl -pe 's/^(builder\.Services\.AddProblemDetails\(\);)$/$1\nbuilder.Services.AddProbeSessions();/; s/^(app\.Run\(\);)$/app.MapProbeSessions();\n\n$1/' \
+    "$work/program-policy.backup" > "$app_src/Program.cs"
+  if ! grep -Fxq "builder.Services.AddProbeSessions();" "$app_src/Program.cs" || ! grep -Fxq "app.MapProbeSessions();" "$app_src/Program.cs"; then
+    echo "error: the Program.cs of $app_name no longer calls builder.Services.AddProblemDetails() and app.Run() on lines of their own." >&2
+    exit 1
+  fi
+}
+
+# PB-153: dotnet new hardslice-module --require <policy> requires the policy on the group of the module, and the slice templates
+# find it. The module <module> is generated with --require ProbeSessions.Admin, the constant of a policy that asks a role of a
+# session in a cookie (write_probe_session_scheme): its contract chains .RequireAuthorization(Policy) on its group and holds the
+# constant in <module>Module.Policy.cs, with the using of Shared/Http. Before, a policy that the code could not hold is refused with
+# exit 105. The command <name>, the command without parameters <parameterless-name> and the computed query <query-name>,
+# generated without --require, map no policy of their own, and their tests send the client of await
+# app.CreateAuthorizedClientAsync(<module>Module.Policy), but the test of the 401, which sends none. While AppFactory has no client for
+# the policy, the tests that send it fail with its message and those of the 401 pass. An asynchronous entry of AuthorizedClients,
+# which opens a session with the role of the policy, makes them fail on their TODO(hardslice): tests only, without rewriting them,
+# then the reference completion passes the check, with a test of the 403 of a session of another role in place of the marker.
+# Program.cs and AppFactory are restored and everything else removed at the end.
+probe_module_policy() {
+  local module="$1"
+  local name="$2"
+  local parameterless_name="$3"
+  local query_name="$4"
+  local project="src/$app_name/$app_name.csproj"
+  local contract="src/$app_name/Features/$module/${module}Module.cs"
+  local policy_file="src/$app_name/Features/$module/${module}Module.Policy.cs"
+  local app_factory="$app/tests/$app_name.IntegrationTests/AppFactory.cs"
+  local tests="$app/tests/$app_name.IntegrationTests/Features/$module"
+  local query_slice="$app_src/Features/$module/$query_name/$query_name.cs"
+  local query_dto
+  local missing_client="AppFactory has no client for the authorization policy 'ProbeAdmin'. Add one to AuthorizedClients, in AppFactory.cs of the integration tests"
+  local module_message
+  local before
+  local created
+  local slice
+  local check_output
+  local failures
+  local expected_failures
+
+  query_dto="$(query_dto "$query_name")"
+  cp "$app_src/Program.cs" "$work/program-policy.backup"
+  cp "$app_factory" "$work/app-factory-policy.backup"
+
+  echo "==> Checking that dotnet new hardslice-module refuses --require with a name the code could not hold, in $app_name"
+  expect_item_refused hardslice-module "a policy name with a space" "--require 'probe admin' is not the name of an authorization policy that the template can write" \
+    --project "$project" --name "$module" --require "probe admin"
+  if [[ "$item_refused_status" != 105 ]]; then
+    echo "error: dotnet new hardslice-module refused a policy name with a space with exit $item_refused_status instead of 105." >&2
+    exit 1
+  fi
+
+  echo "==> Generating the module $module with --require ProbeSessions.Admin in $app_name, whose session scheme is in Shared/Http"
+  write_probe_session_scheme
+  before="$(cd "$app" && find src tests -type f -not -path '*/bin/*' -not -path '*/obj/*' | LC_ALL=C sort)"
+  if ! module_output="$(new_item hardslice-module --project "$project" --name "$module" --require ProbeSessions.Admin)"; then
+    printf '%s\n' "$module_output" >&2
+    echo "error: dotnet new hardslice-module --require ProbeSessions.Admin failed on the module $module of $app_name." >&2
+    exit 1
+  fi
+  created="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(cd "$app" && find src tests -type f -not -path '*/bin/*' -not -path '*/obj/*' | LC_ALL=C sort))"
+  if [[ "$created" != "$(printf '%s\n' "$contract" "$policy_file" | LC_ALL=C sort)" ]] ||
+    ! grep -Fxq "public static partial class ${module}Module" "$app/$contract" ||
+    ! grep -Fxq '        var group = endpoints.MapGroup(Route).RequireAuthorization(Policy);' "$app/$contract" ||
+    ! grep -Fxq "using $app_name.Shared.Http;" "$app/$policy_file" ||
+    ! grep -Fxq '    public const string Policy = ProbeSessions.Admin;' "$app/$policy_file" ||
+    [[ "$module_output" != *"The group of the module requires the authorization policy ProbeSessions.Admin, which the application registers in src/$app_name/Shared/Http/ with its authentication scheme (docs/rules/HS015.md), held in ${module}Module.Policy, in $policy_file."* ]]; then
+    printf '%s\n' "$module_output" "created:" "$created" >&2
+    cat "$app/$contract" "$app/$policy_file" >&2
+    echo "error: dotnet new hardslice-module --require ProbeSessions.Admin did not create $contract, whose group requires Policy, and $policy_file, which holds the constant, alone, or did not say so." >&2
+    exit 1
+  fi
+  expect_no_leading_blank_line "dotnet new hardslice-module --require"
+  register_module "$module_output"
+
+  echo "==> Generating $module/$name, $module/$parameterless_name (--parameters none) and $module/$query_name (--result computed) without --require in $app_name"
+  generate_command "$module" "$name" --route doors
+  register_slice hardslice-command "$command_output"
+  module_message="$command_output"
+  generate_command "$module" "$parameterless_name" --route closings --parameters none
+  register_slice hardslice-command "$command_output"
+  generate_query "$module" "$query_name" --result computed --route status
+  register_slice hardslice-query "$query_output"
+  if [[ "$module_message$query_output" != *"The group of the module requires its authorization policy, ${module}Module.Policy, in $policy_file. The integration tests of the slice send their requests through await app.CreateAuthorizedClientAsync(${module}Module.Policy), which fails until AuthorizedClients"*"The group of the module requires its authorization policy, ${module}Module.Policy"* ]]; then
+    printf '%s\n' "$module_message" "$query_output" >&2
+    echo "error: dotnet new hardslice-command and hardslice-query did not say that the group of $module requires its policy." >&2
+    exit 1
+  fi
+  for slice in "$name" "$parameterless_name" "$query_name"; do
+    if grep -Fq 'RequireAuthorization' "$app_src/Features/$module/$slice/$slice.cs" ||
+      ! grep -Fq "(await app.CreateAuthorizedClientAsync(${module}Module.Policy))." "$tests/$slice/${slice}Tests.cs" || grep -Fq 'app.CreateClient().' "$tests/$slice/${slice}Tests.cs" ||
+      ! grep -Fxq '    public async Task Rejects_a_request_without_authentication_before_its_handler()' "$tests/$slice/${slice}Tests.cs" ||
+      ! grep -Fxq '        var anonymous = app.CreateClient();' "$tests/$slice/${slice}Tests.cs" ||
+      ! grep -Fq '    // TODO(hardslice): when the policy admits some authenticated clients and refuses others' "$tests/$slice/${slice}Tests.cs"; then
+      cat "$app_src/Features/$module/$slice/$slice.cs" "$tests/$slice/${slice}Tests.cs" >&2
+      echo "error: $module/$slice maps a policy of its own, or its tests do not send the client of the policy of the group of $module, or have no test of the 401, or no marker of the test of a 403." >&2
+      exit 1
+    fi
+  done
+  echo "    no policy of their own, CreateAuthorizedClientAsync(${module}Module.Policy), the test of the 401 and the marker of the test of a 403"
+
+  echo "==> Checking that the tests that send the client of the policy of $module fail with the message of AppFactory while it has none, and that the tests of the 401 pass"
+  if check_output="$(run_check check.sh 2>&1)"; then
+    echo "error: scripts/check.sh passed with the slices of a protected module whose policy has no client in AppFactory." >&2
+    exit 1
+  fi
+  check_output="$(strip_ansi <<< "$check_output")"
+  failures="$(sed -n 's/^failed \([^ ]*\) (.*/\1/p' <<< "$check_output" | LC_ALL=C sort -u)"
+  expected_failures="$(printf '%s\n' "$app_name.IntegrationTests.Features.$module.$name.${name}Tests.Handles_a_valid_command" \
+    "$app_name.IntegrationTests.Features.$module.$name.${name}Tests.Rejects_an_invalid_command_with_a_validation_problem_before_its_handler" \
+    "$app_name.IntegrationTests.Features.$module.$parameterless_name.${parameterless_name}Tests.Handles_the_command" \
+    "$app_name.IntegrationTests.Features.$module.$query_name.${query_name}Tests.Computes_its_dto" | LC_ALL=C sort)"
+  if [[ "$failures" != "$expected_failures" || "$check_output" != *"$missing_client"* ]] || grep -Eq '(error|warning) HS[0-9]{3}' <<< "$check_output"; then
+    printf '%s\n' "$check_output" >&2
+    echo "error: scripts/check.sh did not fail on the tests that send the client of ProbeAdmin alone (${expected_failures//$'\n'/, }), with: $missing_client" >&2
+    exit 1
+  fi
+  echo "    ${failures//$'\n'/, }: $missing_client"
+
+  # The client of the policy, an asynchronous entry that opens a session with the role of the policy, as an application whose
+  # members sign in writes it: the generated tests send it as they are.
+  echo "==> Checking that, with an asynchronous client of ProbeAdmin in AppFactory that opens a session, $app_name fails the check on the TODO(hardslice): tests of $module only"
+  if ! { grep -Fxq "using $app_name.Shared.Http;" "$work/app-factory-policy.backup" || printf 'using %s.Shared.Http;\n' "$app_name"; awk '
+      /^    internal static readonly Dictionary<string, Func<WebApplicationFactory<Program>, Task<HttpClient>>> AuthorizedClients =$/ { declared = 1 }
+      { print }
+      declared && /^        \{$/ && !added {
+        print "            [ProbeSessions.Admin] = async app =>"
+        print "            {"
+        print "                var client = app.CreateClient();"
+        print "                var session = await client.PostAsync(ProbeSessions.Route + \"?role=admin\", content: null, TestContext.Current.CancellationToken);"
+        print "                session.EnsureSuccessStatusCode();"
+        print "                return client;"
+        print "            },"
+        added = 1
+      }
+      END { if (!added) exit 1 }' "$work/app-factory-policy.backup"; } > "$app_factory"; then
+    echo "error: the AppFactory of $app_name has no AuthorizedClients to hold the client of ProbeAdmin." >&2
+    exit 1
+  fi
+  expect_check_fails_on_todo_tests_only "the slices $module/$name, $module/$parameterless_name and $module/$query_name of a protected module" \
+    "$(printf '%s\n' "$app_name.IntegrationTests.Features.$module.$name.${name}Tests.Handles_a_valid_command" \
+      "$app_name.IntegrationTests.Features.$module.$parameterless_name.${parameterless_name}Tests.Handles_the_command" \
+      "$app_name.IntegrationTests.Features.$module.$query_name.${query_name}Tests.Computes_its_dto" | LC_ALL=C sort)"
+
+  # The reference completion, and the test of the 403 of a session of another role, which the policy refuses, in place of the
+  # marker of the command without parameters.
+  echo "==> Checking that the reference completion of the slices of $module, with the test of a 403, passes the check of $app_name"
+  complete_command "$module" "$name"
+  sed -e "s/^internal sealed class ${query_name}Handler : /internal sealed class ${query_name}Handler(TimeProvider time) : /" \
+    -e '/throw new NotImplementedException(/,/services of the domain\.");/c\
+        Task.FromResult(new '"$query_dto"'(time.GetUtcNow().Year));' "$query_slice" > "$work/slice.cs"
+  mv "$work/slice.cs" "$query_slice"
+  sed 's/^        Assert\.Fail("TODO(hardslice): assert each value of .*/        dto.Value.ShouldBe(DateTimeOffset.UtcNow.Year);/' "$tests/$query_name/${query_name}Tests.cs" > "$work/test.cs"
+  mv "$work/test.cs" "$tests/$query_name/${query_name}Tests.cs"
+  remove_policy_marker "$tests/$query_name/${query_name}Tests.cs"
+  if ! awk -v sessions="$app_name.Shared.Http.ProbeSessions" '
+      /^    \/\/ TODO\(hardslice\): when the policy admits some authenticated clients and refuses others/ {
+        print "    [Fact]"
+        print "    public async Task Refuses_a_session_without_the_role_of_the_policy()"
+        print "    {"
+        print "        await using var app = new AppFactory(database);"
+        print "        var client = app.CreateClient();"
+        print "        var session = await client.PostAsync(" sessions ".Route + \"?role=counter\", content: null, TestContext.Current.CancellationToken);"
+        print "        session.EnsureSuccessStatusCode();"
+        print ""
+        print "        var response = await client.PostAsync(Route, content: null, TestContext.Current.CancellationToken);"
+        print ""
+        print "        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);"
+        print "    }"
+        replaced = 1
+        next
+      }
+      { print }
+      END { if (!replaced) exit 1 }' "$tests/$parameterless_name/${parameterless_name}Tests.cs" > "$work/test.cs"; then
+    echo "error: the integration test of $module/$parameterless_name has no marker of the test of a 403." >&2
+    exit 1
+  fi
+  mv "$work/test.cs" "$tests/$parameterless_name/${parameterless_name}Tests.cs"
+  complete_parameterless_command "$module" "$parameterless_name" id
+  if grep -rl 'TODO(hardslice):' "$app/src" "$app/tests" --include='*.cs'; then
+    echo "error: the reference completion of the slices of $module leaves TODO(hardslice): markers." >&2
+    exit 1
+  fi
+  bash "$app/scripts/check.sh"
+
+  remove_module "$module"
+  rm "$app_src/Shared/Http/ProbeSessions.cs"
+  mv "$work/app-factory-policy.backup" "$app_factory"
+  mv "$work/program-policy.backup" "$app_src/Program.cs"
 }
 
 # The files that dotnet new hardslice-aggregate creates for the aggregate <name> of module <module>: its root, its identifier,
@@ -7609,6 +7871,7 @@ probe_not_found_results Bookings ReconcileBookingTally CountBookingFigures Booki
 probe_computed_query Bookings SimulateBookingPrice GetBookingArchetypes GetBookingSources ListBookingRates Booking
 probe_protected_endpoints Bookings ProtectBooking ImportProtectedBookings GetProtectedBooking Booking \
   "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])"
+probe_module_policy Vaults OpenVault CloseVault GetVaultStatus
 probe_aggregate_template Bookings BookingCategory BookingCategories remove --table BookingCategories
 probe_entity_template Bookings Booking BookingNote BookingAuditEntry BookingAudit
 probe_value_object_template Bookings BookingRate Booking
@@ -7962,6 +8225,7 @@ probe_not_found_results Rooms ReconcileRoomTally CountRoomFigures Room 'Room.Cre
 # PB-122: the computed queries and lists of Rooms, without stored aggregate.
 probe_computed_query Rooms SimulateRoomPrice GetRoomArchetypes GetRoomSources ListRoomRates Room
 probe_protected_endpoints Rooms ProtectRoom ImportProtectedRooms GetProtectedRoom Room 'Room.Create()'
+probe_module_policy Lockers OpenLocker CloseLocker GetLockerStatus
 # The events of Rooms are generated by dotnet new hardslice-event, with a reaction in Rooms and one in a second module, both
 # completed with the aggregate Room.
 probe_event_template Rooms RoomRenamed RoomClosed Housekeeping Room 'Room.Create()'
