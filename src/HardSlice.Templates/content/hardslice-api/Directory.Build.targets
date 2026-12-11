@@ -15,6 +15,15 @@
     <HardSliceDomainFiles Condition="Exists('$(_HardSliceDomainTestsFolder)')">$(HardSliceDomainFiles);$([System.String]::Join(';', $([System.IO.Directory]::GetFiles('$(_HardSliceDomainTestsFolder)', '*.cs', 'System.IO.SearchOption.AllDirectories'))))</HardSliceDomainFiles>
   </PropertyGroup>
 
+  <!-- HardSliceCheck=build: the build after each edit, the build mode of dotnet hardslice check, which the hooks of the agents run. It skips what
+       adds nothing to its verdict, the errors of the compiler and of the analyzers: the OpenAPI document that
+       Microsoft.Extensions.ApiDescription.Server writes after each build once the application adds it (docs/deploying.md), which starts
+       the application. The full check, the CI and the image build it all. A target of the application that writes a file at build time,
+       such as a client generated from the document, takes Condition="'$(HardSliceCheck)' != 'build'" the same way. -->
+  <PropertyGroup Condition="'$(HardSliceCheck)' == 'build'">
+    <OpenApiGenerateDocumentsOnBuild>false</OpenApiGenerateDocumentsOnBuild>
+  </PropertyGroup>
+
   <!-- Read evaluated Compile items and symbols without compiling a potentially stale test assembly. -->
   <Target Name="HardSliceGetTestInputs"
           DependsOnTargets="AddImplicitDefineConstants;GenerateGlobalUsings"

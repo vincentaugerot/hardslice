@@ -8,6 +8,7 @@ This report measures what the `HardSlice.Analyzers` rules add to a real build, a
 - **Scenarios**: A (an incremental build after a change inside a slice), B (after a change of the public API of an aggregate, which rebuilds the domain and its dependents) and C (a full rebuild). Each is measured with and without the analyzers, five times after a warm-up, alternating. D is the check after an edit (`scripts/check.sh --build`) on the fixture, and E the full check before an agent hands back (`scripts/check.sh`, integration tests included) on the application with Bookings alone.
 - **Thresholds**, on the median: A at most 10 s in total and 1 s of overhead, B at most 20 s and 2 s, C at most 15 % of overhead, D within the 10 s budget of the hook after an edit, and E within the 60 s budget of the end hook.
 - **Latest verdict** (3 November 2026, 4 cores): every threshold holds. The analyzers add about 0.2 s to A and B, and about 11 % to the full rebuild C. D takes about 5 s and E about 20 s.
+- **Build after an edit** (PB-151, 11 December 2026): `check --build` passes `HardSliceCheck=build`, under which the template skips the OpenAPI document written at build time, which starts the application. Medians of 5 alternating runs after the edit of a slice: 3.05 s instead of 4.39 s on the solution of 25 modules of [the integration tests](integration-tests.md) once it writes its document, 4.58 s instead of 7.08 s on a clone of Brenier Demo Location. Building only the projects that an edit touches and their dependents saves nothing measurable (3.44 s instead of 3.48 s after the edit of an integration test) and is left out.
 - **Decision**: since the full check fits the 60 s budget, the end hook runs it as is, and no reduced check of the touched slices is shipped. In a git work tree, it skips the check when nothing that the check reads changed since it last passed (PB-147).
 
 Ce rapport mesure ce que les analyseurs de `HardSlice.Analyzers` ajoutent à un build réel, et fixe les seuils qu'ils doivent respecter (PB-019). Il mesure aussi les vérifications que lancent les hooks des agents, contre leurs budgets (PB-045). Chaque ticket de règle y enregistre sa mesure.
@@ -113,6 +114,29 @@ Les seuils des analyseurs sont ceux de PB-019.
 Arbitrage de l'incrément v0.3 : la vérification complète, `dotnet hardslice check`, reste le seul verdict. Le hook après édition lance `scripts/check.sh --build`. Le hook avant de rendre la main lance `scripts/check.sh` tel quel si la mesure de `check` complet sur une application générée avec Bookings tient en 60 s, et sinon une vérification réduite aux slices touchées, `--affected`.
 
 Mesure du 31/10/2026 sur la machine locale (4 cœurs, voir la dernière mesure ci-dessous) : `scripts/check.sh` complet en 18,61 s de médiane (scénario E), `scripts/check.sh --build` en 4,86 s sur la fixture (scénario D), loin des budgets. Décision : le hook de fin lance `scripts/check.sh`. `--affected` n'est pas livré, et `check.sh` refuse tout argument autre que `--build`. Le job `performance` mesure les deux sur `ubuntu-latest` à chaque exécution : un dépassement stable du budget de E rouvre la décision et le ticket qui livrerait `--affected`. Depuis PB-147, dans un arbre de travail git, le hook de fin ne relance pas la vérification quand rien de ce qu'elle lit n'a changé depuis qu'elle est passée : une fin de tour sans changement du code ne coûte plus E.
+
+### Build après édition, 11/12/2026 (PB-151)
+
+Arbitrage 34, point 1 : le build qui suit chaque édition, `check --build`, prenait de 3 à 12 s sur un clone de Brenier, dont environ 5 s pour le document OpenAPI que `Microsoft.Extensions.ApiDescription.Server` écrit après chaque build en démarrant l'application. Mesures du 11/12/2026 sur cette machine (4 cœurs partagés, charge moyenne entre 1 et 6 pendant les mesures), une chauffe puis cinq builds par variante, en alternance, chacun après l'ajout d'un commentaire à un fichier de slice, avec la commande et le journal de `check --build` (`--no-restore`, erreurs seules), durée murale :
+
+| Solution | Variante | Médiane | Minimum | Maximum |
+|---|---|---:|---:|---:|
+| `MeasureApp`, 25 modules de 10 slices (rapport des [tests d'intégration](integration-tests.md)), document écrit au build | sans la propriété | 4,39 s | 4,26 s | 6,54 s |
+| idem | `-p:HardSliceCheck=build` | 3,05 s | 3,00 s | 3,47 s |
+| clone de Brenier au commit `5f356e5` (`0.3.0-preview.6`, 17 modules), document écrit au build | sans la propriété | 7,08 s | 6,87 s | 8,88 s |
+| idem | `-p:OpenApiGenerateDocumentsOnBuild=false`, ce que fixe `HardSliceCheck=build` | 4,58 s | 4,42 s | 4,98 s |
+
+Le build de `MeasureApp` sans document, mesuré dans la même série que ci-dessous, prend 3,29 s : la propriété retire tout le coût du document. Décision : `check --build` passe `HardSliceCheck=build`, le `Directory.Build.targets` du template y coupe `OpenApiGenerateDocumentsOnBuild`, et une application lit la même propriété pour ses propres cibles. La vérification complète, la CI et l'image écrivent toujours le document. L'application démarrée pour l'écrire tourne dans l'environnement `ApiDocument` (`Shared/Http`), sans validation au démarrage ni service hébergé, ce qui ferme les entrées 11 et 24 de Brenier.
+
+Construire seulement les projets touchés et ceux qui en dépendent, mesuré sur `MeasureApp` sans document, dans la même alternance :
+
+| Édition | Build | Médiane | Minimum | Maximum |
+|---|---|---:|---:|---:|
+| une slice de `src/MeasureApp` | la solution | 3,29 s | 3,25 s | 3,51 s |
+| un test d'intégration | la solution | 3,48 s | 3,26 s | 4,22 s |
+| un test d'intégration | son seul projet, `-p:BuildProjectReferences=false` | 3,44 s | 3,01 s | 4,52 s |
+
+Après l'édition d'une slice, le projet de l'API et les trois projets de tests qui en dépendent sont toute la solution moins le Domain, que l'API référence et que MSBuild vérifie de toute façon : rien à retirer. Après l'édition d'un test, le projet seul gagne 0,04 s, sous le bruit. Le profil de MSBuild (`-clp:PerformanceSummary`) le confirme : la compilation du projet édité prend la quasi-totalité du build, les projets à jour moins d'une seconde à eux tous. Décision : le build après édition reste celui de la solution entière, dont le verdict des analyseurs ne dépend d'aucun choix de projets.
 
 ## Dernière mesure
 

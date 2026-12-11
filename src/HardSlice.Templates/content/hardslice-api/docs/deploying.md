@@ -92,3 +92,21 @@ SELECT handler_name, count(*) FROM outbox_messages WHERE event_name = '<stable n
 - Renaming a property, changing its type, or changing what the event means requires a new event under a new name. Keep the former type and its handler until the query above finds no pending message of the former name, then remove them in a later deployment. Never reuse a name for another meaning.
 - Renaming the stable name of a handler, or removing a handler, while messages of it wait fails them for good, as an unknown name.
 
+
+## The OpenAPI document at build time
+
+The API serves its document at `GET /openapi/v1.json`. A client that generates its types from it, such as a web front in the same repository, may need it written to a file at each build instead. Add `Microsoft.Extensions.ApiDescription.Server`, at the version of `Microsoft.AspNetCore.OpenApi`, to `Directory.Packages.props`, then to `src/MyApp/MyApp.csproj`:
+
+```xml
+<PropertyGroup>
+  <OpenApiDocumentsDirectory>$(MSBuildProjectDirectory)/../../openapi</OpenApiDocumentsDirectory>
+</PropertyGroup>
+<ItemGroup>
+  <PackageReference Include="Microsoft.Extensions.ApiDescription.Server" PrivateAssets="all" />
+</ItemGroup>
+```
+
+Each build then starts the application, `Program.cs` up to `app.Run()` with a server that listens to nothing, to write `openapi/MyApp.json`. Two protections of the template keep that start out of the way:
+
+- The build after each edit, `dotnet hardslice check --build`, which the hooks of the agents run, passes the MSBuild property `HardSliceCheck=build`, under which `Directory.Build.targets` turns `OpenApiGenerateDocumentsOnBuild` off: the agent reads the errors of its edit without waiting for the start of the application. The check without argument, the CI and the image write the document. A target of the application that generates a client from the document takes `Condition="'$(HardSliceCheck)' != 'build'"` the same way.
+- The application started by the build runs in the environment `ApiDocument` (`src/MyApp/Shared/Http/ApiDocumentEnvironment.cs`), without the configuration or the secrets of a deployment. It validates no option at start and starts no hosted service: the outbox, the recurring commands, the health checks, Data Protection and the singletons built at start never reach for the database or a secret, and no error reaches the build. A service that a module registers, and that reads a secret or the network as soon as it is built, checks `builder.Environment.IsApiDocument()` in its registration.

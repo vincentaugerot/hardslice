@@ -26,6 +26,10 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
         "==> check --build: incremental build only, errors only, no test. "
         + "Only the full check, 'dotnet hardslice check' or 'scripts/check.sh' without argument, decides that the work is done.";
 
+    // The MSBuild property of the build of check --build, which the Directory.Build.targets of the template and a solution read to skip
+    // what adds nothing to the verdict of an edit, such as an OpenAPI document written at build time (PB-151).
+    public const string BuildModeProperty = "-p:HardSliceCheck=build";
+
     public const string ErrorsOnlyLogger = "-logger:Microsoft.Build.Logging.ConsoleLogger,Microsoft.Build;ErrorsOnly;NoSummary;Verbosity=minimal";
 
     // The exit code of any failure: a step that fails, whatever its own code, no solution, another analyzer version, a project that
@@ -114,7 +118,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
         var restore = RestoreState.Read(solution);
         var outdated = restore.Outdated;
         return (outdated is null ? null : Restored(restore, Step(solution, $"Restoring {solution.File}: {outdated}", "restore", solution.File, "-nologo", "-v:q")))
-            ?? Step(solution, $"Building {solution.File}", "build", solution.File, "--no-restore", "-nologo", "-tl:off", "-noconsolelogger", ErrorsOnlyLogger)
+            ?? Step(solution, $"Building {solution.File}", "build", solution.File, "--no-restore", "-nologo", "-tl:off", BuildModeProperty, "-noconsolelogger", ErrorsOnlyLogger)
             ?? AnalyzersReceived(solution)
             ?? Markers(solution)
             ?? Passed("==> Build passed. Tests did not run: only the full check decides that the work is done.");

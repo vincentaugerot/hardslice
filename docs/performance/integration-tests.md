@@ -78,6 +78,10 @@ Chaque piste du ticket, dans l'ordre de ce que la mesure montre.
 - **Parallélisme** : le défaut de xUnit, un fil par cœur, gardé.
 - **Brenier** : son adoption (PB-166) passe par `dotnet hardslice upgrade`, qui laisse un conflit dans `AppFactory.cs`, son dossier de fichiers par instance, à résoudre comme ci-dessus. Ses 127 bases isolées et 78 instances dérivées gardent chacune leur hôte : celles qui n'isolent que pour compter leurs propres lignes, ou ne dérivent que pour un réglage que la réserve pourrait porter, sont le gisement suivant.
 
+## Build après édition (PB-151)
+
+La solution de mesure de ce rapport a aussi servi à mesurer le build qui suit chaque édition, `check --build`, avec et sans le document OpenAPI écrit au build, et le build des seuls projets touchés : le détail et les décisions sont dans [le rapport des analyseurs](analyzers.md), section « Build après édition ». Ce ticket n'ajoute aux tests d'intégration du template que `ApiDocumentEnvironmentTests`, deux cas sans base de données (moins d'une seconde), et ne change pas les tests des templates d'élément.
+
 ## Mesures brutes
 
 La solution de mesure, avant puis après, en alternance :

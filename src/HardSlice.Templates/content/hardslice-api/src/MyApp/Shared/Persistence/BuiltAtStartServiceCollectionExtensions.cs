@@ -16,6 +16,11 @@ public static class BuiltAtStartServiceCollectionExtensions
         return services;
     }
 
+    // Whether the type is the filter that builds a singleton at start: the application started to write its OpenAPI document at build
+    // time builds none (Shared/Http/ApiDocumentEnvironment.cs).
+    internal static bool IsBuildAtStart(Type? type) =>
+        type is { IsGenericType: true } && type.GetGenericTypeDefinition() == typeof(BuildAtStart<>);
+
     // ASP.NET Core resolves every IStartupFilter when its server starts, in production as under AppFactory: resolving this one
     // builds TService. It changes nothing of the HTTP pipeline.
     private sealed class BuildAtStart<TService> : IStartupFilter

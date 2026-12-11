@@ -4443,7 +4443,7 @@ public sealed class TemplatePackageTests
         sheet.ShouldContain("An authentication scheme that protects the endpoints of several modules, its options, its policy and the extension that registers them go in `Http`");
         Directory.GetFiles(Path.Combine(shared, "Http")).Select(Path.GetFileName).Order()
             .ShouldBe([
-                "ApiDocumentServiceCollectionExtensions.cs", "ApiHealthCheckServiceCollectionExtensions.cs", "BadRequestExceptionHandler.cs",
+                "ApiDocumentEnvironment.cs", "ApiDocumentServiceCollectionExtensions.cs", "ApiHealthCheckServiceCollectionExtensions.cs", "BadRequestExceptionHandler.cs",
                 "DomainExceptionHandler.cs", "ExplicitOffsetJsonConverter.cs", "ForwardedHeadersServiceCollectionExtensions.cs", "OutboxHealthCheck.cs",
                 "RateLimitingServiceCollectionExtensions.cs", "ValidationExceptionHandler.cs", "ValidationFieldNames.cs"]);
         Directory.GetFiles(Path.Combine(shared, "Behaviors")).Select(File.ReadAllText)

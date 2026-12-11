@@ -6,7 +6,10 @@ using MyApp.Shared.Http;
 using MyApp.Shared.Messaging;
 using MyApp.Shared.Persistence;
 
-var builder = WebApplication.CreateBuilder(args);
+// Started by the build to write its OpenAPI document, the application runs in the environment ApiDocument, where it validates no option
+// at start and starts no hosted service (Shared/Http, docs/deploying.md).
+var builder = WebApplication.CreateBuilder(ApiDocumentEnvironment.Options(args));
+builder.LeaveOutWhatTheApiDocumentDoesNotNeed();
 
 builder.Services.AddProblemDetails();
 // A date and time without its offset is answered with 400 instead of being read in the time zone of the server.

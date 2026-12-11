@@ -1945,6 +1945,76 @@ $test_file:$(grep -c '' "$app/$test_file"): // TODO(hardslice): a marker left in
   echo "    TODO(hardslice): markers fail both modes with code 1 after their other steps: ${expected_markers//$'\n'/, }"
 }
 
+# PB-151: the solution writes its OpenAPI document at build time, as docs/deploying.md says, with Microsoft.Extensions.ApiDescription.Server,
+# and holds what an application of production holds: an option validated at start without a value (Brenier 24) and a hosted service
+# that reads the database (Brenier 11). After the edit of <code-file>, scripts/check.sh --build passes without starting the application:
+# no document. The build of the full check writes the document, the application started in the environment ApiDocument, without any
+# error. Every file is restored at the end.
+probe_api_document_at_build() {
+  local code_file="$1"
+  local project="src/$app_name/$app_name.csproj"
+  local document="$app/openapi/$app_name.json"
+  local file
+  local check_output
+  local build_output
+  for file in "$project" Directory.Packages.props "src/$app_name/Program.cs" "$code_file"; do
+    cp "$app/$file" "$work/api-document.$(basename "$file").backup"
+  done
+  python3 - "$app" "$app_name" "$code_file" <<'PYTHON'
+import pathlib, re, sys
+app, name, code_file = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+packages = app / "Directory.Packages.props"
+text = packages.read_text()
+version = re.search(r'Include="Microsoft\.AspNetCore\.OpenApi" Version="([^"]+)"', text).group(1)
+packages.write_text(text.replace("</ItemGroup>", f'  <PackageVersion Include="Microsoft.Extensions.ApiDescription.Server" Version="{version}" />\n  </ItemGroup>', 1))
+project = app / "src" / name / f"{name}.csproj"
+project.write_text(project.read_text().replace("</Project>",
+    "  <PropertyGroup>\n    <OpenApiDocumentsDirectory>$(MSBuildProjectDirectory)/../../openapi</OpenApiDocumentsDirectory>\n  </PropertyGroup>\n\n"
+    "  <ItemGroup>\n    <PackageReference Include=\"Microsoft.Extensions.ApiDescription.Server\" PrivateAssets=\"all\" />\n  </ItemGroup>\n\n</Project>", 1))
+program = app / "src" / name / "Program.cs"
+program.write_text(program.read_text().replace("var app = builder.Build();",
+    "builder.Services.AddOptions<ForwardedHeadersOptions>().Validate(_ => false, \"Email:Mode is required.\").ValidateOnStart();\n"
+    "builder.Services.AddHostedService<KeyRingReader>();\n\nvar app = builder.Build();", 1)
+    + "\ninternal sealed class KeyRingReader : IHostedService\n{\n"
+    "    public Task StartAsync(CancellationToken cancellationToken) => throw new InvalidOperationException(\"An error occurred while reading the key ring.\");\n\n"
+    "    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;\n}\n")
+code = app / code_file
+code.write_text(code.read_text() + "// An edit.\n")
+PYTHON
+  rm -rf "$app/openapi"
+
+  if ! check_output="$(run_check_mode check.sh --build 2>&1)"; then
+    printf '%s\n' "$check_output" >&2
+    echo "error: scripts/check.sh --build failed on $app_name writing its OpenAPI document at build time." >&2
+    exit 1
+  fi
+  if [[ -e "$document" ]] || grep -Eq 'GenerateOpenApiDocuments|GetDocument' <<< "$check_output"; then
+    printf '%s\n' "$check_output" >&2
+    echo "error: scripts/check.sh --build started $app_name to write its OpenAPI document after an edit." >&2
+    exit 1
+  fi
+  echo "    check --build after an edit: no OpenAPI document written, the application not started"
+
+  if ! build_output="$(cd "$app" && dotnet build "$app_name.slnx" -nologo -tl:off 2>&1)"; then
+    printf '%s\n' "$build_output" >&2
+    echo "error: the build of the full check of $app_name failed while the application wrote its OpenAPI document in the environment ApiDocument." >&2
+    exit 1
+  fi
+  if [[ ! -s "$document" ]] || ! grep -q '"openapi": "3\.' "$document" || ! grep -q '"/bookings' "$document" ||
+    grep -Eiq 'Email:Mode|key ring|: error |\bfail:' <<< "$build_output"; then
+    printf '%s\n' "$build_output" >&2
+    echo "error: the build of the full check of $app_name did not write openapi/$app_name.json without an error, from the environment ApiDocument." >&2
+    exit 1
+  fi
+  echo "    the build of the full check writes openapi/$app_name.json, no option validated, no hosted service started, no error"
+
+  for file in "$project" Directory.Packages.props "src/$app_name/Program.cs" "$code_file"; do
+    mv "$work/api-document.$(basename "$file").backup" "$app/$file"
+  done
+  rm -rf "$app/openapi"
+  (cd "$app" && dotnet restore "$app_name.slnx" -v:q)
+}
+
 # Runs one hook of an agent in the solution with the payload given on its standard input, as the configuration of the CLI declares it.
 # Keeps its standard error in hook_error, its standard output in $work/hook-output, and sets hook_status; extra arguments are environment assignments.
 run_hook() {
@@ -7291,6 +7361,9 @@ probe_blocking_call Bookings
 group_sample_hooks() {
 echo "==> Checking the modes of both check scripts: arguments, --build and the TODO(hardslice): markers"
 probe_check_modes Bookings "src/$app_name/Features/Bookings/ConfirmBooking/ConfirmBooking.cs" "tests/$app_name.IntegrationTests/Features/Bookings/ConfirmBooking/ConfirmBookingTests.cs"
+
+echo "==> Checking that check --build skips the OpenAPI document written at build time, and that the application writes it in the environment ApiDocument"
+probe_api_document_at_build "src/$app_name/Features/Bookings/ConfirmBooking/ConfirmBooking.cs"
 
 echo "==> Checking the hooks of Claude Code: protected files, the build after an edit and the check before handing back"
 probe_claude_hooks Bookings

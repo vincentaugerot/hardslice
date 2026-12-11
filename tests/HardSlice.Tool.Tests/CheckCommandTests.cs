@@ -11,7 +11,7 @@ public sealed class CheckCommandTests
     private const string ArchitectureTests = "dotnet test --project tests/Demo.ArchitectureTests/Demo.ArchitectureTests.csproj --no-build";
     private const string ContainerRuntime = "docker info";
     private const string IntegrationTests = "dotnet test --project tests/Demo.IntegrationTests/Demo.IntegrationTests.csproj --no-build";
-    private const string IncrementalBuild = "dotnet build Demo.slnx --no-restore -nologo -tl:off -noconsolelogger -logger:Microsoft.Build.Logging.ConsoleLogger,Microsoft.Build;ErrorsOnly;NoSummary;Verbosity=minimal";
+    private const string IncrementalBuild = "dotnet build Demo.slnx --no-restore -nologo -tl:off -p:HardSliceCheck=build -noconsolelogger -logger:Microsoft.Build.Logging.ConsoleLogger,Microsoft.Build;ErrorsOnly;NoSummary;Verbosity=minimal";
     private const string Restore = "dotnet restore Demo.slnx -nologo -v:q";
     private const string AnalyzersReceived = "==> Checking that every project receives HardSlice.Analyzers";
 
@@ -118,6 +118,22 @@ public sealed class CheckCommandTests
         ]);
         output.ShouldContain("Only the full check, 'dotnet hardslice check' or 'scripts/check.sh' without argument, decides that the work is done.");
         error.ShouldBeEmpty();
+    }
+
+    // PB-151: the build after an edit tells MSBuild that it is one, so that Directory.Build.targets skips what adds nothing to its
+    // verdict, such as an OpenAPI document written at build time. The full check builds without it, everything.
+    [Fact]
+    public void Check_build_tells_msbuild_that_it_is_the_build_after_an_edit_and_the_full_check_does_not()
+    {
+        using var solution = new TemporarySolution();
+        var build = new FakeRunner();
+        var full = new FakeRunner();
+
+        Check(build, solution.Root, "--build").ExitCode.ShouldBe(0);
+        Check(full, solution.Root).ExitCode.ShouldBe(0);
+
+        build.Commands.ShouldHaveSingleItem().Split(' ').ShouldContain("-p:HardSliceCheck=build");
+        full.Commands.ShouldAllBe(command => !command.Contains("HardSliceCheck"));
     }
 
     [Fact]
