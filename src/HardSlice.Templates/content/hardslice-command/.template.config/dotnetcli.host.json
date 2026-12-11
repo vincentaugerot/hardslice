@@ -49,6 +49,10 @@
       "longName": "at-start",
       "shortName": ""
     },
+    "Aggregate": {
+      "longName": "aggregate",
+      "shortName": ""
+    },
     "NotFound": {
       "longName": "not-found",
       "shortName": ""

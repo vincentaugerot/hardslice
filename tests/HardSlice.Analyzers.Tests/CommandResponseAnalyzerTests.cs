@@ -290,6 +290,56 @@ public sealed class CommandResponseAnalyzerTests
             """);
     }
 
+    // PB-156: dotnet new hardslice-command --response NewSession returns a type of the contract of the module, declared in
+    // Features/<Module>/ and shared by several slices, which HS005 reads like a DTO of the slice: values pass, an entity does not.
+    [Fact]
+    public async Task Reads_a_type_of_the_contract_of_the_module_like_a_DTO_of_the_slice()
+    {
+        const string contract =
+            """
+            using MyApp.Domain.Bookings;
+
+            namespace MyApp.Features.Bookings
+            {
+                public sealed record NewSession(Guid MemberId, bool RememberMe, IReadOnlyList<string> Roles);
+
+                public sealed record LeakingSession(Guid MemberId, Booking LastBooking);
+            }
+            """;
+
+        var diagnostics = await VerifyAsync(
+            contract,
+            """
+            using MyApp.Shared.Messaging;
+
+            namespace MyApp.Features.Bookings.ChangePassword;
+
+            public sealed record ChangePasswordCommand(string? NewPassword) : ICommand<NewSession>;
+
+            internal sealed class ChangePasswordHandler : IRequestHandler<ChangePasswordCommand, NewSession>
+            {
+                public Task<NewSession> Handle(ChangePasswordCommand command, CancellationToken cancellationToken) =>
+                    Task.FromResult(new NewSession(Guid.NewGuid(), false, []));
+            }
+            """,
+            """
+            using MyApp.Shared.Messaging;
+
+            namespace MyApp.Features.Bookings.OpenSession;
+
+            public sealed record OpenSessionCommand(string? Password) : ICommand<LeakingSession>;
+
+            internal sealed class [|OpenSessionHandler|] : IRequestHandler<OpenSessionCommand, LeakingSession>
+            {
+                public Task<LeakingSession> Handle(OpenSessionCommand command, CancellationToken cancellationToken) =>
+                    throw new NotImplementedException();
+            }
+            """);
+
+        Subjects(diagnostics).ShouldBe(
+            ["handler 'OpenSessionHandler' of command 'OpenSessionCommand' returns 'LeakingSession', whose property 'LastBooking' holds the entity 'Booking'"]);
+    }
+
     [Fact]
     public async Task Follows_DTOs_that_reference_each_other_without_looping()
     {

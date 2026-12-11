@@ -2,12 +2,18 @@
 #if (RetryIsGiven)
 using System.Globalization;
 #endif
+#if (ResponseIsContract)
+using MyApp.Features.ModuleName;
+#endif
 using MyApp.Features.ModuleName.CommandName;
 #elif (EndpointIsNone)
 #if (!ParametersIsNone && RejectsMissingFields)
 using FluentValidation;
 #endif
 using Microsoft.Extensions.DependencyInjection;
+#if (ResponseIsContract)
+using MyApp.Features.ModuleName;
+#endif
 using MyApp.Features.ModuleName.CommandName;
 using MyApp.Shared.Messaging;
 #else
@@ -160,19 +166,35 @@ public sealed class CommandNameTests(PostgresDatabase database)
     [Fact]
     public async Task Handles_the_command()
     {
+#if (AggregateIsSingleton)
+        // AggregateName is a singleton, one row that the tests of its other commands change too: the test runs on a database of its own.
+        await using var isolated = await database.CreateIsolatedAsync();
+        await using var app = new AppFactory(isolated);
+#else
         await using var app = new AppFactory(database);
+#endif
         await using var scope = app.Services.CreateAsyncScope();
 
         // CommandNameHandler throws its NotImplementedException until it is replaced by the use case.
         var response = await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new CommandNameCommand(), TestContext.Current.CancellationToken);
 
+#if (AggregateIsSingleton)
+        Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state of AggregateName stored in PostgreSQL, read with isolated.CreateDbContext().");
+#else
         Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state stored in PostgreSQL, read with database.CreateDbContext().");
+#endif
     }
 #else
     [Fact]
     public async Task Handles_a_valid_command()
     {
+#if (AggregateIsSingleton)
+        // AggregateName is a singleton, one row that the tests of its other commands change too: the test runs on a database of its own.
+        await using var isolated = await database.CreateIsolatedAsync();
+        await using var app = new AppFactory(isolated);
+#else
         await using var app = new AppFactory(database);
+#endif
         await using var scope = app.Services.CreateAsyncScope();
 #if (FieldsIsList)
         var command = new CommandNameCommand(ParameterValues);
@@ -183,7 +205,11 @@ public sealed class CommandNameTests(PostgresDatabase database)
         // CommandNameHandler throws its NotImplementedException until it is replaced by the use case.
         var response = await scope.ServiceProvider.GetRequiredService<IMediator>().Send(command, TestContext.Current.CancellationToken);
 
+#if (AggregateIsSingleton)
+        Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state of AggregateName stored in PostgreSQL, read with isolated.CreateDbContext().");
+#else
         Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state stored in PostgreSQL, read with database.CreateDbContext().");
+#endif
     }
 #if (RejectsMissingFields)
 
@@ -234,6 +260,42 @@ public sealed class CommandNameTests(PostgresDatabase database)
     [Fact]
     public async Task Handles_the_command()
     {
+#if (AggregateIsSingleton)
+        // AggregateName is a singleton, one row that the tests of its other commands change too: the test runs on a database of its own.
+        await using var isolated = await database.CreateIsolatedAsync();
+        await using var app = new AppFactory(isolated);
+#else
+        await using var app = new AppFactory(database);
+#endif
+
+#if (MethodIsDelete)
+        var response = await app.CreateClient().DeleteAsync(Route, TestContext.Current.CancellationToken);
+#else
+        var response = await app.CreateClient().PostAsync(Route, content: null, TestContext.Current.CancellationToken);
+#endif
+
+        response.StatusCode.ShouldBe(
+#if (ResponseIsAlwaysAccepted)
+            HttpStatusCode.Accepted,
+#elif (ResponseIsNone)
+            HttpStatusCode.NoContent,
+#else
+            HttpStatusCode.OK,
+#endif
+            "CommandNameHandler answers 500 until its NotImplementedException is replaced by the use case.");
+#if (AggregateIsSingleton)
+        Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state of AggregateName stored in PostgreSQL, read with isolated.CreateDbContext().");
+#else
+        Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state stored in PostgreSQL, read with database.CreateDbContext().");
+#endif
+    }
+#if (ResponseIsAlwaysAccepted)
+
+    // The endpoint answers 202 whether CommandNameHandler returns true or false, so that the response never tells which: this test
+    // sends the command in a state that the handler answers with false.
+    [Fact]
+    public async Task Answers_202_when_its_handler_returns_false()
+    {
         await using var app = new AppFactory(database);
 
 #if (MethodIsDelete)
@@ -243,10 +305,11 @@ public sealed class CommandNameTests(PostgresDatabase database)
 #endif
 
         response.StatusCode.ShouldBe(
-            HttpStatusCode.OK,
+            HttpStatusCode.Accepted,
             "CommandNameHandler answers 500 until its NotImplementedException is replaced by the use case.");
-        Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state stored in PostgreSQL, read with database.CreateDbContext().");
+        Assert.Fail("TODO(hardslice): store the state in which CommandNameHandler returns false before the request, then assert that CommandName changed nothing.");
     }
+#endif
 #if (SendsPolicyClient)
 
 #if (RequireIsGiven)
@@ -279,6 +342,55 @@ public sealed class CommandNameTests(PostgresDatabase database)
     [Fact]
     public async Task Handles_a_valid_command()
     {
+#if (AggregateIsSingleton)
+        // AggregateName is a singleton, one row that the tests of its other commands change too: the test runs on a database of its own.
+        await using var isolated = await database.CreateIsolatedAsync();
+        await using var app = new AppFactory(isolated);
+#else
+        await using var app = new AppFactory(database);
+#endif
+#if (FieldsIsList)
+        var command = new CommandNameCommand(ParameterValues);
+#else
+        var command = new CommandNameCommand(Guid.NewGuid());
+#endif
+
+#if (ReadsIdFromRoute)
+        var response = await app.CreateClient().DeleteAsync($"{Route}/{command.Id}", TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields && HasBodyFields)
+        var response = await app.CreateClient().PostAsJsonAsync(RouteOf(command), command, TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields && MethodIsDelete)
+        var response = await app.CreateClient().DeleteAsync(RouteOf(command), TestContext.Current.CancellationToken);
+#elif (ReadsRouteFields)
+        var response = await app.CreateClient().PostAsync(RouteOf(command), content: null, TestContext.Current.CancellationToken);
+#else
+        var response = await app.CreateClient().PostAsJsonAsync(Route, command, TestContext.Current.CancellationToken);
+#endif
+
+#if (ResponseIsAlwaysAccepted)
+        response.StatusCode.ShouldBe(
+            HttpStatusCode.Accepted,
+#elif (ResponseIsNone)
+        response.StatusCode.ShouldBe(
+            HttpStatusCode.NoContent,
+#else
+        response.StatusCode.ShouldBe(
+            HttpStatusCode.OK,
+#endif
+            "CommandNameHandler answers 500 until its NotImplementedException is replaced by the use case.");
+#if (AggregateIsSingleton)
+        Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state of AggregateName stored in PostgreSQL, read with isolated.CreateDbContext().");
+#else
+        Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state stored in PostgreSQL, read with database.CreateDbContext().");
+#endif
+    }
+#if (ResponseIsAlwaysAccepted)
+
+    // The endpoint answers 202 whether CommandNameHandler returns true or false, so that the response never tells which: this test
+    // sends a command that the handler answers with false.
+    [Fact]
+    public async Task Answers_202_when_its_handler_returns_false()
+    {
         await using var app = new AppFactory(database);
 #if (FieldsIsList)
         var command = new CommandNameCommand(ParameterValues);
@@ -298,16 +410,12 @@ public sealed class CommandNameTests(PostgresDatabase database)
         var response = await app.CreateClient().PostAsJsonAsync(Route, command, TestContext.Current.CancellationToken);
 #endif
 
-#if (ResponseIsNone)
         response.StatusCode.ShouldBe(
-            HttpStatusCode.NoContent,
-#else
-        response.StatusCode.ShouldBe(
-            HttpStatusCode.OK,
-#endif
+            HttpStatusCode.Accepted,
             "CommandNameHandler answers 500 until its NotImplementedException is replaced by the use case.");
-        Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state stored in PostgreSQL, read with database.CreateDbContext().");
+        Assert.Fail("TODO(hardslice): give the command values that CommandNameHandler answers with false, such as an address that no account holds, then assert that CommandName changed nothing.");
     }
+#endif
 #if (ReadsRouteFields && !HasBodyFields)
 
     // Every field comes from the route, so the request has no body to refuse: the unit tests of CommandNameValidator test its rules.

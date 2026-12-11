@@ -9,7 +9,7 @@
   ],
   "identity": "HardSlice.Templates.Aggregate",
   "name": "HardSlice aggregate",
-  "description": "An aggregate of a module of a hardslice-api solution: its root, its typed identifier, its EF Core mapping in the module, its unit tests and the integration test of its concurrency token. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
+  "description": "An aggregate of a module of a hardslice-api solution: its root, its typed identifier, its EF Core mapping in the module, its unit tests and the integration test of its concurrency token, and with --singleton one row for the whole application, under a constant identifier, which hardslice-query and hardslice-command read and change without identifier. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
   "shortName": "hardslice-aggregate",
   "sourceName": "AggregateName",
   "preferNameDirectory": false,
@@ -32,6 +32,20 @@
       "type": "parameter",
       "datatype": "text",
       "description": "The table of the aggregate: letters, digits and underscores, such as Categories. The name of the aggregate followed by s by default."
+    },
+    "Singleton": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "Makes the aggregate one row for the whole application, such as the settings of the company: its identifier is the constant <Aggregate>.SingletonId, in <Aggregate>.Singleton.cs, its factory method gives it that identifier instead of a new one, so that the primary key refuses a second row and two first saves at the same time store one row, the second answered with 409, which an integration test asserts. dotnet new hardslice-query --aggregate <Aggregate> then reads it without identifier, with its values by default until its first save, and dotnet new hardslice-command --aggregate <Aggregate> changes it without identifier."
+    },
+    "SingletonIdValue": {
+      "type": "generated",
+      "generator": "guid",
+      "parameters": {
+        "defaultFormat": "d"
+      },
+      "replaces": "SingletonIdValue"
     },
     "AppName": {
       "type": "bind",
@@ -237,6 +251,12 @@
           "exclude": [
             "**/*"
           ]
+        },
+        {
+          "condition": "(!Singleton)",
+          "exclude": [
+            "src/MyApp.Domain/ModuleName/AggregateName.Singleton.cs"
+          ]
         }
       ]
     }
@@ -391,6 +411,19 @@
         }
       ],
       "continueOnError": false
+    },
+    {
+      "id": "singleton",
+      "condition": "(Accepted && Singleton)",
+      "description": "How the slices read and change the singleton.",
+      "actionId": "AC1156F7-BB77-4DB8-B28F-24EEBCCA1E5C",
+      "applyFileRenamesToManualInstructions": true,
+      "manualInstructions": [
+        {
+          "text": "AggregateName is a singleton, one row for the whole application under AggregateName.SingletonId, in src/MyApp.Domain/ModuleName/AggregateName.Singleton.cs: its factory method Create gives it that identifier, and ModuleName/AggregateNameConfigurationTests tests that two first saves at the same time store one row. Read it without identifier with dotnet new hardslice-query --project src/MyApp/MyApp.csproj --module ModuleName --aggregate AggregateName --name <Name>, which answers its values by default until its first save, and change it with dotnet new hardslice-command --project src/MyApp/MyApp.csproj --module ModuleName --aggregate AggregateName --name <Name>, which creates the row when there is none yet."
+        }
+      ],
+      "continueOnError": true
     },
     {
       "id": "addMigration",

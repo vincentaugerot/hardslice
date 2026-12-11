@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 #if (!ParametersIsNone)
 using FluentValidation;
 #endif
-#if ((ResponseIsNone || DtoOrNotFound) && !EndpointIsNone)
+#if ((ResponseIsBool || DtoOrNotFound) && !EndpointIsNone)
 using Microsoft.AspNetCore.Http.HttpResults;
 #endif
 #if (RequireIsConstant)
@@ -43,33 +43,53 @@ namespace MyApp.Features.ModuleName.CommandName;
 #if (ParametersIsNone)
 // No parameter: what the command needs comes from the database, the configuration or a service that its module registers,
 // never from the request. It has no validator (HS013), and its tests cover its success or a failure of the domain.
+#if (AggregateIsSingleton)
+// It changes the one AggregateName of the application, a singleton, without identifier, and creates it at its first save.
+#endif
 #if (ResponseIsId)
 // Returns the identifier of the aggregate it changes or creates.
 public sealed record CommandNameCommand : ICommand<Guid>;
+#elif (ResponseIsAlwaysAccepted)
+// Returns whether it did what it was asked, which only its tests read: the endpoint answers 202 either way, so that the response
+// never tells what the command found.
+public sealed record CommandNameCommand : ICommand<bool>;
+#elif (ResponseIsNone)
+// Returns whether it changed AggregateName, which only its tests read: there is no row to miss, so the endpoint answers 204 either way.
+public sealed record CommandNameCommand : ICommand<bool>;
 #else
 public sealed record CommandNameCommand : ICommand<ResponseTypeName>;
+#if (!ResponseIsContract)
 
 // Values only: never an entity, not even in a property (HS005). Replace Id with what the command did.
 public sealed record ResponseTypeName(Guid Id);
+#endif
 #endif
 #elif (ReadsIdFromRoute)
 // A DELETE has no body: its endpoint reads Id, the identifier of the aggregate, from its route.
 #if (ResponseIsId)
 public sealed record CommandNameCommand(Guid Id) : ICommand<Guid>;
+#elif (ResponseIsAlwaysAccepted)
+// Returns whether it did what it was asked, which only its tests read: the endpoint answers 202 either way, so that the response
+// never tells what the command found.
+public sealed record CommandNameCommand(Guid Id) : ICommand<bool>;
 #elif (ResponseIsNone)
 // Returns false when the aggregate does not exist, answered with 404.
 public sealed record CommandNameCommand(Guid Id) : ICommand<bool>;
 #elif (DtoOrNotFound)
 // Returns null when the aggregate does not exist, answered with 404.
 public sealed record CommandNameCommand(Guid Id) : ICommand<ResponseTypeName?>;
+#if (!ResponseIsContract)
 
 // Values only: never an entity, not even in a property (HS005).
 public sealed record ResponseTypeName(Guid Id);
+#endif
 #else
 public sealed record CommandNameCommand(Guid Id) : ICommand<ResponseTypeName>;
+#if (!ResponseIsContract)
 
 // Values only: never an entity, not even in a property (HS005).
 public sealed record ResponseTypeName(Guid Id);
+#endif
 #endif
 #elif (FieldsIsList)
 #if (HasOptionalFields && HasRequiredFields)
@@ -86,9 +106,22 @@ RouteFieldComments
 // JsonIgnore keeps each field of the route out of the body and of its OpenAPI schema: the endpoint sets it from the route.
 #endif
 #endif
+#if (AggregateIsSingleton)
+// It changes the one AggregateName of the application, a singleton, without identifier, and creates it at its first save.
+#endif
 #if (ResponseIsId)
 // Returns the identifier of the aggregate it changes or creates.
 public sealed record CommandNameCommand(ParameterDeclarations) : ICommand<Guid>;
+#elif (ResponseIsAlwaysAccepted)
+// Returns whether it did what it was asked, which only its tests read: the endpoint answers 202 either way, so that the response
+// never tells what the command found.
+public sealed record CommandNameCommand(ParameterDeclarations) : ICommand<bool>;
+#elif (ResponseIsNone && AggregateIsSingleton && EndpointIsNone)
+// Returns whether it changed AggregateName: there is no row to miss.
+public sealed record CommandNameCommand(ParameterDeclarations) : ICommand<bool>;
+#elif (ResponseIsNone && AggregateIsSingleton)
+// Returns whether it changed AggregateName, which only its tests read: there is no row to miss, so the endpoint answers 204 either way.
+public sealed record CommandNameCommand(ParameterDeclarations) : ICommand<bool>;
 #elif (ResponseIsNone && EndpointIsNone)
 // Returns false when the aggregate it changes does not exist.
 public sealed record CommandNameCommand(ParameterDeclarations) : ICommand<bool>;
@@ -98,18 +131,26 @@ public sealed record CommandNameCommand(ParameterDeclarations) : ICommand<bool>;
 #elif (DtoOrNotFound)
 // Returns null when the aggregate it changes does not exist, answered with 404.
 public sealed record CommandNameCommand(ParameterDeclarations) : ICommand<ResponseTypeName?>;
-
-// Values only: never an entity, not even in a property (HS005).
-public sealed record ResponseTypeName(Guid Id);
-#else
-public sealed record CommandNameCommand(ParameterDeclarations) : ICommand<ResponseTypeName>;
+#if (!ResponseIsContract)
 
 // Values only: never an entity, not even in a property (HS005).
 public sealed record ResponseTypeName(Guid Id);
 #endif
+#else
+public sealed record CommandNameCommand(ParameterDeclarations) : ICommand<ResponseTypeName>;
+#if (!ResponseIsContract)
+
+// Values only: never an entity, not even in a property (HS005).
+public sealed record ResponseTypeName(Guid Id);
+#endif
+#endif
 #elif (ResponseIsId)
 // Returns the identifier of the aggregate it changes or creates. Replace Id with the fields of the use case.
 public sealed record CommandNameCommand(Guid Id) : ICommand<Guid>;
+#elif (ResponseIsAlwaysAccepted)
+// Returns whether it did what it was asked, which only its tests read: the endpoint answers 202 either way, so that the response
+// never tells what the command found. Replace Id with the fields of the use case.
+public sealed record CommandNameCommand(Guid Id) : ICommand<bool>;
 #elif (ResponseIsNone && EndpointIsNone)
 // Returns false when the aggregate it changes does not exist. Replace Id with the fields of the use case.
 public sealed record CommandNameCommand(Guid Id) : ICommand<bool>;
@@ -119,15 +160,19 @@ public sealed record CommandNameCommand(Guid Id) : ICommand<bool>;
 #elif (DtoOrNotFound)
 // Returns null when the aggregate it changes does not exist, answered with 404. Replace Id with the fields of the use case.
 public sealed record CommandNameCommand(Guid Id) : ICommand<ResponseTypeName?>;
+#if (!ResponseIsContract)
 
 // Values only: never an entity, not even in a property (HS005).
 public sealed record ResponseTypeName(Guid Id);
+#endif
 #else
 // Replace Id with the fields of the use case.
 public sealed record CommandNameCommand(Guid Id) : ICommand<ResponseTypeName>;
+#if (!ResponseIsContract)
 
 // Values only: never an entity, not even in a property (HS005).
 public sealed record ResponseTypeName(Guid Id);
+#endif
 #endif
 #if (!ParametersIsNone)
 
@@ -156,7 +201,7 @@ internal sealed class CommandNameValidator : AbstractValidator<CommandNameComman
 internal sealed class CommandNameHandler : IRequestHandler<CommandNameCommand, Guid>
 {
     public Task<Guid> Handle(CommandNameCommand command, CancellationToken cancellationToken) =>
-#elif (ResponseIsNone)
+#elif (ResponseIsBool)
 internal sealed class CommandNameHandler : IRequestHandler<CommandNameCommand, bool>
 {
     public Task<bool> Handle(CommandNameCommand command, CancellationToken cancellationToken) =>
@@ -170,12 +215,21 @@ internal sealed class CommandNameHandler : IRequestHandler<CommandNameCommand, R
     public Task<ResponseTypeName> Handle(CommandNameCommand command, CancellationToken cancellationToken) =>
 #endif
         throw new NotImplementedException(
+#if (AggregateIsSingleton)
+            "TODO(hardslice): implement CommandNameHandler through the singleton AggregateName: inject AppDbContext, load it with "
+            + "db.Set<AggregateName>().SingleOrDefaultAsync(aggregate => aggregate.Id == AggregateName.SingletonId, cancellationToken), "
+            + "create it with AggregateName.Create() and add it to db.Set<AggregateName>() when there is none yet, call the method of the "
+            + "aggregate that holds the business rule, and return the response. Never call SaveChangesAsync.");
+#else
             "TODO(hardslice): implement CommandNameHandler through the aggregate of module ModuleName: inject AppDbContext, "
             + "load the aggregate with Set<TAggregate>(), call the method of the aggregate that holds the business rule, "
 #if (DtoOrNotFound)
             + "and return the response, or null when the aggregate does not exist. Never call SaveChangesAsync.");
+#elif (ResponseIsAlwaysAccepted)
+            + "and return whether it did what it was asked: the endpoint answers 202 either way. Never call SaveChangesAsync.");
 #else
             + "and return the response. Never call SaveChangesAsync.");
+#endif
 #endif
 }
 #if (!EndpointIsNone)
@@ -195,8 +249,54 @@ internal static class CommandNameEndpoint
     // The policy AuthorizationPolicyName answers 401 or 403 before the delegate runs: those responses are not in its signature (HS015),
     // and an integration test asserts the 401.
 #endif
+#if (ResponseIsAlwaysAccepted)
+    // 202 whatever CommandNameHandler returns: the response never tells what the command found, such as whether an account holds an
+    // address.
+#elif (ResponseIsFixedStatus)
+    // 204 whatever CommandNameHandler returns: the singleton AggregateName is never missing.
+#endif
+#if (ResponseIsContract)
+    // TODO(hardslice): turn the ResponseTypeName that the command returns into the HTTP effect of the endpoint, once the pipeline validated
+    // and committed the command, such as a cookie of session written with TypedResults.SignIn, and declare each result in the signature of
+    // the delegate (HS015), such as Task<Results<SignInHttpResult, UnauthorizedHttpResult>>. Until then, it answers 200 with the
+    // ResponseTypeName as JSON, which Handles_a_valid_command expects.
+#endif
     public static void Map(RouteGroupBuilder group) =>
-#if (ReadsRouteFields && HasBodyFields && ResponseIsNone)
+#if (ResponseIsFixedStatus && ReadsRouteFields && HasBodyFields)
+        group.MapPost("/command-route", async Task<FixedResultType> (RouteFieldParameters CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
+            {
+                await mediator.Send(command with { RouteFieldAssignments }, cancellationToken);
+                return FixedResultValue;
+            })
+            .ProducesValidationProblem()RequireAuthorizationChain;
+#elif (ResponseIsFixedStatus && ReadsRouteFields)
+        group.MapPost("/command-route", async Task<FixedResultType> (RouteFieldParameters IMediator mediator, CancellationToken cancellationToken) =>
+            {
+                await mediator.Send(new CommandNameCommand(RouteFieldArguments), cancellationToken);
+                return FixedResultValue;
+            })
+            .ProducesValidationProblem()RequireAuthorizationChain;
+#elif (ResponseIsFixedStatus && ReadsIdFromRoute)
+        group.MapPost("/command-id-route", async Task<FixedResultType> (Guid id, IMediator mediator, CancellationToken cancellationToken) =>
+            {
+                await mediator.Send(new CommandNameCommand(id), cancellationToken);
+                return FixedResultValue;
+            })
+            .ProducesValidationProblem()RequireAuthorizationChain;
+#elif (ResponseIsFixedStatus && ParametersIsNone)
+        group.MapPost("/command-route", async Task<FixedResultType> (IMediator mediator, CancellationToken cancellationToken) =>
+            {
+                await mediator.Send(new CommandNameCommand(), cancellationToken);
+                return FixedResultValue;
+            })RequireAuthorizationChain;
+#elif (ResponseIsFixedStatus)
+        group.MapPost("/command-route", async Task<FixedResultType> (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
+            {
+                await mediator.Send(command, cancellationToken);
+                return FixedResultValue;
+            })
+            .ProducesValidationProblem()RequireAuthorizationChain;
+#elif (ReadsRouteFields && HasBodyFields && ResponseIsNone)
         group.MapPost("/command-route", async Task<Results<NoContent, NotFound>> (RouteFieldParameters CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(command with { RouteFieldAssignments }, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())
             .ProducesValidationProblem()RequireAuthorizationChain;

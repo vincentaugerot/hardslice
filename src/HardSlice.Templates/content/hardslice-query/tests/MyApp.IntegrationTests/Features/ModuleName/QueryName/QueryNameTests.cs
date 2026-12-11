@@ -98,6 +98,48 @@ public sealed class QueryNameTests(PostgresDatabase database)
 
     // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
 #endif
+#elif (ReadsSingleton)
+    // AggregateName is a singleton: the test runs on a database of its own, where it reads the values by default before the first
+    // save, then the row that it stores, while the other tests store theirs in the shared one.
+    [Fact]
+    public async Task Reads_the_values_by_default_then_the_stored_aggregate_as_its_dto()
+    {
+        await using var isolated = await database.CreateIsolatedAsync();
+        await using var app = new AppFactory(isolated);
+        var client = app.CreateClient();
+
+        var before = await client.GetFromJsonAsync<ResultDtoName>(Route, TestContext.Current.CancellationToken);
+        before.ShouldBe(new ResultDtoName(Saved: false));
+
+        await StoreAggregateName(isolated);
+        var after = await client.GetFromJsonAsync<ResultDtoName>(Route, TestContext.Current.CancellationToken);
+        after.ShouldNotBeNull();
+        after.Saved.ShouldBeTrue();
+        Assert.Fail("TODO(hardslice): assert the values by default of ResultDtoName, then the values that the use case reads from the stored AggregateName.");
+    }
+#if (SendsPolicyClient)
+
+#if (RequireIsGiven)
+    // The policy AuthorizationPolicyName refuses a request without authentication before the endpoint: its 401 is not in the signature
+    // of the endpoint (HS015), this test stands for it. The other tests send the client of the policy, which AppFactory holds.
+#else
+    // The policy of the group of the module, ModuleNameModule.Policy, refuses a request without authentication before the endpoint: its
+    // 401 is not in the signature of the endpoint (HS015), this test stands for it. The other tests send the client of the policy,
+    // which AppFactory holds.
+#endif
+    [Fact]
+    public async Task Rejects_a_request_without_authentication_before_its_handler()
+    {
+        await using var app = new AppFactory(database);
+        var anonymous = app.CreateClient();
+
+        var response = await anonymous.GetAsync(Route, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
+#endif
 #elif (ResultTakesFilters)
 #if (ReadsByKey)
     [Fact]
@@ -464,7 +506,7 @@ public sealed class QueryNameTests(PostgresDatabase database)
 #endif
 #if (!ResultIsComputed)
 
-#if (ResultIsSummary || ResultIsPage)
+#if (ResultIsSummary || ResultIsPage || ReadsSingleton)
     // Stores, outside the application, the AggregateName that the query reads in the database <isolated>, and returns its identifier.
     private static async Task<Guid> StoreAggregateName(IsolatedDatabase isolated)
     {

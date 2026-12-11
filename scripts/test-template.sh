@@ -3320,7 +3320,7 @@ probe_command_template() {
   expect_item_refused hardslice-command "a name with the Command suffix" "--name '${name}Command' ends with Command" --project "$project" --module "$module" --name "${name}Command"
   expect_item_refused hardslice-command "a module that is not PascalCase" "--module 'payments' is not PascalCase" --project "$project" --module payments --name "$name"
   expect_item_refused hardslice-command "a module that does not exist" "module 'Payments' does not exist: src/$app_name/Features/Payments/PaymentsModule.cs was not found. Create the module first with dotnet new hardslice-module --project src/$app_name/$app_name.csproj --name Payments" --project "$project" --module Payments --name "$name"
-  expect_item_refused hardslice-command "an unknown response" "--response 'dto' is neither id, none nor the PascalCase name of a DTO" --project "$project" --module "$module" --name "$name" --response dto
+  expect_item_refused hardslice-command "an unknown response" "--response 'dto' is neither id, none, accepted nor the PascalCase name of a DTO or of a type of the contract of the module" --project "$project" --module "$module" --name "$name" --response dto
   # PB-056: a DTO named as a type that the slice already uses would not compile (Id, the command) or would hide another (Guid, None).
   local hidden_response
   for hidden_response in Guid "${name}Command" "$name"; do
@@ -4976,6 +4976,197 @@ probe_slice_routes() {
   remove_module "$module"
   mv "$work/query-module-routes.backup" "$query_module_file"
   mv "$work/Program-routes.cs.backup" "$app_src/Program.cs"
+}
+
+# PB-156: the reference completion of the command <module>/<name> of the singleton <singleton>, generated with --response none:
+# its handler creates the row when there is none yet, and its test reads one row on its database of its own.
+complete_singleton_command() {
+  local module="$1"
+  local name="$2"
+  local singleton="$3"
+  local slice="$app_src/Features/$module/$name/$name.cs"
+  local integration_test="$app/tests/$app_name.IntegrationTests/Features/$module/$name/${name}Tests.cs"
+
+  {
+    printf 'using Microsoft.EntityFrameworkCore;\nusing %s.Domain.%s;\nusing %s.Shared.Persistence;\n' "$app_name" "$module" "$app_name"
+    sed -e "s/^internal sealed class ${name}Handler : /internal sealed class ${name}Handler(AppDbContext db) : /" \
+      -e "s/^    public Task<bool> Handle(${name}Command command, CancellationToken cancellationToken) =>\$/    public async Task<bool> Handle(${name}Command command, CancellationToken cancellationToken)/" \
+      -e '/throw new NotImplementedException(/,/Never call SaveChangesAsync\.");/c\
+    {\
+        if (await db.Set<'"$singleton"'>().AnyAsync(row => row.Id == '"$singleton"'.SingletonId, cancellationToken))\
+            return false;\
+        db.Set<'"$singleton"'>().Add('"$singleton"'.Create());\
+        return true;\
+    }' "$slice"
+  } > "$work/slice.cs"
+  mv "$work/slice.cs" "$slice"
+  {
+    printf 'using Microsoft.EntityFrameworkCore;\nusing %s.Domain.%s;\n' "$app_name" "$module"
+    sed 's/^        Assert\.Fail("TODO(hardslice): .*/        await using var db = isolated.CreateDbContext();\
+        (await db.Set<'"$singleton"'>().CountAsync(TestContext.Current.CancellationToken)).ShouldBe(1);/' "$integration_test"
+  } > "$work/test.cs"
+  mv "$work/test.cs" "$integration_test"
+  if grep -l 'TODO(hardslice):' "$slice" "$integration_test"; then
+    echo "error: the reference completion of $module/$name leaves TODO(hardslice): markers." >&2
+    exit 1
+  fi
+}
+
+# PB-156: the responses that a command lacked, and an aggregate of one row. Generates the module <module>, registered in Program.cs,
+# its singleton <singleton> (hardslice-aggregate --singleton), migrated, the query <get-name>, which reads it without identifier,
+# the commands <remove-name> (--aggregate --parameters none --response none, DELETE) and <update-name> (--aggregate
+# --parameters LegalName:string --response none, PUT), which change it and answer 204, the command <forgot-name> (--parameters
+# Email:string --response accepted), which answers 202 whatever its handler returns, and the command <session-name> (--response
+# <module>Session), which returns a type of the contract of the module, written by the probe, and leaves its endpoint to write.
+# Before, a list and keys of the singleton, --parameters id and --aggregate of an aggregate that is not a singleton, and --response
+# accepted on a system command are refused with exit 105. The check fails on their TODO(hardslice): tests only, the values by default
+# of the singleton and two first saves at the same time, which store one row, passing, then passes after their reference completion.
+# Everything is removed at the end.
+probe_command_responses() {
+  local module="$1"
+  local singleton="$2"
+  local get_name="$3"
+  local remove_name="$4"
+  local update_name="$5"
+  local forgot_name="$6"
+  local session_name="$7"
+  local project="src/$app_name/$app_name.csproj"
+  local migrations="$app_src/Shared/Persistence/Migrations"
+  local unit_test="$app/tests/$app_name.Tests/Domain/$module/${singleton}Tests.cs"
+  local session="${module}Session"
+  local dto
+  local -a fields
+  local refusal
+  local generated
+  local expected
+
+  cp "$app_src/Program.cs" "$work/Program-responses.cs.backup"
+  [[ ! -d "$migrations" ]] || cp -r "$migrations" "$work/responses-migrations.backup"
+  dto="$(query_dto "$get_name")"
+
+  echo "==> Generating the module $module of $app_name and its singleton $singleton with dotnet new hardslice-aggregate --singleton"
+  generate_module "$module"
+  register_module "$module_output"
+  generate_aggregate "$module" "$singleton" --singleton
+  if [[ ! -f "$app/src/$app_name.Domain/$module/$singleton.Singleton.cs" ]] ||
+    ! grep -Eq "^    public static readonly ${singleton}Id SingletonId = new\(new Guid\(\"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\"\)\);\$" "$app/src/$app_name.Domain/$module/$singleton.Singleton.cs" ||
+    ! grep -Fxq "public sealed partial class $singleton : IAggregateRoot" "$app/src/$app_name.Domain/$module/$singleton.cs" ||
+    ! grep -Fxq "    public static $singleton Create() => new(SingletonId);" "$app/src/$app_name.Domain/$module/$singleton.cs" ||
+    grep -q 'New()' "$app/src/$app_name.Domain/$module/${singleton}Id.cs" ||
+    [[ "$aggregate_output" != *"$singleton is a singleton, one row for the whole application under $singleton.SingletonId"* ]]; then
+    printf '%s\n' "$aggregate_output" >&2
+    cat "$app/src/$app_name.Domain/$module/"*.cs >&2
+    echo "error: dotnet new hardslice-aggregate --singleton did not give $singleton its constant identifier SingletonId, in $singleton.Singleton.cs, and a factory method without New." >&2
+    exit 1
+  fi
+  sed '/^        Assert\.Fail("TODO(hardslice): /,/Should\.Throw<DomainException>\.");$/d' "$unit_test" > "$work/test.cs"
+  mv "$work/test.cs" "$unit_test"
+  cat > "$app_src/Features/$module/$session.cs" <<CODE
+namespace $app_name.Features.$module;
+
+// What a command that opens a session returns: the member, and whether the session outlives the browser.
+public sealed record $session(Guid MemberId, bool RememberMe);
+CODE
+
+  echo "==> Checking that dotnet new hardslice-query and hardslice-command refuse a list or keys of the singleton $singleton, --parameters id on it, an aggregate that is not a singleton, and --response accepted without endpoint in $app_name"
+  for refusal in "hardslice-query|a list of a singleton|$singleton is a singleton, one row for the whole application (src/$app_name.Domain/$module/$singleton.Singleton.cs): a query reads it with --result single, by default, without --parameters|--aggregate|$singleton|--result|many" \
+    "hardslice-query|keys of a singleton|$singleton is a singleton, one row for the whole application|--aggregate|$singleton|--route|codes/{code}|--parameters|Code:string" \
+    "hardslice-command|--parameters id on a singleton|--parameters id names the aggregate that the command changes, while $singleton is a singleton|--aggregate|$singleton|--parameters|id" \
+    "hardslice-command|an aggregate that is not a singleton|--aggregate '${module}Draft' is not a singleton of module $module: src/$app_name.Domain/$module/${module}Draft.Singleton.cs, which dotnet new hardslice-aggregate --singleton creates, was not found|--aggregate|${module}Draft" \
+    "hardslice-command|--response accepted on a system command|--response accepted makes the endpoint answer 202 whatever the command returns, while a system command of --endpoint none, --every or --daily-at has no endpoint|--response|accepted|--endpoint|none"; do
+    IFS='|' read -r -a fields <<< "$refusal"
+    expect_item_refused "${fields[0]}" "${fields[1]}" "${fields[2]}" --project "$project" --module "$module" --name "$get_name" "${fields[@]:3}"
+    if [[ "$item_refused_status" != 105 ]]; then
+      echo "error: dotnet new ${fields[0]} refused ${fields[1]} with exit $item_refused_status instead of 105." >&2
+      exit 1
+    fi
+  done
+
+  echo "==> Generating $module/$get_name and $module/$remove_name and $module/$update_name on the singleton, $module/$forgot_name (--response accepted) and $module/$session_name (--response $session) in $app_name"
+  generate_query "$module" "$get_name" --aggregate "$singleton" --route company
+  register_slice hardslice-query "$query_output"
+  generate_command "$module" "$remove_name" --aggregate "$singleton" --parameters none --response none --route company/logo --method DELETE
+  register_slice hardslice-command "$command_output"
+  generate_command "$module" "$update_name" --aggregate "$singleton" --parameters LegalName:string --response none --route company --method PUT
+  register_slice hardslice-command "$command_output"
+  generate_command "$module" "$forgot_name" --parameters Email:string --response accepted --route password/forgot
+  register_slice hardslice-command "$command_output"
+  generate_command "$module" "$session_name" --parameters Password:string --response "$session"
+  register_slice hardslice-command "$command_output"
+  for generated in "src/$app_name/Features/$module/$get_name/$get_name.cs|public sealed record ${get_name}Query : IQuery<$dto>;" \
+    "src/$app_name/Features/$module/$get_name/$get_name.cs|        group.MapGet(\"/company\", async (IMediator mediator, CancellationToken cancellationToken) =>" \
+    "src/$app_name/Features/$module/$get_name/$get_name.cs|            .Where(aggregate => aggregate.Id == $singleton.SingletonId)" \
+    "src/$app_name/Features/$module/$get_name/$get_name.cs|        ?? Default;" \
+    "src/$app_name/Features/$module/$remove_name/$remove_name.cs|public sealed record ${remove_name}Command : ICommand<bool>;" \
+    "src/$app_name/Features/$module/$remove_name/$remove_name.cs|        group.MapDelete(\"/company/logo\", async Task<NoContent> (IMediator mediator, CancellationToken cancellationToken) =>" \
+    "src/$app_name/Features/$module/$remove_name/$remove_name.cs|                return TypedResults.NoContent();" \
+    "tests/$app_name.IntegrationTests/Features/$module/$remove_name/${remove_name}Tests.cs|            HttpStatusCode.NoContent," \
+    "tests/$app_name.IntegrationTests/Features/$module/$remove_name/${remove_name}Tests.cs|        await using var isolated = await database.CreateIsolatedAsync();" \
+    "src/$app_name/Features/$module/$update_name/$update_name.cs|public sealed record ${update_name}Command(string? LegalName) : ICommand<bool>;" \
+    "src/$app_name/Features/$module/$update_name/$update_name.cs|        group.MapPut(\"/company\", async Task<NoContent> (${update_name}Command command, IMediator mediator, CancellationToken cancellationToken) =>" \
+    "src/$app_name/Features/$module/$forgot_name/$forgot_name.cs|public sealed record ${forgot_name}Command(string? Email) : ICommand<bool>;" \
+    "src/$app_name/Features/$module/$forgot_name/$forgot_name.cs|        group.MapPost(\"/password/forgot\", async Task<Accepted> (${forgot_name}Command command, IMediator mediator, CancellationToken cancellationToken) =>" \
+    "src/$app_name/Features/$module/$forgot_name/$forgot_name.cs|                return TypedResults.Accepted((string?)null);" \
+    "tests/$app_name.IntegrationTests/Features/$module/$forgot_name/${forgot_name}Tests.cs|    public async Task Answers_202_when_its_handler_returns_false()" \
+    "src/$app_name/Features/$module/$session_name/$session_name.cs|public sealed record ${session_name}Command(string? Password) : ICommand<$session>;" \
+    "src/$app_name/Features/$module/$session_name/$session_name.cs|    // TODO(hardslice): turn the $session that the command returns into the HTTP effect of the endpoint, once the pipeline validated"; do
+    expected="${generated#*|}"
+    if ! grep -Fxq -- "$expected" "$app/${generated%%|*}"; then
+      cat "$app/${generated%%|*}" >&2
+      echo "error: ${generated%%|*} does not hold the line, for its singleton or its response: $expected" >&2
+      exit 1
+    fi
+  done
+  if grep -n "record $session(\|AggregateName\|FixedResult\|ResponseTypeName\|SingletonIdValue\|ResultDtoName\|command-route\|query-route" \
+    "$app_src/Features/$module/$get_name/$get_name.cs" "$app_src/Features/$module/$remove_name/$remove_name.cs" \
+    "$app_src/Features/$module/$update_name/$update_name.cs" "$app_src/Features/$module/$forgot_name/$forgot_name.cs" \
+    "$app_src/Features/$module/$session_name/$session_name.cs" "$app/tests/$app_name.IntegrationTests/Features/$module/"*/*.cs; then
+    echo "error: a slice on the singleton $singleton or with a new response keeps a placeholder of the template, or declares $session again." >&2
+    exit 1
+  fi
+  echo "    GET /company of $singleton, DELETE /company/logo and PUT /company answered 204, POST /password/forgot answered 202, $session of the contract"
+
+  echo "==> Checking that $app_name migrates $singleton and fails the check on the TODO(hardslice): tests of its slices only"
+  (
+    cd "$app"
+    dotnet tool restore > /dev/null
+    dotnet ef migrations add "Add$singleton" --project "src/$app_name" --output-dir Shared/Persistence/Migrations > /dev/null
+  )
+  # The test of two first saves at the same time, and the read of the values by default, pass already.
+  expect_check_fails_on_todo_tests_only "the slices of the module $module" \
+    "$(printf '%s\n' "$app_name.IntegrationTests.Features.$module.$get_name.${get_name}Tests.Reads_the_values_by_default_then_the_stored_aggregate_as_its_dto" \
+      "$app_name.IntegrationTests.Features.$module.$remove_name.${remove_name}Tests.Handles_the_command" \
+      "$app_name.IntegrationTests.Features.$module.$update_name.${update_name}Tests.Handles_a_valid_command" \
+      "$app_name.IntegrationTests.Features.$module.$forgot_name.${forgot_name}Tests.Handles_a_valid_command" \
+      "$app_name.IntegrationTests.Features.$module.$forgot_name.${forgot_name}Tests.Answers_202_when_its_handler_returns_false" \
+      "$app_name.IntegrationTests.Features.$module.$session_name.${session_name}Tests.Handles_a_valid_command" | LC_ALL=C sort)"
+
+  echo "==> Checking that the reference completion of the slices of the module $module passes the check of $app_name"
+  complete_query_tests "$singleton" "$singleton.Create()" "$app/tests/$app_name.IntegrationTests/Features/$module/$get_name/${get_name}Tests.cs"
+  complete_singleton_command "$module" "$remove_name" "$singleton"
+  complete_singleton_command "$module" "$update_name" "$singleton"
+  # The handler answers false to another address: 202 all the same.
+  complete_route_command "$module" "$forgot_name" 'Task.FromResult(command.Email == "value")' \
+    '(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).ShouldBeEmpty();'
+  awk -v command="new ${forgot_name}Command(\"value\")" '
+    /public async Task Answers_202_when_its_handler_returns_false\(\)/ { unknown = 1 }
+    unknown && index($0, command) { sub(/\("value"\)/, "(\"unknown\")"); unknown = 0 }
+    { print }' "$app/tests/$app_name.IntegrationTests/Features/$module/$forgot_name/${forgot_name}Tests.cs" > "$work/test.cs"
+  mv "$work/test.cs" "$app/tests/$app_name.IntegrationTests/Features/$module/$forgot_name/${forgot_name}Tests.cs"
+  sed '/^    \/\/ TODO(hardslice): turn the /,/which Handles_a_valid_command expects\.$/d' "$app_src/Features/$module/$session_name/$session_name.cs" > "$work/slice.cs"
+  mv "$work/slice.cs" "$app_src/Features/$module/$session_name/$session_name.cs"
+  complete_route_command "$module" "$session_name" "Task.FromResult(new $session(Guid.NewGuid(), command.Password == \"value\"))" \
+    "(await response.Content.ReadFromJsonAsync<$session>(TestContext.Current.CancellationToken))!.RememberMe.ShouldBeTrue();"
+  if grep -rl 'TODO(hardslice):' "$app/src" "$app/tests" --include='*.cs'; then
+    echo "error: the reference completion of the slices of the module $module leaves TODO(hardslice): markers." >&2
+    exit 1
+  fi
+  bash "$app/scripts/check.sh"
+
+  remove_module "$module"
+  rm -r "${migrations:?}"
+  [[ ! -d "$work/responses-migrations.backup" ]] || mv "$work/responses-migrations.backup" "$migrations"
+  mv "$work/Program-responses.cs.backup" "$app_src/Program.cs"
 }
 
 # PB-104: a filter of --result filtered that --route names between braces is bound from the route. In module <module>, the queries
@@ -8142,6 +8333,7 @@ probe_aggregate_concurrency Bookings
 probe_event_template Bookings BookingExtended BookingArchived Housekeeping Booking \
   "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])"
 probe_effect_template Members
+probe_command_responses Settings CompanySettings GetCompanySettings RemoveCompanyLogo UpdateCompanySettings ForgotPassword OpenSession
 }
 
 
@@ -8494,6 +8686,7 @@ probe_module_policy Lockers OpenLocker CloseLocker GetLockerStatus
 probe_event_template Rooms RoomRenamed RoomClosed Housekeeping Room 'Room.Create()'
 # PB-143: the effect slice of the invitation of a member, after the commit of its command.
 probe_effect_template Members
+probe_command_responses Settings CompanySettings GetCompanySettings RemoveCompanyLogo UpdateCompanySettings ForgotPassword OpenSession
 rm -r "$app_src/Shared/Persistence/Migrations"
 mv "$work/blank-items-migrations.backup" "$app_src/Shared/Persistence/Migrations"
 mv "$work/blank-items-hardslice.json.backup" "$app/hardslice.json"

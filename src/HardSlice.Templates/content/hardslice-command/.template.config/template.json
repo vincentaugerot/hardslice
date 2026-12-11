@@ -32,7 +32,7 @@
       "type": "parameter",
       "datatype": "text",
       "defaultValue": "id",
-      "description": "What the command returns: id (a Guid, by default), none (a bool, false answered with 404) or the PascalCase name of a DTO of values that the slice declares, which --not-found makes nullable, null answered with 404.",
+      "description": "What the command returns: id (a Guid, by default), none (a bool, false answered with 404, or always 204 on the singleton of --aggregate), accepted (a bool that only its tests read, the endpoint always answering 202, so that the response never tells what the command found, such as whether an account holds an address), the PascalCase name of a DTO of values that the slice declares, which --not-found makes nullable, null answered with 404, or the name of a type of the contract of the module, a file src/<App>/Features/<Module>/<Type>.cs, such as NewSession: the slice declares no DTO, and the endpoint, which answers it as JSON, carries a TODO(hardslice): marker to turn it into its HTTP effect, such as a cookie of session.",
       "replaces": "ResponseTypeName",
       "fileRename": "ResponseTypeName"
     },
@@ -97,6 +97,13 @@
       "defaultValue": "false",
       "description": "Also sends the command of --every or --daily-at once when the application starts, before the first instant of its schedule, such as an import that must not wait for the night: the registration chains AlsoAtStart() to its schedule, which the key <Module>:<Name>:AtStart of the configuration replaces, and an integration test runs the cycle at start at TestInstants.Start. The conditions of the command decide on it as on any cycle (dotnet new hardslice-condition), and --retry sends it again after a failure. Refused without --every or --daily-at."
     },
+    "Aggregate": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The singleton that the command changes, an aggregate of hardslice-aggregate --singleton in the domain of the module, one row for the whole application, such as CompanySettings: the command takes no identifier, --parameters none by default, its handler creates the row when there is none yet, and --response none answers 204 whatever it returns. Refused for an aggregate that is not a singleton, and with --parameters id.",
+      "replaces": "AggregateName",
+      "fileRename": "AggregateName"
+    },
     "NotFound": {
       "type": "parameter",
       "datatype": "bool",
@@ -116,6 +123,10 @@
     "SliceFiles": {
       "type": "bind",
       "binding": "msbuild:HardSliceSliceFiles"
+    },
+    "DomainFiles": {
+      "type": "bind",
+      "binding": "msbuild:HardSliceDomainFiles"
     },
     "Unbound": {
       "type": "generated",
@@ -372,6 +383,97 @@
       "parameters": {
         "sourceVariableName": "SliceFiles",
         "fallbackVariableName": "Unbound"
+      }
+    },
+    "AggregateOrEmpty": {
+      "type": "generated",
+      "generator": "coalesce",
+      "parameters": {
+        "sourceVariableName": "Aggregate",
+        "fallbackVariableName": "Unbound"
+      }
+    },
+    "AggregateIsGiven": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "AggregateOrEmpty",
+        "pattern": "."
+      }
+    },
+    "SingletonProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "Module"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "AggregateOrEmpty"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "DomainFiles"
+          }
+        ]
+      }
+    },
+    "AggregateIsSingleton": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "SingletonProbe",
+        "pattern": "^([A-Za-z0-9]+)\\|([A-Za-z0-9]+)\\|(?:.*;)?[^;]*[/\\\\]\\1[/\\\\]\\2\\.Singleton\\.cs(?:;|$)"
+      }
+    },
+    "ResponseContractProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "Module"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "Response"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "SliceFilesOrEmpty"
+          }
+        ]
+      }
+    },
+    "ResponseIsContract": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "ResponseContractProbe",
+        "pattern": "^([A-Za-z0-9]+)\\|([A-Z][A-Za-z0-9]*)\\|(?:.*;)?[^;]*[/\\\\]Features[/\\\\]\\1[/\\\\]\\2\\.cs(?:;|$)"
       }
     },
     "ModulePolicyProbe": {
@@ -2018,9 +2120,33 @@
       "type": "computed",
       "value": "(Response == \"none\")"
     },
+    "ResponseIsAlwaysAccepted": {
+      "type": "computed",
+      "value": "(Response == \"accepted\")"
+    },
     "ResponseIsDto": {
       "type": "computed",
-      "value": "(!ResponseIsId && !ResponseIsNone)"
+      "value": "(!ResponseIsId && !ResponseIsNone && !ResponseIsAlwaysAccepted)"
+    },
+    "ResponseIsBool": {
+      "type": "computed",
+      "value": "(ResponseIsNone || ResponseIsAlwaysAccepted)"
+    },
+    "ResponseIsFixedStatus": {
+      "type": "computed",
+      "value": "(!EndpointIsNone && (ResponseIsAlwaysAccepted || (ResponseIsNone && AggregateIsSingleton)))"
+    },
+    "AggregateIsNotSingleton": {
+      "type": "computed",
+      "value": "(AggregateIsGiven && !AggregateIsSingleton)"
+    },
+    "SingletonWithId": {
+      "type": "computed",
+      "value": "(AggregateIsSingleton && ParametersNamesId)"
+    },
+    "AcceptedWithoutEndpoint": {
+      "type": "computed",
+      "value": "(ResponseIsAlwaysAccepted && EndpointIsNone)"
     },
     "AppIsKnown": {
       "type": "generated",
@@ -2140,7 +2266,7 @@
     },
     "ResponseIsAccepted": {
       "type": "computed",
-      "value": "(ResponseIsId || ResponseIsNone || (ResponseIsPascalCase && !ResponseIsReserved && !ResponseIsSliceType))"
+      "value": "(ResponseIsId || ResponseIsNone || ResponseIsAlwaysAccepted || (ResponseIsPascalCase && !ResponseIsReserved && !ResponseIsSliceType))"
     },
     "ScheduleIsGiven": {
       "type": "computed",
@@ -2160,7 +2286,7 @@
     },
     "ParametersIsNone": {
       "type": "computed",
-      "value": "(ParametersNamesNone || ScheduleIsGiven)"
+      "value": "(ParametersNamesNone || ScheduleIsGiven || (AggregateIsSingleton && !ParametersIsGiven))"
     },
     "EndpointIsNone": {
       "type": "computed",
@@ -2238,7 +2364,43 @@
     },
     "ResponseNeedsParameters": {
       "type": "computed",
-      "value": "(ParametersIsNone && ResponseIsNone)"
+      "value": "(ParametersIsNone && ResponseIsNone && (!AggregateIsSingleton || EndpointIsNone))"
+    },
+    "FixedResultType": {
+      "type": "generated",
+      "generator": "switch",
+      "replaces": "FixedResultType",
+      "parameters": {
+        "evaluator": "C++",
+        "datatype": "string",
+        "cases": [
+          {
+            "condition": "(Response == \"accepted\")",
+            "value": "Accepted"
+          },
+          {
+            "value": "NoContent"
+          }
+        ]
+      }
+    },
+    "FixedResultValue": {
+      "type": "generated",
+      "generator": "switch",
+      "replaces": "FixedResultValue",
+      "parameters": {
+        "evaluator": "C++",
+        "datatype": "string",
+        "cases": [
+          {
+            "condition": "(Response == \"accepted\")",
+            "value": "TypedResults.Accepted((string?)null)"
+          },
+          {
+            "value": "TypedResults.NoContent()"
+          }
+        ]
+      }
     },
     "ReadsIdFromRoute": {
       "type": "computed",
@@ -2266,7 +2428,7 @@
     },
     "Accepted": {
       "type": "computed",
-      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && ResponseIsAccepted && !ResponseNeedsParameters && RouteIsValid && !RouteIsEmpty && MethodIsAccepted && !EndpointOptionsWithoutEndpoint && !EveryContradictsOptions && EveryIsValid && RequireIsValid && !RequireWithoutEndpoint && DailyAtIsValid && TimeZoneIsValid && RetryIsValid && !EveryWithDailyAt && !DailyAtContradictsOptions && !TimeZoneWithoutDailyAt && !RetryWithoutSchedule && !AtStartWithoutSchedule && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !ParametersWithDelete && !NotFoundWithoutDto && !NotFoundWithoutEndpoint && !NotFoundWithoutIdentifier)"
+      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && ResponseIsAccepted && !ResponseNeedsParameters && RouteIsValid && !RouteIsEmpty && MethodIsAccepted && !EndpointOptionsWithoutEndpoint && !EveryContradictsOptions && EveryIsValid && RequireIsValid && !RequireWithoutEndpoint && DailyAtIsValid && TimeZoneIsValid && RetryIsValid && !EveryWithDailyAt && !DailyAtContradictsOptions && !TimeZoneWithoutDailyAt && !RetryWithoutSchedule && !AtStartWithoutSchedule && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !ParametersWithDelete && !NotFoundWithoutDto && !NotFoundWithoutEndpoint && !NotFoundWithoutIdentifier && !AggregateIsNotSingleton && !SingletonWithId && !AcceptedWithoutEndpoint)"
     },
     "FieldsIsList": {
       "type": "computed",
@@ -2418,7 +2580,7 @@
     },
     {
       "id": "refuseInvalidResponse",
-      "condition": "(!ResponseIsId && !ResponseIsNone && !ResponseIsPascalCase)",
+      "condition": "(!ResponseIsId && !ResponseIsNone && !ResponseIsAlwaysAccepted && !ResponseIsPascalCase)",
       "description": "Refuses an unknown response.",
       "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
       "applyFileRenamesToManualInstructions": true,
@@ -2430,7 +2592,7 @@
       },
       "manualInstructions": [
         {
-          "text": "error: --response 'ResponseTypeName' is neither id, none nor the PascalCase name of a DTO, such as --response ExtensionDto. Nothing was created."
+          "text": "error: --response 'ResponseTypeName' is neither id, none, accepted nor the PascalCase name of a DTO or of a type of the contract of the module, such as --response ExtensionDto. Nothing was created."
         }
       ],
       "continueOnError": false
@@ -2450,6 +2612,63 @@
       "manualInstructions": [
         {
           "text": "error: --response 'ResponseTypeName' would name the DTO as a type that the slice already uses: Guid is the type of its identifier, and the slice CommandName names its command, handler, validator and endpoint. Name the DTO after what it holds, such as --response CommandNameDto, or pass --response id or --response none. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseAggregateNotSingleton",
+      "condition": "(AggregateIsNotSingleton)",
+      "description": "Refuses an aggregate that is not a singleton.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-command.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --aggregate 'AggregateName' is not a singleton of module ModuleName: src/MyApp.Domain/ModuleName/AggregateName.Singleton.cs, which dotnet new hardslice-aggregate --singleton creates, was not found. --aggregate names the singleton that a command changes without identifier: the command of another aggregate names it by its fields, such as --parameters id. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseIdOfSingleton",
+      "condition": "(SingletonWithId)",
+      "description": "Refuses --parameters id on a singleton.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-command.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --parameters id names the aggregate that the command changes, while AggregateName is a singleton, which the command changes without identifier. Leave --parameters out, or pass none or the list of the fields of the use case, such as --parameters LegalName:string. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseAcceptedWithoutEndpoint",
+      "condition": "(AcceptedWithoutEndpoint)",
+      "description": "Refuses --response accepted on a system command.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-command.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --response accepted makes the endpoint answer 202 whatever the command returns, while a system command of --endpoint none, --every or --daily-at has no endpoint: the type of its module that sends it reads its response. Pass --response none for a bool. Nothing was created."
         }
       ],
       "continueOnError": false
@@ -2928,7 +3147,7 @@
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing FluentValidation;\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler and the validator by their contracts:\n            .AddScoped<IRequestHandler<CommandNameCommand, Guid>, CommandNameHandler>()\n            .AddScoped<IValidator<CommandNameCommand>, CommandNameValidator>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        CommandNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
-          "condition": "(!EndpointIsNone && !ParametersIsNone && ResponseIsNone)",
+          "condition": "(!EndpointIsNone && !ParametersIsNone && ResponseIsBool)",
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing FluentValidation;\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler and the validator by their contracts:\n            .AddScoped<IRequestHandler<CommandNameCommand, bool>, CommandNameHandler>()\n            .AddScoped<IValidator<CommandNameCommand>, CommandNameValidator>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        CommandNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
@@ -2944,6 +3163,10 @@
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract, without validator since the command has no parameter:\n            .AddScoped<IRequestHandler<CommandNameCommand, Guid>, CommandNameHandler>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        CommandNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
+          "condition": "(!EndpointIsNone && ParametersIsNone && ResponseIsBool)",
+          "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract, without validator since the command has no parameter:\n            .AddScoped<IRequestHandler<CommandNameCommand, bool>, CommandNameHandler>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        CommandNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
+        },
+        {
           "condition": "(!EndpointIsNone && ParametersIsNone && ResponseIsDto)",
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract, without validator since the command has no parameter:\n            .AddScoped<IRequestHandler<CommandNameCommand, ResponseTypeName>, CommandNameHandler>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        CommandNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
@@ -2952,7 +3175,7 @@
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing FluentValidation;\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler and the validator by their contracts:\n            .AddScoped<IRequestHandler<CommandNameCommand, Guid>, CommandNameHandler>()\n            .AddScoped<IValidator<CommandNameCommand>, CommandNameValidator>()\n3. CommandNameCommand is a system command, which has no endpoint: send it from a type of module ModuleName other than its handler and its validator, such as a hosted service in src/MyApp/Features/ModuleName/CommandName/ that creates it and sends it through IMediator in a scope of its own, registered in AddModuleNameModule. HS004 fails the build until a type of the module sends it.\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
-          "condition": "(EndpointIsNone && !ParametersIsNone && ResponseIsNone)",
+          "condition": "(EndpointIsNone && !ParametersIsNone && ResponseIsBool)",
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing FluentValidation;\nusing MyApp.Features.ModuleName.CommandName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler and the validator by their contracts:\n            .AddScoped<IRequestHandler<CommandNameCommand, bool>, CommandNameHandler>()\n            .AddScoped<IValidator<CommandNameCommand>, CommandNameValidator>()\n3. CommandNameCommand is a system command, which has no endpoint: send it from a type of module ModuleName other than its handler and its validator, such as a hosted service in src/MyApp/Features/ModuleName/CommandName/ that creates it and sends it through IMediator in a scope of its own, registered in AddModuleNameModule. HS004 fails the build until a type of the module sends it.\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {

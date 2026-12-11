@@ -218,7 +218,7 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(33);
+        refusals.Length.ShouldBe(36);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
@@ -246,9 +246,9 @@ public sealed class TemplatePackageTests
         // No default value: --every refuses an explicit --parameters id, which generates the same slice as no option at all.
         parameters.TryGetProperty("defaultValue", out _).ShouldBeFalse();
         symbols.GetProperty("ParametersNamesNone").GetProperty("value").GetString().ShouldBe("(ParametersList == \"none\")");
-        symbols.GetProperty("ParametersIsNone").GetProperty("value").GetString().ShouldBe("(ParametersNamesNone || ScheduleIsGiven)");
+        symbols.GetProperty("ParametersIsNone").GetProperty("value").GetString().ShouldBe("(ParametersNamesNone || ScheduleIsGiven || (AggregateIsSingleton && !ParametersIsGiven))");
         host.RootElement.GetProperty("symbolInfo").GetProperty("Parameters").GetProperty("longName").GetString().ShouldBe("parameters");
-        symbols.GetProperty("ResponseNeedsParameters").GetProperty("value").GetString().ShouldBe("(ParametersIsNone && ResponseIsNone)");
+        symbols.GetProperty("ResponseNeedsParameters").GetProperty("value").GetString().ShouldBe("(ParametersIsNone && ResponseIsNone && (!AggregateIsSingleton || EndpointIsNone))");
         symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("!ResponseNeedsParameters");
         config.GetProperty("sources")[0].GetProperty("modifiers").EnumerateArray()
             .Where(modifier => modifier.GetProperty("condition").GetString() == "(ParametersIsNone)")
@@ -262,10 +262,10 @@ public sealed class TemplatePackageTests
             .GetProperty("manualInstructions").EnumerateArray()
             .ToDictionary(instruction => instruction.GetProperty("condition").GetString()!, instruction => instruction.GetProperty("text").GetString()!);
         registrations.Keys.ShouldBe([
-            "(!EndpointIsNone && !ParametersIsNone && ResponseIsId)", "(!EndpointIsNone && !ParametersIsNone && ResponseIsNone)",
+            "(!EndpointIsNone && !ParametersIsNone && ResponseIsId)", "(!EndpointIsNone && !ParametersIsNone && ResponseIsBool)",
             "(!EndpointIsNone && !ParametersIsNone && ResponseIsDto && !NotFound)", "(!EndpointIsNone && !ParametersIsNone && DtoOrNotFound)",
-            "(!EndpointIsNone && ParametersIsNone && ResponseIsId)", "(!EndpointIsNone && ParametersIsNone && ResponseIsDto)",
-            "(EndpointIsNone && !ParametersIsNone && ResponseIsId)", "(EndpointIsNone && !ParametersIsNone && ResponseIsNone)", "(EndpointIsNone && !ParametersIsNone && ResponseIsDto)",
+            "(!EndpointIsNone && ParametersIsNone && ResponseIsId)", "(!EndpointIsNone && ParametersIsNone && ResponseIsBool)", "(!EndpointIsNone && ParametersIsNone && ResponseIsDto)",
+            "(EndpointIsNone && !ParametersIsNone && ResponseIsId)", "(EndpointIsNone && !ParametersIsNone && ResponseIsBool)", "(EndpointIsNone && !ParametersIsNone && ResponseIsDto)",
             "(EndpointIsNone && ParametersIsNone && ResponseIsId && !ScheduleIsGiven)", "(EndpointIsNone && ParametersIsNone && ResponseIsDto && !ScheduleIsGiven)",
             "(EveryIsGiven && !RetryIsGiven && ResponseIsId && !AtStart)", "(EveryIsGiven && !RetryIsGiven && ResponseIsDto && !AtStart)",
             "(EveryIsGiven && RetryIsGiven && ResponseIsId && !AtStart)", "(EveryIsGiven && RetryIsGiven && ResponseIsDto && !AtStart)",
@@ -385,7 +385,7 @@ public sealed class TemplatePackageTests
 
         var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "CommandName", "CommandName.cs"));
         slice.ShouldContain("}\n#if (!EndpointIsNone)\n\ninternal static class CommandNameEndpoint\n");
-        slice.ShouldContain("#if ((ResponseIsNone || DtoOrNotFound) && !EndpointIsNone)\nusing Microsoft.AspNetCore.Http.HttpResults;");
+        slice.ShouldContain("#if ((ResponseIsBool || DtoOrNotFound) && !EndpointIsNone)\nusing Microsoft.AspNetCore.Http.HttpResults;");
         var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"));
         tests.ShouldContain("await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new CommandNameCommand(), TestContext.Current.CancellationToken);");
         tests.ShouldContain("await Should.ThrowAsync<ValidationException>(");
@@ -1075,7 +1075,7 @@ public sealed class TemplatePackageTests
     // app.CreateClient(), and a command refuses it with --endpoint none or --every, which have no endpoint.
     [Theory]
     [InlineData("hardslice-command", 7, 2)]
-    [InlineData("hardslice-query", 4, 4)]
+    [InlineData("hardslice-query", 4, 5)]
     public void Slice_item_templates_protect_their_endpoint_with_the_policy_of_require(string templateName, int endpoints, int unauthorizedTests)
     {
         var repository = FindRepositoryRoot();
@@ -1132,7 +1132,7 @@ public sealed class TemplatePackageTests
     // the module, and test its 401. The policy of --require comes first, and a module without that file keeps app.CreateClient().
     [Theory]
     [InlineData("hardslice-command", 2)]
-    [InlineData("hardslice-query", 4)]
+    [InlineData("hardslice-query", 5)]
     public void Slice_item_templates_send_the_client_of_the_policy_of_the_group_of_their_module(string templateName, int unauthorizedTests)
     {
         var repository = FindRepositoryRoot();
@@ -1864,7 +1864,7 @@ public sealed class TemplatePackageTests
                 .ShouldContain("while --parameters id, a list of parameters or --endpoint http asks for the opposite");
         slice.ShouldContain("#elif (FieldsIsList)\n#if (HasOptionalFields && HasRequiredFields)\n");
         slice.ShouldContain("#else\n// The fields of the use case, each nullable: the validator refuses a command without one of them, naming it.\n#endif\n");
-        Regex.Matches(slice, @"public sealed record CommandNameCommand\(ParameterDeclarations\)").Count.ShouldBe(5);
+        Regex.Matches(slice, @"public sealed record CommandNameCommand\(ParameterDeclarations\)").Count.ShouldBe(8);
         tests.ShouldContain("#if (FieldsIsList)\n        var command = new CommandNameCommand(ParameterValues);\n#else\n        var command = new CommandNameCommand(Guid.NewGuid());\n#endif");
         tests.ShouldContain("PostAsJsonAsync(Route, new CommandNameCommand(ParameterNulls), TestContext.Current.CancellationToken)");
         tests.ShouldContain("mediator.Send(new CommandNameCommand(ParameterNulls), TestContext.Current.CancellationToken)");
@@ -1937,10 +1937,10 @@ public sealed class TemplatePackageTests
         symbols.GetProperty("ReadsRouteFields").GetProperty("value").GetString().ShouldBe("(FieldsIsList && HasRouteFields && !EndpointIsNone)");
         actions.ShouldNotContain(action => action.GetProperty("id").GetString() == "refuseRouteThatHidesId");
         var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "CommandName", "CommandName.cs"));
-        Regex.Matches(slice, @"\(RouteFieldParameters CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken\)").Count.ShouldBe(3);
-        Regex.Matches(slice, @"mediator\.Send\(command with \{ RouteFieldAssignments \}, cancellationToken\)").Count.ShouldBe(3);
-        Regex.Matches(slice, @"mediator\.Send\(new CommandNameCommand\(RouteFieldArguments\), cancellationToken\)").Count.ShouldBe(3);
-        Regex.Matches(slice, @"\.ProducesValidationProblem\(\)RequireAuthorizationChain;").Count.ShouldBe(6);
+        Regex.Matches(slice, @"\(RouteFieldParameters CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken\)").Count.ShouldBe(4);
+        Regex.Matches(slice, @"mediator\.Send\(command with \{ RouteFieldAssignments \}, cancellationToken\)").Count.ShouldBe(4);
+        Regex.Matches(slice, @"mediator\.Send\(new CommandNameCommand\(RouteFieldArguments\), cancellationToken\)").Count.ShouldBe(4);
+        Regex.Matches(slice, @"\.ProducesValidationProblem\(\)RequireAuthorizationChain;").Count.ShouldBe(10);
         var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"));
         tests.ShouldContain("    private static string RouteOf(CommandNameCommand command) =>\n        Route\n            RouteFieldReplacements;\n");
         tests.ShouldContain("        var command = new CommandNameCommand(RouteValuesAndBodyNulls);\n#endif\n");
@@ -1959,7 +1959,7 @@ public sealed class TemplatePackageTests
         var actions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
 
         symbols.GetProperty("ReadsByKey").GetProperty("value").GetString().ShouldBe("(ResultIsSingle && ParametersIsGiven)");
-        symbols.GetProperty("ReadsById").GetProperty("value").GetString().ShouldBe("(ResultIsSingle && !ParametersIsGiven)");
+        symbols.GetProperty("ReadsById").GetProperty("value").GetString().ShouldBe("(ResultIsSingle && !ParametersIsGiven && !AggregateIsSingleton)");
         symbols.GetProperty("ResultTakesFilters").GetProperty("value").GetString()!.ShouldContain("ReadsByKey");
         symbols.GetProperty("KeyOutsideRoute").GetProperty("value").GetString().ShouldBe("(ReadsByKey && FiltersAreGenerated && KindsHoldQueryString)");
         symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("!KeyOutsideRoute");
@@ -2237,7 +2237,7 @@ public sealed class TemplatePackageTests
         tests.ShouldContain("    public async Task Reads_the_selected_aggregates_page_by_page_with_their_total()\n    {\n        await using var isolated = await database.CreateIsolatedAsync();");
         tests.ShouldContain("        beyond.Items.ShouldBeEmpty();");
         tests.ShouldContain("    public async Task Reads_the_first_page_when_the_request_gives_none()");
-        tests.ShouldContain("#if (ResultIsSummary || ResultIsPage)\n    // Stores, outside the application, the AggregateName that the query reads in the database <isolated>");
+        tests.ShouldContain("#if (ResultIsSummary || ResultIsPage || ReadsSingleton)\n    // Stores, outside the application, the AggregateName that the query reads in the database <isolated>");
         var unitTests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Features", "ModuleName", "QueryName", "QueryNameValidatorTests.cs"));
         unitTests.ShouldContain("    public void Refuses_a_page_out_of_range(int page)");
     }
@@ -2271,6 +2271,185 @@ public sealed class TemplatePackageTests
         };
     }
 
+    // PB-156: --response accepted makes the endpoint answer 202 whatever the handler returns, a bool that only its tests read, so that
+    // the response never tells what the command found, such as whether an account holds an address. The generated tests send a
+    // command that the handler answers with true, then one that it answers with false, and expect 202 both times. A system command has
+    // no endpoint to answer it (exit 105). Brenier 25.
+    [Fact]
+    public void Command_item_template_answers_202_whatever_its_handler_returns_with_response_accepted()
+    {
+        var root = CommandTemplateRoot(FindRepositoryRoot());
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        var config = template.RootElement;
+        var symbols = config.GetProperty("symbols");
+
+        symbols.GetProperty("Response").GetProperty("description").GetString()!.ShouldContain("accepted (a bool that only its tests read, the endpoint always answering 202");
+        symbols.GetProperty("ResponseIsAlwaysAccepted").GetProperty("value").GetString().ShouldBe("(Response == \"accepted\")");
+        symbols.GetProperty("ResponseIsAccepted").GetProperty("value").GetString()!.ShouldContain("ResponseIsAlwaysAccepted");
+        symbols.GetProperty("ResponseIsDto").GetProperty("value").GetString().ShouldBe("(!ResponseIsId && !ResponseIsNone && !ResponseIsAlwaysAccepted)");
+        symbols.GetProperty("ResponseIsBool").GetProperty("value").GetString().ShouldBe("(ResponseIsNone || ResponseIsAlwaysAccepted)");
+        symbols.GetProperty("ResponseIsFixedStatus").GetProperty("value").GetString()
+            .ShouldBe("(!EndpointIsNone && (ResponseIsAlwaysAccepted || (ResponseIsNone && AggregateIsSingleton)))");
+        foreach (var (symbol, accepted, otherwise) in new[]
+        {
+            ("FixedResultType", "Accepted", "NoContent"), ("FixedResultValue", "TypedResults.Accepted((string?)null)", "TypedResults.NoContent()"),
+        })
+        {
+            var switchSymbol = symbols.GetProperty(symbol);
+            switchSymbol.GetProperty("replaces").GetString().ShouldBe(symbol);
+            var cases = switchSymbol.GetProperty("parameters").GetProperty("cases").EnumerateArray().ToArray();
+            cases.Select(item => item.GetProperty("value").GetString()).ShouldBe([accepted, otherwise]);
+            cases[0].GetProperty("condition").GetString().ShouldBe("(Response == \"accepted\")");
+        }
+        symbols.GetProperty("AcceptedWithoutEndpoint").GetProperty("value").GetString().ShouldBe("(ResponseIsAlwaysAccepted && EndpointIsNone)");
+        symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("!AcceptedWithoutEndpoint");
+        var refusal = config.GetProperty("postActions").EnumerateArray().Single(action => action.GetProperty("id").GetString() == "refuseAcceptedWithoutEndpoint");
+        refusal.GetProperty("condition").GetString().ShouldBe("(AcceptedWithoutEndpoint)");
+        refusal.GetProperty("manualInstructions")[0].GetProperty("text").GetString().ShouldBe(
+            "error: --response accepted makes the endpoint answer 202 whatever the command returns, while a system command of --endpoint none, "
+            + "--every or --daily-at has no endpoint: the type of its module that sends it reads its response. Pass --response none for a bool. Nothing was created.");
+
+        var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "CommandName", "CommandName.cs"));
+        slice.ShouldContain("#if ((ResponseIsBool || DtoOrNotFound) && !EndpointIsNone)\nusing Microsoft.AspNetCore.Http.HttpResults;");
+        Regex.Matches(slice, @"#elif \(ResponseIsAlwaysAccepted\)\n// Returns whether it did what it was asked, which only its tests read: the endpoint answers 202 either way").Count.ShouldBe(4);
+        slice.ShouldContain("#elif (ResponseIsBool)\ninternal sealed class CommandNameHandler : IRequestHandler<CommandNameCommand, bool>");
+        slice.ShouldContain("#elif (ResponseIsFixedStatus)\n        group.MapPost(\"/command-route\", async Task<FixedResultType> (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>\n"
+            + "            {\n                await mediator.Send(command, cancellationToken);\n                return FixedResultValue;\n            })\n"
+            + "            .ProducesValidationProblem()RequireAuthorizationChain;");
+        Regex.Matches(slice, @"async Task<FixedResultType> \(").Count.ShouldBe(5);
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"));
+        Regex.Matches(tests, @"public async Task Answers_202_when_its_handler_returns_false\(\)").Count.ShouldBe(2);
+        Regex.Matches(tests, @"#if \(ResponseIsAlwaysAccepted\)\n(        response\.StatusCode\.ShouldBe\(\n)?            HttpStatusCode\.Accepted,").Count.ShouldBe(2);
+    }
+
+    // PB-156: --response names a type of the contract of the module, a file src/<App>/Features/<Module>/<Type>.cs such as NewSession,
+    // which HS005 admits as it admits a DTO of values: the slice declares no DTO, and its endpoint carries a TODO(hardslice): marker
+    // to turn the response into its HTTP effect once the pipeline validated and committed the command. Brenier 27.
+    [Fact]
+    public void Command_item_template_returns_a_type_of_the_contract_of_the_module_and_leaves_its_endpoint_to_write()
+    {
+        var root = CommandTemplateRoot(FindRepositoryRoot());
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        var symbols = template.RootElement.GetProperty("symbols");
+        const string files = "/app/src/Brenier/Features/Auth/AuthModule.cs;/app/src/Brenier/Features/Auth/NewSession.cs;/app/src/Brenier/Features/Auth/Login/Login.cs";
+
+        foreach (var (module, response, sliceFiles, contract) in new[]
+        {
+            ("Auth", "NewSession", files, true),
+            ("Auth", "Login", files, false),
+            ("Team", "NewSession", files + ";/app/src/Brenier/Features/Team/TeamModule.cs", false),
+            ("Auth", "NewSessionDto", files, false),
+            ("Auth", "none", files, false),
+        })
+            Evaluated(symbols, "ResponseIsContract", new Dictionary<string, string> { ["Module"] = module, ["Response"] = response, ["SliceFiles"] = sliceFiles })
+                .ShouldBe(contract ? "true" : "false", $"{module}/{response}");
+        var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "CommandName", "CommandName.cs"));
+        Regex.Matches(slice, @"#if \(!ResponseIsContract\)\n\n// Values only: never an entity, not even in a property \(HS005\)\.[^\n]*\npublic sealed record ResponseTypeName\(Guid Id\);\n#endif\n").Count.ShouldBe(7);
+        Regex.Matches(slice, @"public sealed record ResponseTypeName\(").Count.ShouldBe(7);
+        slice.ShouldContain("#if (ResponseIsContract)\n    // TODO(hardslice): turn the ResponseTypeName that the command returns into the HTTP effect of the endpoint, once the pipeline validated\n"
+            + "    // and committed the command, such as a cookie of session written with TypedResults.SignIn, and declare each result in the signature of\n");
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"));
+        Regex.Matches(tests, @"#if \(ResponseIsContract\)\nusing MyApp\.Features\.ModuleName;\n#endif\nusing MyApp\.Features\.ModuleName\.CommandName;").Count.ShouldBe(2);
+    }
+
+    // PB-156: hardslice-aggregate --singleton makes one row for the whole application: a constant identifier, SingletonId, in a file of
+    // its own that hardslice-query and hardslice-command find, a factory method without New, a primary key that refuses a second row,
+    // and the test of two first saves at the same time. hardslice-query reads it without identifier, with the values by default of its
+    // DTO until its first save, and hardslice-command --aggregate changes it without identifier, --response none answered with 204.
+    // Brenier 31 and 36.
+    [Fact]
+    public void Aggregate_item_template_makes_a_singleton_that_queries_and_commands_read_and_change_without_identifier()
+    {
+        var repository = FindRepositoryRoot();
+        var aggregateRoot = AggregateTemplateRoot(repository);
+        using var aggregateTemplate = JsonDocument.Parse(File.ReadAllText(Path.Combine(aggregateRoot, ".template.config", "template.json")));
+        using var aggregateHost = JsonDocument.Parse(File.ReadAllText(Path.Combine(aggregateRoot, ".template.config", "dotnetcli.host.json")));
+        var aggregateSymbols = aggregateTemplate.RootElement.GetProperty("symbols");
+        aggregateHost.RootElement.GetProperty("symbolInfo").GetProperty("Singleton").GetProperty("longName").GetString().ShouldBe("singleton");
+        aggregateSymbols.GetProperty("Singleton").GetProperty("datatype").GetString().ShouldBe("bool");
+        aggregateSymbols.GetProperty("Singleton").GetProperty("defaultValue").GetString().ShouldBe("false");
+        aggregateSymbols.GetProperty("SingletonIdValue").GetProperty("generator").GetString().ShouldBe("guid");
+        aggregateSymbols.GetProperty("SingletonIdValue").GetProperty("replaces").GetString().ShouldBe("SingletonIdValue");
+        aggregateTemplate.RootElement.GetProperty("sources")[0].GetProperty("modifiers").EnumerateArray()
+            .Single(modifier => modifier.GetProperty("condition").GetString() == "(!Singleton)")
+            .GetProperty("exclude").EnumerateArray().Select(pattern => pattern.GetString()).ShouldBe(["src/MyApp.Domain/ModuleName/AggregateName.Singleton.cs"]);
+        var domain = Path.Combine(aggregateRoot, "src", "MyApp.Domain", "ModuleName");
+        File.ReadAllLines(Path.Combine(domain, "AggregateName.Singleton.cs"))
+            .ShouldContain("    public static readonly AggregateNameId SingletonId = new(new Guid(\"SingletonIdValue\"));");
+        var aggregate = File.ReadAllText(Path.Combine(domain, "AggregateName.cs"));
+        aggregate.ShouldContain("#if (Singleton)\n// The root of the AggregateName aggregate, a singleton: one row for the whole application, under SingletonId\n");
+        aggregate.ShouldContain("public sealed partial class AggregateName : IAggregateRoot\n#else");
+        aggregate.ShouldContain("    public static AggregateName Create() => new(SingletonId);\n#else");
+        File.ReadAllText(Path.Combine(domain, "AggregateNameId.cs"))
+            .ShouldContain("#else\n// The identifier of the aggregate AggregateName: other aggregates hold it, never the AggregateName itself (HS008).\n"
+                + "public readonly record struct AggregateNameId(Guid Value)\n{\n    public static AggregateNameId New() => new(Guid.CreateVersion7());\n\n#endif");
+        File.ReadAllText(Path.Combine(aggregateRoot, "tests", "MyApp.Tests", "Domain", "ModuleName", "AggregateNameTests.cs"))
+            .ShouldContain("        AggregateName.Create().Id.ShouldBe(AggregateName.SingletonId);");
+        var configurationTests = File.ReadAllText(Path.Combine(aggregateRoot, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "AggregateNameConfigurationTests.cs"));
+        configurationTests.ShouldContain("    public async Task Stores_one_AggregateName_when_two_first_saves_meet()\n    {\n        await using var isolated = await database.CreateIsolatedAsync();");
+        configurationTests.ShouldContain("        refused.Count(save => save).ShouldBe(1, \"The primary key of AggregateName refuses the second of two first saves.\");");
+        configurationTests.ShouldContain("        catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })");
+        aggregateTemplate.RootElement.GetProperty("postActions").EnumerateArray().Single(action => action.GetProperty("id").GetString() == "singleton")
+            .GetProperty("condition").GetString().ShouldBe("(Accepted && Singleton)");
+
+        // The file of the singleton, among the files of the domain that HardSliceDomainFiles lists, tells hardslice-query and
+        // hardslice-command that the aggregate of --aggregate is a singleton.
+        const string domainFiles = "/app/src/Brenier.Domain/Settings/CompanySettings.cs;/app/src/Brenier.Domain/Settings/CompanySettings.Singleton.cs;"
+            + "/app/src/Brenier.Domain/Settings/CompanySettingsId.cs;/app/src/Brenier.Domain/Team/TeamMember.cs";
+        using var query = JsonDocument.Parse(File.ReadAllText(Path.Combine(QueryTemplateRoot(repository), ".template.config", "template.json")));
+        using var command = JsonDocument.Parse(File.ReadAllText(Path.Combine(CommandTemplateRoot(repository), ".template.config", "template.json")));
+        foreach (var symbols in new[] { query.RootElement.GetProperty("symbols"), command.RootElement.GetProperty("symbols") })
+        {
+            symbols.GetProperty("DomainFiles").GetProperty("binding").GetString().ShouldBe("msbuild:HardSliceDomainFiles");
+            foreach (var (module, aggregateName, singleton) in new[]
+            {
+                ("Settings", "CompanySettings", true), ("Team", "TeamMember", false), ("Team", "CompanySettings", false), ("Settings", "Company", false),
+            })
+                Evaluated(symbols, "AggregateIsSingleton", new Dictionary<string, string> { ["Module"] = module, ["Aggregate"] = aggregateName, ["DomainFiles"] = domainFiles })
+                    .ShouldBe(singleton ? "true" : "false", $"{module}/{aggregateName}");
+        }
+
+        var querySymbols = query.RootElement.GetProperty("symbols");
+        querySymbols.GetProperty("ReadsSingleton").GetProperty("value").GetString().ShouldBe("(ResultIsSingle && !ParametersIsGiven && AggregateIsSingleton)");
+        querySymbols.GetProperty("SingletonIsNotSingle").GetProperty("value").GetString()
+            .ShouldBe("(AggregateIsSingleton && !ResultIsComputed && (!ResultIsSingle || ParametersIsGiven))");
+        querySymbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("!SingletonIsNotSingle");
+        query.RootElement.GetProperty("postActions").EnumerateArray().Single(action => action.GetProperty("id").GetString() == "refuseSingletonNotSingle")
+            .GetProperty("manualInstructions")[0].GetProperty("text").GetString().ShouldBe(
+                "error: AggregateName is a singleton, one row for the whole application (src/MyApp.Domain/ModuleName/AggregateName.Singleton.cs): a query reads it "
+                + "with --result single, by default, without --parameters, and its route names no identifier. Nothing was created.");
+        var querySlice = File.ReadAllText(Path.Combine(QueryTemplateRoot(repository), "src", "MyApp", "Features", "ModuleName", "QueryName", "QueryName.cs"));
+        querySlice.ShouldContain("#if (ReadsSingleton)\n// Reads the one AggregateName of the application, a singleton, without identifier: until its first save, the values by default\n"
+            + "// of ResultDtoName, never a 404.\npublic sealed record QueryNameQuery : IQuery<ResultDtoName>;");
+        querySlice.ShouldContain("    private static readonly ResultDtoName Default = new(Saved: false);");
+        querySlice.ShouldContain("            .Where(aggregate => aggregate.Id == AggregateName.SingletonId)\n            .Select(aggregate => new ResultDtoName(true))\n"
+            + "            .SingleOrDefaultAsync(cancellationToken)\n        ?? Default;");
+        var queryTests = File.ReadAllText(Path.Combine(QueryTemplateRoot(repository), "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "QueryName", "QueryNameTests.cs"));
+        queryTests.ShouldContain("    public async Task Reads_the_values_by_default_then_the_stored_aggregate_as_its_dto()\n    {\n        await using var isolated = await database.CreateIsolatedAsync();");
+        queryTests.ShouldContain("#if (ResultIsSummary || ResultIsPage || ReadsSingleton)\n");
+
+        var commandSymbols = command.RootElement.GetProperty("symbols");
+        using var commandHost = JsonDocument.Parse(File.ReadAllText(Path.Combine(CommandTemplateRoot(repository), ".template.config", "dotnetcli.host.json")));
+        commandHost.RootElement.GetProperty("symbolInfo").GetProperty("Aggregate").GetProperty("longName").GetString().ShouldBe("aggregate");
+        commandSymbols.GetProperty("Aggregate").GetProperty("replaces").GetString().ShouldBe("AggregateName");
+        commandSymbols.GetProperty("AggregateIsNotSingleton").GetProperty("value").GetString().ShouldBe("(AggregateIsGiven && !AggregateIsSingleton)");
+        commandSymbols.GetProperty("SingletonWithId").GetProperty("value").GetString().ShouldBe("(AggregateIsSingleton && ParametersNamesId)");
+        foreach (var refusal in new[] { "!AggregateIsNotSingleton", "!SingletonWithId", "!ResponseNeedsParameters" })
+            commandSymbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain(refusal);
+        var commandRefusals = command.RootElement.GetProperty("postActions").EnumerateArray()
+            .Where(action => action.GetProperty("id").GetString() is "refuseAggregateNotSingleton" or "refuseIdOfSingleton")
+            .ToDictionary(action => action.GetProperty("condition").GetString()!, action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!);
+        commandRefusals.Keys.ShouldBe(["(AggregateIsNotSingleton)", "(SingletonWithId)"]);
+        commandRefusals["(AggregateIsNotSingleton)"].ShouldStartWith("error: --aggregate 'AggregateName' is not a singleton of module ModuleName: src/MyApp.Domain/ModuleName/AggregateName.Singleton.cs");
+        var commandSlice = File.ReadAllText(Path.Combine(CommandTemplateRoot(repository), "src", "MyApp", "Features", "ModuleName", "CommandName", "CommandName.cs"));
+        commandSlice.ShouldContain("#elif (ResponseIsNone)\n// Returns whether it changed AggregateName, which only its tests read: there is no row to miss, so the endpoint answers 204 either way.\n"
+            + "public sealed record CommandNameCommand : ICommand<bool>;");
+        commandSlice.ShouldContain("            + \"db.Set<AggregateName>().SingleOrDefaultAsync(aggregate => aggregate.Id == AggregateName.SingletonId, cancellationToken), \"");
+        commandSlice.ShouldContain("#elif (ResponseIsFixedStatus && ParametersIsNone)\n        group.MapPost(\"/command-route\", async Task<FixedResultType> (IMediator mediator, CancellationToken cancellationToken) =>");
+        var commandTests = File.ReadAllText(Path.Combine(CommandTemplateRoot(repository), "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"));
+        commandTests.ShouldContain("        response.StatusCode.ShouldBe(\n#if (ResponseIsAlwaysAccepted)\n            HttpStatusCode.Accepted,\n#elif (ResponseIsNone)\n            HttpStatusCode.NoContent,\n#else\n            HttpStatusCode.OK,\n#endif");
+    }
+
     // Every handler reads the aggregate without tracking, and projects it to the DTO of the slice or, for a summary, its group (HS006).
     [Fact]
     public void Query_item_template_reads_its_aggregate_without_tracking_in_every_result()
@@ -2278,8 +2457,8 @@ public sealed class TemplatePackageTests
         var slice = File.ReadAllText(
             Path.Combine(QueryTemplateRoot(FindRepositoryRoot()), "src", "MyApp", "Features", "ModuleName", "QueryName", "QueryName.cs"));
 
-        Regex.Matches(slice, @"db\.Set<AggregateName>\(\)\s+\.AsNoTracking\(\)").Count.ShouldBe(5);
-        Regex.Matches(slice, @"\.Select\(aggregate => new ResultDtoName\(").Count.ShouldBe(4);
+        Regex.Matches(slice, @"db\.Set<AggregateName>\(\)\s+\.AsNoTracking\(\)").Count.ShouldBe(6);
+        Regex.Matches(slice, @"\.Select\(aggregate => new ResultDtoName\(").Count.ShouldBe(5);
         Regex.Matches(slice, @"\.Select\(group => new ResultDtoName\(group\.Count\(\)\)\)").Count.ShouldBe(1);
         slice.ShouldNotContain("AsTracking()");
         slice.ShouldNotContain("SaveChanges");
@@ -2294,7 +2473,7 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(24);
+        refusals.Length.ShouldBe(25);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
@@ -2341,7 +2520,7 @@ public sealed class TemplatePackageTests
 
         var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "QueryName", "QueryName.cs"));
         slice.ShouldContain("#if (ResultTakesFilters)\nusing FluentValidation;");
-        slice.ShouldContain("#if (ResultIsSingle || ResultIsSummary)\nusing Microsoft.AspNetCore.Http.HttpResults;");
+        slice.ShouldContain("#if ((ResultIsSingle && !ReadsSingleton) || ResultIsSummary)\nusing Microsoft.AspNetCore.Http.HttpResults;");
         slice.ShouldContain("#elif (ResultIsSummary)\n// Computes one ResultDtoName on the AggregateName that its filters select: none selected is a null response, answered with 404.\n");
         slice.ShouldContain("public sealed record QueryNameQuery(ParameterDeclarations) : IQuery<ResultDtoName?>;");
         slice.ShouldContain("public sealed record ResultDtoName(int Count);");
@@ -2415,7 +2594,7 @@ public sealed class TemplatePackageTests
             + "#else\n    public async Task Computes_its_dto_from_its_filters()\n#endif\n");
         tests.ShouldContain("#elif (ResultIsComputed)\n    [Fact]\n#if (ResultIsComputedMany)\n    public async Task Computes_its_dtos()\n"
             + "#else\n    public async Task Computes_its_dto()\n#endif\n");
-        tests.ShouldContain("#if (!ResultIsComputed)\n\n#if (ResultIsSummary || ResultIsPage)\n    // Stores, outside the application,");
+        tests.ShouldContain("#if (!ResultIsComputed)\n\n#if (ResultIsSummary || ResultIsPage || ReadsSingleton)\n    // Stores, outside the application,");
     }
 
     // PB-122: --result computed-many computes the list of the DTOs from the services of the module and the domain, without stored
@@ -5202,7 +5381,7 @@ public sealed class TemplatePackageTests
         // Every endpoint branch of an item template whose request has a validator, and those alone, chain ProducesValidationProblem().
         foreach (var (root, name, withValidator, withoutValidator) in new[]
             {
-                (CommandTemplateRoot(repository), "CommandName", 18, 2),
+                (CommandTemplateRoot(repository), "CommandName", 22, 3),
                 (QueryTemplateRoot(repository), "QueryName", 4, 4)
             })
         {
@@ -5339,6 +5518,7 @@ public sealed class TemplatePackageTests
         ".template.config/dotnetcli.host.json",
         ".template.config/template.json",
         "src/MyApp.Domain/ModuleName/AggregateName.cs",
+        "src/MyApp.Domain/ModuleName/AggregateName.Singleton.cs",
         "src/MyApp.Domain/ModuleName/AggregateNameId.cs",
         "src/MyApp/Features/ModuleName/AggregateNameConfiguration.cs",
         "tests/MyApp.IntegrationTests/Features/ModuleName/AggregateNameConfigurationTests.cs",

@@ -8,6 +8,10 @@
     "Table": {
       "longName": "table",
       "shortName": ""
+    },
+    "Singleton": {
+      "longName": "singleton",
+      "shortName": ""
     }
   }
 }

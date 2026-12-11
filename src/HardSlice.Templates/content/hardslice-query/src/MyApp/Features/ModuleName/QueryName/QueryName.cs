@@ -1,7 +1,7 @@
 #if (ResultTakesFilters)
 using FluentValidation;
 #endif
-#if (ResultIsSingle || ResultIsSummary)
+#if ((ResultIsSingle && !ReadsSingleton) || ResultIsSummary)
 using Microsoft.AspNetCore.Http.HttpResults;
 #endif
 #if (!ResultIsComputed)
@@ -19,7 +19,11 @@ using MyApp.Shared.Persistence;
 
 namespace MyApp.Features.ModuleName.QueryName;
 
-#if (ReadsById)
+#if (ReadsSingleton)
+// Reads the one AggregateName of the application, a singleton, without identifier: until its first save, the values by default
+// of ResultDtoName, never a 404.
+public sealed record QueryNameQuery : IQuery<ResultDtoName>;
+#elif (ReadsById)
 // Reads one AggregateName by its identifier: an unknown one is a null response, answered with 404.
 public sealed record QueryNameQuery(Guid Id) : IQuery<ResultDtoName?>;
 #elif (ReadsByKey)
@@ -84,6 +88,10 @@ public sealed record ResultDtoName(decimal Value);
 // Values only: never an entity, not even in a property. Replace Value with the values the use case computes, such as the amount of
 // each line and its total.
 public sealed record ResultDtoName(decimal Value);
+#elif (ReadsSingleton)
+// Values only: never an entity, not even in a property. Saved is false for the values by default, before the first save of
+// AggregateName. Add the values the use case reads.
+public sealed record ResultDtoName(bool Saved);
 #else
 // Values only: never an entity, not even in a property. Add the values the use case reads.
 public sealed record ResultDtoName(Guid Id);
@@ -148,6 +156,21 @@ internal sealed class QueryNameHandler(AppDbContext db) : IRequestHandler<QueryN
             // TODO(hardslice): keep the AggregateName that the keys of the query name, such as .Where(aggregate => aggregate.FirstFilterName == query.FirstFilterName), and give its mapping the unique index of those keys.
             .Select(aggregate => new ResultDtoName(aggregate.Id.Value))
             .SingleOrDefaultAsync(cancellationToken);
+}
+#elif (ReadsSingleton)
+// AggregateName has one row, under AggregateName.SingletonId, from its first save on: before, the query answers Default.
+internal sealed class QueryNameHandler(AppDbContext db) : IRequestHandler<QueryNameQuery, ResultDtoName>
+{
+    // The values by default, until the first save of AggregateName: give each value of ResultDtoName its default.
+    private static readonly ResultDtoName Default = new(Saved: false);
+
+    public async Task<ResultDtoName> Handle(QueryNameQuery query, CancellationToken cancellationToken) =>
+        await db.Set<AggregateName>()
+            .AsNoTracking()
+            .Where(aggregate => aggregate.Id == AggregateName.SingletonId)
+            .Select(aggregate => new ResultDtoName(true))
+            .SingleOrDefaultAsync(cancellationToken)
+        ?? Default;
 }
 #elif (ResultIsSingle)
 internal sealed class QueryNameHandler(AppDbContext db) : IRequestHandler<QueryNameQuery, ResultDtoName?>
