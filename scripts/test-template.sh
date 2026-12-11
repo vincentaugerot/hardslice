@@ -4354,8 +4354,8 @@ query_dto() {
 }
 
 # Generates the query slice <module>/<name> with the remaining options, checks that its two files exist, and the unit tests of
-# its validator with --result filtered, --result summary, or --result computed or computed-many with --parameters only, and leaves
-# the printed instructions in $query_output.
+# its validator with --result filtered, --result summary, or --parameters with any other result, such as the keys of a single
+# result or the filters of a computed one, and leaves the printed instructions in $query_output.
 generate_query() {
   local module="$1"
   local name="$2"
@@ -4376,8 +4376,7 @@ generate_query() {
       exit 1
     fi
   done
-  if [[ " $* " == *" --result filtered "* || " $* " == *" --result summary "* ||
-    ( ( " $* " == *" --result computed "* || " $* " == *" --result computed-many "* ) && " $* " == *" --parameters "* ) ]]; then
+  if [[ " $* " == *" --result filtered "* || " $* " == *" --result summary "* || " $* " == *" --parameters "* ]]; then
     if [[ ! -f "$app/$unit_test" ]]; then
       echo "error: dotnet new hardslice-query $* did not create $unit_test in $app_name." >&2
       exit 1
