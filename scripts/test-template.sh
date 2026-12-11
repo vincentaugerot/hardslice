@@ -9568,9 +9568,10 @@ PY
     echo "error: dotnet hardslice upgrade changed the AGENTS.md of $name, or its diff does not show the part that the application wrote." >&2
     exit 1
   fi
-  # PB-096: the headers of git, and the diff of a moved file against its new path, which says that only the namespace differs.
-  old="src/$name/Shared/Behaviors/DomainExceptionHandler.cs"
-  path="src/$name/Shared/Http/DomainExceptionHandler.cs"
+  # PB-096: the headers of git, and the diff of a moved file against its new path, which says that only the namespace differs: the
+  # answer to an unreadable request, which nothing changed since it moved, unlike DomainExceptionHandler (PB-162).
+  old="src/$name/Shared/Behaviors/BadRequestExceptionHandler.cs"
+  path="src/$name/Shared/Http/BadRequestExceptionHandler.cs"
   if [[ "$(upgrade_diff AGENTS.md | sed -n '1,3p')" != "diff --git a/AGENTS.md b/AGENTS.md"$'\n'"--- a/AGENTS.md"$'\n'"+++ b/AGENTS.md" ||
     "$upgrade_output" == *" (solution)"* ||
     "$(upgrade_diff "$old" "$path" | grep '^[-+]')" != "--- a/$old"$'\n'"+++ b/$path"$'\n'"-namespace $name.Shared.Behaviors;"$'\n'"+namespace $name.Shared.Http;" ||
