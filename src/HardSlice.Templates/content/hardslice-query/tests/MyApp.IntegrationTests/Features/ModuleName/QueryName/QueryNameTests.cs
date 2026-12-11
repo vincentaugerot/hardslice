@@ -1,6 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
-#if (HasQueryStringFilters || HasStringRouteFilters)
+#if (HasRequiredQueryStringFilters || HasStringRouteFilters)
 using Microsoft.AspNetCore.Http;
 #endif
 #if (HasBindingRouteFilters)
@@ -31,6 +31,16 @@ public sealed class QueryNameTests(PostgresDatabase database)
 
     // A valid value of each filter of the query string.
     private const string QueryString = "?query-string-example";
+#endif
+#if (ResultIsPage)
+
+    // Page <page> of the request with a valid value of each required filter, and without the optional ones.
+    private static string PageRoute(int page) =>
+#if (HasRouteFilters)
+        $"{RouteWith()}?page-query-string={page}";
+#else
+        $"{Route}?page-query-string={page}";
+#endif
 #endif
 #if (HasRouteFilters)
 
@@ -157,6 +167,50 @@ public sealed class QueryNameTests(PostgresDatabase database)
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
+#elif (ResultIsPage)
+    // The pages count every AggregateName that the filters select: the test runs on a database of its own, which holds the aggregates
+    // that it stores alone, one more than a page, while the other tests store theirs beside it in the shared one.
+    [Fact]
+    public async Task Reads_the_selected_aggregates_page_by_page_with_their_total()
+    {
+        await using var isolated = await database.CreateIsolatedAsync();
+        var stored = new List<Guid>();
+        for (var count = 0; count <= QueryNameHandler.PageSize; count++)
+            stored.Add(await StoreAggregateName(isolated));
+        await using var app = new AppFactory(isolated);
+
+        var first = await ReadPage(app, 1);
+        var second = await ReadPage(app, 2);
+        var beyond = await ReadPage(app, 3);
+
+        first.Items.Count.ShouldBe(QueryNameHandler.PageSize);
+        second.Items.Count.ShouldBe(1);
+        beyond.Items.ShouldBeEmpty();
+        new[] { first, second, beyond }.ShouldAllBe(page => page.Total == stored.Count && page.PageSize == QueryNameHandler.PageSize);
+        new[] { first.Page, second.Page, beyond.Page }.ShouldBe([1, 2, 3]);
+        first.Items.Concat(second.Items).Select(dto => dto.Id).ShouldBe(stored, ignoreOrder: true);
+        Assert.Fail("TODO(hardslice): store the AggregateName that the filters of PageRoute select, and another one that they exclude, then assert the values of ResultDtoName that the use case reads, and their order.");
+    }
+
+    [Fact]
+    public async Task Reads_the_first_page_when_the_request_gives_none()
+    {
+        await using var app = new AppFactory(database);
+
+#if (HasRouteFilters && HasRequiredQueryStringFilters)
+        var response = await app.CreateClient().GetAsync(RouteWith() + "?required-query-string", TestContext.Current.CancellationToken);
+#elif (HasRouteFilters)
+        var response = await app.CreateClient().GetAsync(RouteWith(), TestContext.Current.CancellationToken);
+#elif (HasRequiredQueryStringFilters)
+        var response = await app.CreateClient().GetAsync(Route + "?required-query-string", TestContext.Current.CancellationToken);
+#else
+        var response = await app.CreateClient().GetAsync(Route, TestContext.Current.CancellationToken);
+#endif
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var page = await response.Content.ReadFromJsonAsync<ResultPageName>(TestContext.Current.CancellationToken);
+        page.ShouldNotBeNull().Page.ShouldBe(1);
+    }
 #elif (ResultIsComputed)
     [Fact]
 #if (ResultIsComputedMany)
@@ -208,7 +262,7 @@ public sealed class QueryNameTests(PostgresDatabase database)
         Assert.Fail("TODO(hardslice): store the AggregateName that the filters of the request select and another one that they exclude, then assert the values of ResultDtoName that the use case reads, and their order.");
     }
 #endif
-#if (HasQueryStringFilters)
+#if (HasRequiredQueryStringFilters)
 
     [Fact]
     public async Task Rejects_a_request_without_its_filters_with_a_validation_problem_before_its_handler()
@@ -410,7 +464,7 @@ public sealed class QueryNameTests(PostgresDatabase database)
 #endif
 #if (!ResultIsComputed)
 
-#if (ResultIsSummary)
+#if (ResultIsSummary || ResultIsPage)
     // Stores, outside the application, the AggregateName that the query reads in the database <isolated>, and returns its identifier.
     private static async Task<Guid> StoreAggregateName(IsolatedDatabase isolated)
     {
@@ -424,6 +478,17 @@ public sealed class QueryNameTests(PostgresDatabase database)
         throw new NotImplementedException(
             "TODO(hardslice): create the AggregateName through the factory method of its aggregate, add it to db.Set<AggregateName>(), "
             + "save it with db.SaveChangesAsync(TestContext.Current.CancellationToken) and return its identifier.");
+    }
+#endif
+#if (ResultIsPage)
+
+    // Reads page <page> of the request of PageRoute.
+    private static async Task<ResultPageName> ReadPage(AppFactory app, int page)
+    {
+        var response = await app.CreateClient().GetAsync(PageRoute(page), TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<ResultPageName>(TestContext.Current.CancellationToken)).ShouldNotBeNull();
     }
 #endif
 }

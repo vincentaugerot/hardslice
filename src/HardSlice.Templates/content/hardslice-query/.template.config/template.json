@@ -9,7 +9,7 @@
   ],
   "identity": "HardSlice.Templates.Query",
   "name": "HardSlice query slice",
-  "description": "A query slice of a hardslice-api solution: query, DTO, handler reading its aggregate without tracking, endpoint and integration tests, and with --result filtered and --parameters <Name>:<Type>[,...] the validator of its filters and its tests, or with --result summary the same filters and one DTO that the handler computes on the aggregates they select, null answered with 404. --route chooses the route of its endpoint, which answers GET, and --require <policy> protects it with an authorization policy of the application, and tests its 401. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
+  "description": "A query slice of a hardslice-api solution: query, DTO, handler reading its aggregate without tracking, endpoint and integration tests, and with --result filtered and --parameters <Name>:<Type>[,...] the validator of its filters and its tests, or with --result page one page of the DTOs that the same filters select, with their total, or with --result summary the same filters and one DTO that the handler computes on the aggregates they select, null answered with 404. --route chooses the route of its endpoint, which answers GET, and --require <policy> protects it with an authorization policy of the application, and tests its 401. Run it from the root of the solution with --project src/<App>/<App>.csproj.",
   "shortName": "hardslice-query",
   "sourceName": "QueryName",
   "preferNameDirectory": false,
@@ -39,7 +39,7 @@
       "type": "parameter",
       "datatype": "choice",
       "defaultValue": "single",
-      "description": "What the query returns: single (one DTO read by its id, or by the keys of --parameters that --route names, such as --route {code} --parameters Code:string, null answered with 404, by default), many (the list of the DTOs), filtered (the list of the DTOs that the filters of --parameters select, each read from the query string, or from the route when --route names it, and checked by a validator), summary (one DTO that the handler computes, such as counts, on the aggregates that the same filters select, null answered with 404 when they select none), computed (one DTO that the handler computes from the services of its module and the domain, without stored aggregate nor --aggregate, from the filters of --parameters if any, always answered with 200) or computed-many (the list of the DTOs that the handler computes the same way, --dto naming each element). Not list: dotnet new would read it as its list command.",
+      "description": "What the query returns: single (one DTO read by its id, or by the keys of --parameters that --route names, such as --route {code} --parameters Code:string, null answered with 404, by default), many (the list of the DTOs), filtered (the list of the DTOs that the filters of --parameters select, each read from the query string, or from the route when --route names it, and checked by a validator), page (one page of the DTOs, in a stable order, that the filters of --parameters select, if any, read as for filtered: a DTO <Name>Page of Items, Total, Page and PageSize, PageSize a constant of the handler, and Page an optional filter of the query string, the first page by default), summary (one DTO that the handler computes, such as counts, on the aggregates that the same filters select, null answered with 404 when they select none), computed (one DTO that the handler computes from the services of its module and the domain, without stored aggregate nor --aggregate, from the filters of --parameters if any, always answered with 200) or computed-many (the list of the DTOs that the handler computes the same way, --dto naming each element). Not list: dotnet new would read it as its list command.",
       "choices": [
         {
           "choice": "single",
@@ -52,6 +52,10 @@
         {
           "choice": "filtered",
           "description": "The list of the DTOs that the filters of --parameters select, each from the query string, where a request without it is answered with 400, or from the route."
+        },
+        {
+          "choice": "page",
+          "description": "One page of the DTOs that the optional filters of --parameters select, if any, with their total: Page, an optional filter of the query string, chooses it, the first by default."
         },
         {
           "choice": "summary",
@@ -70,7 +74,7 @@
     "Parameters": {
       "type": "parameter",
       "datatype": "text",
-      "description": "The filters of --result filtered, summary, computed or computed-many, or the keys of --result single, as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, such as Date:DateOnly or From:DateOnly,To:DateOnly. The query reads each filter from the query string, such as ?from=2026-11-04&to=2026-11-05, where its validator answers 400 to a request without it, or from the route when --route names it between braces, such as days/{date}, where a value that its binding refuses is answered with 400. Each filter has a rule of the validator, its unit test, and its test of the 400. With --result single, each key is a route parameter of --route, such as --route {code} --parameters Code:string, and the query reads the aggregate that they name instead of its id. Required with --result filtered and --result summary, optional with --result single, computed and computed-many, refused with --result many."
+      "description": "The filters of --result filtered, summary, computed or computed-many, or the keys of --result single, as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, such as Date:DateOnly or From:DateOnly,To:DateOnly, followed by ? for an optional filter of the query string, such as Status:string?. The query reads each filter from the query string, such as ?from=2026-11-04&to=2026-11-05, where its validator answers 400 to a request without it unless it is optional, or from the route when --route names it between braces, such as days/{date}, where a value that its binding refuses is answered with 400. Each required filter has a rule of the validator, its unit test, and its test of the 400. An optional filter has no rule of presence, the query without it is valid, an optional Guid refuses Guid.Empty when it is given, and the handler applies it only when it is given. A filter of the route is never missing, so that its ? is ignored. With --result single, each key is a route parameter of --route, such as --route {code} --parameters Code:string, and the query reads the aggregate that they name instead of its id. Required with --result filtered and --result summary, optional with --result single, page, computed and computed-many, refused with --result many. --result page adds the filter Page, which --parameters cannot name."
     },
     "Route": {
       "type": "parameter",
@@ -447,7 +451,7 @@
       "datatype": "bool",
       "parameters": {
         "source": "ParametersList",
-        "pattern": "^[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)(?:,[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset))*$"
+        "pattern": "^[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??(?:,[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??)*$"
       }
     },
     "UnknownParameterName": {
@@ -457,7 +461,7 @@
         "source": "ParametersList",
         "steps": [
           {
-            "regex": "^(?:[^,]*,)*?([^:,]*):(?!(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)(?:,|$))[^,]*(?:,.*)?$",
+            "regex": "^(?:[^,]*,)*?([^:,]*):(?!(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??(?:,|$))[^,]*(?:,.*)?$",
             "replacement": "$1"
           }
         ]
@@ -471,7 +475,7 @@
         "source": "ParametersList",
         "steps": [
           {
-            "regex": "^(?:[^,]*,)*?[^:,]*:(?!(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)(?:,|$))([^,]*)(?:,.*)?$",
+            "regex": "^(?:[^,]*,)*?[^:,]*:(?!(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??(?:,|$))([^,]*)(?:,.*)?$",
             "replacement": "$1"
           }
         ]
@@ -501,11 +505,83 @@
       },
       "fileRename": "DuplicateParameterName"
     },
+    "FilterSpecProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "ParametersList"
+          },
+          {
+            "type": "const",
+            "value": "\u001f"
+          },
+          {
+            "type": "ref",
+            "value": "Result"
+          }
+        ]
+      }
+    },
+    "FilterSpec": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FilterSpecProbe",
+        "steps": [
+          {
+            "regex": "\u001fpage$",
+            "replacement": ",Page:int?"
+          },
+          {
+            "regex": "\u001f.*$",
+            "replacement": ""
+          },
+          {
+            "regex": "^,",
+            "replacement": ""
+          }
+        ]
+      }
+    },
+    "FilterList": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FilterSpec",
+        "steps": [
+          {
+            "regex": "\\?(?=,|$)",
+            "replacement": ""
+          }
+        ]
+      }
+    },
+    "FilterSpecIsWellFormed": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FilterSpec",
+        "pattern": "^[A-Z][A-Za-z0-9]*:[^:,]+(?:,[A-Z][A-Za-z0-9]*:[^:,]+)*$"
+      }
+    },
+    "ParametersNamePage": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "ParametersList",
+        "pattern": "(?i)(?:^|,)page:"
+      }
+    },
     "ParameterDeclarations": {
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FilterList",
         "steps": [
           {
             "regex": "([A-Za-z0-9]+):([A-Za-z]+)",
@@ -523,7 +599,7 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FilterList",
         "steps": [
           {
             "regex": ",",
@@ -581,7 +657,7 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FilterList",
         "steps": [
           {
             "regex": "[^,]+",
@@ -599,19 +675,31 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FilterTags",
         "steps": [
           {
-            "regex": ",",
-            "replacement": "\u001e"
+            "regex": "(?<=^|\u001e)O\\|([^|]*)\\|[^|]*\\|Guid\\|[^\u001e]*",
+            "replacement": "RuleFor(query => query.$1).NotEqual(Guid.Empty).When(query => query.$1 is not null, ApplyConditionTo.CurrentValidator);"
           },
           {
-            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):string(?=\u001e|$)",
+            "regex": "(?<=^|\u001e)O\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|([^|]*)\\|[^|]*\\|string\\|[^\u001e]*",
             "replacement": "RuleFor(query => query.$1).NotEmpty();"
           },
           {
-            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):[A-Za-z]+(?=\u001e|$)",
+            "regex": "(?<=^|\u001e)[QBCS]\\|([^|]*)\\|[^|]*\\|[^\u001e]*",
             "replacement": "RuleFor(query => query.$1).NotNull();"
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
           },
           {
             "regex": "\u001e",
@@ -625,28 +713,397 @@
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FilterTags",
         "steps": [
           {
-            "regex": "([A-Za-z0-9]+):[A-Za-z]+",
+            "regex": "(?<=^|\u001e)O\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|([^|]*)\\|[^|]*\\|[^\u001e]*",
             "replacement": "result.ShouldHaveValidationErrorFor(query => query.$1);"
           },
           {
-            "regex": ",",
+            "regex": "\u001e",
             "replacement": "\n        "
           }
         ]
       },
       "replaces": "ParameterMissingAssertions"
     },
+    "ValuesWithoutOptionalFilters": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FilterTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)O\\|[^\u001e]*",
+            "replacement": "null"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|[^|]*\\|[^|]*\\|string\\|[^\u001e]*",
+            "replacement": "\"value\""
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|[^|]*\\|[^|]*\\|bool\\|[^\u001e]*",
+            "replacement": "true"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|[^|]*\\|[^|]*\\|int\\|[^\u001e]*",
+            "replacement": "1"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|[^|]*\\|[^|]*\\|long\\|[^\u001e]*",
+            "replacement": "1L"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|[^|]*\\|[^|]*\\|decimal\\|[^\u001e]*",
+            "replacement": "1.5m"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|[^|]*\\|[^|]*\\|double\\|[^\u001e]*",
+            "replacement": "1.5"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|[^|]*\\|[^|]*\\|Guid\\|[^\u001e]*",
+            "replacement": "Guid.NewGuid()"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|[^|]*\\|[^|]*\\|DateOnly\\|[^\u001e]*",
+            "replacement": "new DateOnly(2026, 11, 4)"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|[^|]*\\|[^|]*\\|TimeOnly\\|[^\u001e]*",
+            "replacement": "new TimeOnly(8, 30)"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|[^|]*\\|[^|]*\\|DateTimeOffset\\|[^\u001e]*",
+            "replacement": "new DateTimeOffset(2026, 11, 4, 8, 30, 0, TimeSpan.Zero)"
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "ValuesWithoutOptionalFilters"
+    },
+    "ValuesWithEmptyGuids": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FilterTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)O\\|[^|]*\\|[^|]*\\|Guid\\|[^\u001e]*",
+            "replacement": "Guid.Empty"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^|]*\\|[^|]*\\|string\\|[^\u001e]*",
+            "replacement": "\"value\""
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^|]*\\|[^|]*\\|bool\\|[^\u001e]*",
+            "replacement": "true"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^|]*\\|[^|]*\\|int\\|[^\u001e]*",
+            "replacement": "1"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^|]*\\|[^|]*\\|long\\|[^\u001e]*",
+            "replacement": "1L"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^|]*\\|[^|]*\\|decimal\\|[^\u001e]*",
+            "replacement": "1.5m"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^|]*\\|[^|]*\\|double\\|[^\u001e]*",
+            "replacement": "1.5"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^|]*\\|[^|]*\\|Guid\\|[^\u001e]*",
+            "replacement": "Guid.NewGuid()"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^|]*\\|[^|]*\\|DateOnly\\|[^\u001e]*",
+            "replacement": "new DateOnly(2026, 11, 4)"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^|]*\\|[^|]*\\|TimeOnly\\|[^\u001e]*",
+            "replacement": "new TimeOnly(8, 30)"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^|]*\\|[^|]*\\|DateTimeOffset\\|[^\u001e]*",
+            "replacement": "new DateTimeOffset(2026, 11, 4, 8, 30, 0, TimeSpan.Zero)"
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "ValuesWithEmptyGuids"
+    },
+    "OptionalGuidNames": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FilterTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)O\\|([^|]*)\\|[^|]*\\|Guid\\|[^\u001e]*",
+            "replacement": "\"$1\""
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "OptionalGuidNames"
+    },
+    "FirstOptionalFilterName": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FilterTags",
+        "steps": [
+          {
+            "regex": "^(?:[^\u001e]*\u001e)*?O\\|([^|]*)\\|.*$",
+            "replacement": "$1"
+          }
+        ]
+      },
+      "replaces": "FirstOptionalFilterName"
+    },
+    "PageQueryString": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FilterTags",
+        "steps": [
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)string(?=\\|)",
+            "replacement": "value"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)bool(?=\\|)",
+            "replacement": "true"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)int(?=\\|)",
+            "replacement": "1"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)long(?=\\|)",
+            "replacement": "1"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)decimal(?=\\|)",
+            "replacement": "1.5"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)double(?=\\|)",
+            "replacement": "1.5"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)Guid(?=\\|)",
+            "replacement": "0f8fad5b-d9cb-469f-a165-70867728950e"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)DateOnly(?=\\|)",
+            "replacement": "2026-11-04"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)TimeOnly(?=\\|)",
+            "replacement": "08:30"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)DateTimeOffset(?=\\|)",
+            "replacement": "2026-11-04T08:30:00%2B00:00"
+          },
+          {
+            "regex": "(?<=^|\u001e)[Q]\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
+            "replacement": "$2=$3"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": "&"
+          },
+          {
+            "regex": "^(.+)$",
+            "replacement": "$1&page"
+          },
+          {
+            "regex": "^$",
+            "replacement": "page"
+          }
+        ]
+      },
+      "replaces": "page-query-string"
+    },
+    "RequiredQueryString": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FilterTags",
+        "steps": [
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)string(?=\\|)",
+            "replacement": "value"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)bool(?=\\|)",
+            "replacement": "true"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)int(?=\\|)",
+            "replacement": "1"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)long(?=\\|)",
+            "replacement": "1"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)decimal(?=\\|)",
+            "replacement": "1.5"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)double(?=\\|)",
+            "replacement": "1.5"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)Guid(?=\\|)",
+            "replacement": "0f8fad5b-d9cb-469f-a165-70867728950e"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)DateOnly(?=\\|)",
+            "replacement": "2026-11-04"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)TimeOnly(?=\\|)",
+            "replacement": "08:30"
+          },
+          {
+            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)DateTimeOffset(?=\\|)",
+            "replacement": "2026-11-04T08:30:00%2B00:00"
+          },
+          {
+            "regex": "(?<=^|\u001e)[Q]\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
+            "replacement": "$2=$3"
+          },
+          {
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^\u001e]*",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": "&"
+          }
+        ]
+      },
+      "replaces": "required-query-string"
+    },
+    "KindsHoldRequired": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FilterKinds",
+        "pattern": "[QBCS]"
+      }
+    },
+    "KindsHoldOptional": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FilterKinds",
+        "pattern": "O"
+      }
+    },
+    "KindsHoldRequiredQueryString": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FilterKinds",
+        "pattern": "Q"
+      }
+    },
+    "TagsHoldOptionalGuid": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FilterTags",
+        "pattern": "(?:^|\u001e)O\\|[^|]*\\|[^|]*\\|Guid\\|"
+      }
+    },
+    "KindsHoldOptionalBeforeLast": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FilterKinds",
+        "pattern": "O."
+      }
+    },
     "FirstFilterName": {
       "type": "generated",
       "generator": "regex",
       "parameters": {
-        "source": "ParametersList",
+        "source": "FilterTags",
         "steps": [
           {
-            "regex": "^([^:,]*):.*$",
+            "regex": "^(?:[^\u001e]*\u001e)*?[QBCS]\\|([^|]*)\\|.*$",
+            "replacement": "$1"
+          },
+          {
+            "regex": "^[QOBCS]\\|([^|]*)\\|.*$",
             "replacement": "$1"
           }
         ]
@@ -660,7 +1117,7 @@
         "symbols": [
           {
             "type": "ref",
-            "value": "ParametersList"
+            "value": "FilterSpec"
           },
           {
             "type": "const",
@@ -684,16 +1141,20 @@
             "replacement": "\u001e"
           },
           {
-            "regex": "(?i)(?<=^|\u001e)([A-Za-z0-9]+):(string)(?=(?:\u001e[^\u001f]*)?\u001f(?:.*/)?(\\{\\1(?:[:?][^{}/]*)?\\}))",
+            "regex": "(?i)(?<=^|\u001e)([A-Za-z0-9]+):(string)\\??(?=(?:\u001e[^\u001f]*)?\u001f(?:.*/)?(\\{\\1(?:[:?][^{}/]*)?\\}))",
             "replacement": "S|$1|$1|$2|$3"
           },
           {
-            "regex": "(?i)(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)(?=(?:\u001e[^\u001f]*)?\u001f(?:.*/)?(\\{\\1:[^{}/]*\\}))",
+            "regex": "(?i)(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)\\??(?=(?:\u001e[^\u001f]*)?\u001f(?:.*/)?(\\{\\1:[^{}/]*\\}))",
             "replacement": "C|$1|$1|$2|$3"
           },
           {
-            "regex": "(?i)(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)(?=(?:\u001e[^\u001f]*)?\u001f(?:.*/)?(\\{\\1\\??\\}))",
+            "regex": "(?i)(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)\\??(?=(?:\u001e[^\u001f]*)?\u001f(?:.*/)?(\\{\\1\\??\\}))",
             "replacement": "B|$1|$1|$2|$3"
+          },
+          {
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)\\?(?=\u001e|\u001f)",
+            "replacement": "O|$1|$1|$2|"
           },
           {
             "regex": "(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)(?=\u001e|\u001f)",
@@ -704,7 +1165,7 @@
             "replacement": ""
           },
           {
-            "regex": "(?<=(?:(?:^|\u001e)[QBCS]\\|[^|]*\\|))[A-Z]|(?<=(?:(?:^|\u001e)[QBCS]\\|[^|]*\\|)[A-Z]+)[A-Z](?=[A-Z]|\\|)",
+            "regex": "(?<=(?:(?:^|\u001e)[QOBCS]\\|[^|]*\\|))[A-Z]|(?<=(?:(?:^|\u001e)[QOBCS]\\|[^|]*\\|)[A-Z]+)[A-Z](?=[A-Z]|\\|)",
             "replacement": "\u001d$0"
           },
           {
@@ -821,7 +1282,7 @@
         "source": "FilterTags",
         "steps": [
           {
-            "regex": "(?<=^|\u001e)([QBCS])\\|[^\u001e]*",
+            "regex": "(?<=^|\u001e)([QOBCS])\\|[^\u001e]*",
             "replacement": "$1"
           },
           {
@@ -837,7 +1298,7 @@
       "datatype": "bool",
       "parameters": {
         "source": "FilterKinds",
-        "pattern": "Q"
+        "pattern": "[QO]"
       }
     },
     "KindsHoldBinding": {
@@ -901,7 +1362,7 @@
             "replacement": "\"$2\""
           },
           {
-            "regex": "(?<=^|\u001e)[QBCS]\\|[^\u001e]*",
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^\u001e]*",
             "replacement": ""
           },
           {
@@ -927,51 +1388,51 @@
         "source": "FilterTags",
         "steps": [
           {
-            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)string(?=\\|)",
+            "regex": "(?<=(?:^|\u001e)[QO]\\|[^|]*\\|[^|]*\\|)string(?=\\|)",
             "replacement": "value"
           },
           {
-            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)bool(?=\\|)",
+            "regex": "(?<=(?:^|\u001e)[QO]\\|[^|]*\\|[^|]*\\|)bool(?=\\|)",
             "replacement": "true"
           },
           {
-            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)int(?=\\|)",
+            "regex": "(?<=(?:^|\u001e)[QO]\\|[^|]*\\|[^|]*\\|)int(?=\\|)",
             "replacement": "1"
           },
           {
-            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)long(?=\\|)",
+            "regex": "(?<=(?:^|\u001e)[QO]\\|[^|]*\\|[^|]*\\|)long(?=\\|)",
             "replacement": "1"
           },
           {
-            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)decimal(?=\\|)",
+            "regex": "(?<=(?:^|\u001e)[QO]\\|[^|]*\\|[^|]*\\|)decimal(?=\\|)",
             "replacement": "1.5"
           },
           {
-            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)double(?=\\|)",
+            "regex": "(?<=(?:^|\u001e)[QO]\\|[^|]*\\|[^|]*\\|)double(?=\\|)",
             "replacement": "1.5"
           },
           {
-            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)Guid(?=\\|)",
+            "regex": "(?<=(?:^|\u001e)[QO]\\|[^|]*\\|[^|]*\\|)Guid(?=\\|)",
             "replacement": "0f8fad5b-d9cb-469f-a165-70867728950e"
           },
           {
-            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)DateOnly(?=\\|)",
+            "regex": "(?<=(?:^|\u001e)[QO]\\|[^|]*\\|[^|]*\\|)DateOnly(?=\\|)",
             "replacement": "2026-11-04"
           },
           {
-            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)TimeOnly(?=\\|)",
+            "regex": "(?<=(?:^|\u001e)[QO]\\|[^|]*\\|[^|]*\\|)TimeOnly(?=\\|)",
             "replacement": "08:30"
           },
           {
-            "regex": "(?<=(?:^|\u001e)[Q]\\|[^|]*\\|[^|]*\\|)DateTimeOffset(?=\\|)",
+            "regex": "(?<=(?:^|\u001e)[QO]\\|[^|]*\\|[^|]*\\|)DateTimeOffset(?=\\|)",
             "replacement": "2026-11-04T08:30:00%2B00:00"
           },
           {
-            "regex": "(?<=^|\u001e)[Q]\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
+            "regex": "(?<=^|\u001e)[QO]\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
             "replacement": "$2=$3"
           },
           {
-            "regex": "(?<=^|\u001e)[QBCS]\\|[^\u001e]*",
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^\u001e]*",
             "replacement": ""
           },
           {
@@ -1041,7 +1502,7 @@
             "replacement": ".Replace(\"$4\", filter == \"$2\" ? value : \"$3\", StringComparison.Ordinal)"
           },
           {
-            "regex": "(?<=^|\u001e)[QBCS]\\|[^\u001e]*",
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^\u001e]*",
             "replacement": ""
           },
           {
@@ -1071,7 +1532,7 @@
             "replacement": "$1 from the parameter $4"
           },
           {
-            "regex": "(?<=^|\u001e)[QBCS]\\|[^\u001e]*",
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^\u001e]*",
             "replacement": ""
           },
           {
@@ -1145,7 +1606,7 @@
             "replacement": "[InlineData(\"$2\", \"$3\")]"
           },
           {
-            "regex": "(?<=^|\u001e)[QBCS]\\|[^\u001e]*",
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^\u001e]*",
             "replacement": ""
           },
           {
@@ -1215,7 +1676,7 @@
             "replacement": "[InlineData(\"$2\", \"$3\")]"
           },
           {
-            "regex": "(?<=^|\u001e)[QBCS]\\|[^\u001e]*",
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^\u001e]*",
             "replacement": ""
           },
           {
@@ -1245,7 +1706,7 @@
             "replacement": "[InlineData(\"$2\", \"refused-value\")]"
           },
           {
-            "regex": "(?<=^|\u001e)[QBCS]\\|[^\u001e]*",
+            "regex": "(?<=^|\u001e)[QOBCS]\\|[^\u001e]*",
             "replacement": ""
           },
           {
@@ -1273,6 +1734,14 @@
           {
             "regex": "(?<=^|\u001e)Q\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
             "replacement": "// $1, from the query string: nullable, so that the validator answers 400 to a request without it."
+          },
+          {
+            "regex": "(?<=^|\u001e)O\\|Page\\|page\\|int\\|$",
+            "replacement": "// Page, from the query string: the number of the page from 1, optional, the first by default."
+          },
+          {
+            "regex": "(?<=^|\u001e)O\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
+            "replacement": "// $1, from the query string: optional, so that a request may leave it out, and read only when it is given."
           },
           {
             "regex": "(?<=^|\u001e)B\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
@@ -1342,11 +1811,11 @@
     },
     "ResultTakesFilters": {
       "type": "computed",
-      "value": "(ResultIsFiltered || ResultIsSummary || ReadsByKey || (ResultIsComputed && ParametersIsGiven))"
+      "value": "(ResultIsFiltered || ResultIsPage || ResultIsSummary || ReadsByKey || (ResultIsComputed && ParametersIsGiven))"
     },
     "FiltersAreGenerated": {
       "type": "computed",
-      "value": "(ResultTakesFilters && ParametersIsWellFormed)"
+      "value": "(ResultTakesFilters && FilterSpecIsWellFormed)"
     },
     "HasQueryStringFilters": {
       "type": "computed",
@@ -1486,7 +1955,7 @@
     },
     "ParameterTypeIsUnknown": {
       "type": "computed",
-      "value": "(FiltersAreGenerated && !ParameterTypesAreKnown)"
+      "value": "(FiltersAreGenerated && ParametersIsGiven && !ParameterTypesAreKnown)"
     },
     "ParameterIsDuplicated": {
       "type": "computed",
@@ -1527,7 +1996,7 @@
     },
     "EndpointTakesQuery": {
       "type": "computed",
-      "value": "(ResultIsFiltered || (ResultIsComputed && ResultTakesFilters))"
+      "value": "(ResultIsFiltered || ResultIsPage || (ResultIsComputed && ResultTakesFilters))"
     },
     "ComputedWithoutFilters": {
       "type": "computed",
@@ -1549,6 +2018,25 @@
           }
         ]
       }
+    },
+    "ResultPage": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "name",
+        "steps": [
+          {
+            "regex": "^[A-Z][a-z0-9]+(?=[A-Z])",
+            "replacement": ""
+          },
+          {
+            "regex": "$",
+            "replacement": "Page"
+          }
+        ]
+      },
+      "replaces": "ResultPageName",
+      "fileRename": "ResultPageName"
     },
     "DtoOrEmpty": {
       "type": "generated",
@@ -1583,11 +2071,43 @@
     },
     "Accepted": {
       "type": "computed",
-      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && !AggregateIsMissing && !AggregateIsUnused && (!AggregateIsGiven || AggregateIsPascalCase) && RouteIsValid && !RouteIsEmpty && !RouteHidesId && MethodIsGet && !ParametersIsMissing && !SummaryWithoutParameters && !ParametersIsUnused && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !RouteNamesNoFilter && !KeyOutsideRoute && RequireIsValid && (!DtoIsGiven || DtoIsPascalCase))"
+      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && !AggregateIsMissing && !AggregateIsUnused && (!AggregateIsGiven || AggregateIsPascalCase) && RouteIsValid && !RouteIsEmpty && !RouteHidesId && MethodIsGet && !ParametersIsMissing && !SummaryWithoutParameters && !ParametersIsUnused && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !PageNamedByParameters && !RouteNamesNoFilter && !KeyOutsideRoute && RequireIsValid && (!DtoIsGiven || DtoIsPascalCase))"
     },
     "KeyOutsideRoute": {
       "type": "computed",
       "value": "(ReadsByKey && FiltersAreGenerated && KindsHoldQueryString)"
+    },
+    "ResultIsPage": {
+      "type": "computed",
+      "value": "(Result == \"page\")"
+    },
+    "HasRequiredQueryStringFilters": {
+      "type": "computed",
+      "value": "(FiltersAreGenerated && KindsHoldRequiredQueryString)"
+    },
+    "HasRequiredFilters": {
+      "type": "computed",
+      "value": "(FiltersAreGenerated && KindsHoldRequired)"
+    },
+    "HasOptionalFilters": {
+      "type": "computed",
+      "value": "(FiltersAreGenerated && KindsHoldOptional)"
+    },
+    "HasOptionalGuids": {
+      "type": "computed",
+      "value": "(FiltersAreGenerated && TagsHoldOptionalGuid)"
+    },
+    "HasFilterRules": {
+      "type": "computed",
+      "value": "(HasRequiredFilters || HasOptionalGuids)"
+    },
+    "PageNamedByParameters": {
+      "type": "computed",
+      "value": "(ResultIsPage && ParametersNamePage)"
+    },
+    "HasOptionalParameters": {
+      "type": "computed",
+      "value": "(FiltersAreGenerated && ((ResultIsPage && KindsHoldOptionalBeforeLast) || (!ResultIsPage && KindsHoldOptional)))"
     }
   },
   "sources": [
@@ -1974,6 +2494,25 @@
       "continueOnError": false
     },
     {
+      "id": "refusePageParameter",
+      "condition": "(PageNamedByParameters)",
+      "description": "Refuses a filter named Page with --result page, which adds it.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-query.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --result page adds the filter Page, the number of the page, while --parameters 'ParametersText' names it too: leave it out of --parameters. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
       "id": "refuseRouteParameterWithoutFilter",
       "condition": "(RouteNamesNoFilter)",
       "description": "Refuses a route parameter that names no filter of a filtered result.",
@@ -2067,6 +2606,10 @@
         {
           "condition": "(ResultIsFiltered)",
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing FluentValidation;\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler and the validator by their contracts:\n            .AddScoped<IRequestHandler<QueryNameQuery, IReadOnlyList<ResultDtoName>>, QueryNameHandler>()\n            .AddScoped<IValidator<QueryNameQuery>, QueryNameValidator>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
+        },
+        {
+          "condition": "(ResultIsPage)",
+          "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing FluentValidation;\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler and the validator by their contracts:\n            .AddScoped<IRequestHandler<QueryNameQuery, ResultPageName>, QueryNameHandler>()\n            .AddScoped<IValidator<QueryNameQuery>, QueryNameValidator>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
           "condition": "(ResultIsSummary || ReadsByKey)",

@@ -26,6 +26,15 @@ public sealed record QueryNameQuery(Guid Id) : IQuery<ResultDtoName?>;
 // Reads one AggregateName by the keys of its route: an unknown one is a null response, answered with 404.
 FilterComments
 public sealed record QueryNameQuery(ParameterDeclarations) : IQuery<ResultDtoName?>;
+#elif (ResultIsPage && ParametersIsGiven)
+// Reads one page of the AggregateName that its filters select, QueryNameHandler.PageSize at most. Add the other filters of the use
+// case, each with its rule.
+FilterComments
+public sealed record QueryNameQuery(ParameterDeclarations) : IQuery<ResultPageName>;
+#elif (ResultIsPage)
+// Reads one page of every AggregateName, QueryNameHandler.PageSize at most. Add the filters of the use case, each with its rule.
+FilterComments
+public sealed record QueryNameQuery(ParameterDeclarations) : IQuery<ResultPageName>;
 #elif (ResultIsFiltered)
 // Reads the AggregateName that its filters select. Add the other filters of the use case, each with its rule.
 FilterComments
@@ -60,6 +69,13 @@ public sealed record QueryNameQuery : IQuery<IReadOnlyList<ResultDtoName>>;
 // Values only: never an entity, not even in a property. Replace Count with the values the use case computes, such as the count of
 // each state.
 public sealed record ResultDtoName(int Count);
+#elif (ResultIsPage)
+// One page of the list: Items in a stable order, Total, the count of every AggregateName that the filters select, Page, its number
+// from 1, and PageSize, the most items of a page. Values only: never an entity, not even in a property.
+public sealed record ResultPageName(IReadOnlyList<ResultDtoName> Items, int Total, int Page, int PageSize);
+
+// One element of the page. Values only: never an entity, not even in a property. Add the values the use case reads.
+public sealed record ResultDtoName(Guid Id);
 #elif (ResultIsComputedMany)
 // One element of the list. Values only: never an entity, not even in a property. Replace Value with the values the use case computes
 // for each element, such as the code, the name and the amount of each source.
@@ -77,10 +93,22 @@ public sealed record ResultDtoName(Guid Id);
 // Checks the shape of the filters only, before the handler runs: business rules stay in the domain.
 internal sealed class QueryNameValidator : AbstractValidator<QueryNameQuery>
 {
+#if (HasOptionalFilters)
+    // An optional filter has no rule of presence: each rule of its value runs only when it is given, under
+    // .When(query => query.FirstOptionalFilterName is not null, ApplyConditionTo.CurrentValidator).
+#endif
+#if (HasFilterRules || ResultIsPage)
     public QueryNameValidator()
     {
+#if (HasFilterRules)
         ParameterRules
+#endif
+#if (ResultIsPage)
+        // The first item of a page past int.MaxValue could not be skipped.
+        RuleFor(query => query.Page).InclusiveBetween(1, int.MaxValue / QueryNameHandler.PageSize).When(query => query.Page is not null, ApplyConditionTo.CurrentValidator);
+#endif
     }
+#endif
 }
 #endif
 
@@ -148,13 +176,46 @@ internal sealed class QueryNameHandler(AppDbContext db) : IRequestHandler<QueryN
             .Select(group => new ResultDtoName(group.Count()))
             .SingleOrDefaultAsync(cancellationToken);
 }
+#elif (ResultIsPage)
+// Counts every AggregateName that the filters select, then reads the page that the query asks, the first by default. The order ends
+// with the identifier, so that each AggregateName is on one page only: order by the use case first, such as
+// .OrderByDescending(aggregate => aggregate.CreatedAt).ThenBy(aggregate => aggregate.Id).
+internal sealed class QueryNameHandler(AppDbContext db) : IRequestHandler<QueryNameQuery, ResultPageName>
+{
+    // The most items of a page: a request chooses its page, never its size.
+    internal const int PageSize = 20;
+
+    public async Task<ResultPageName> Handle(QueryNameQuery query, CancellationToken cancellationToken)
+    {
+        var page = query.Page ?? 1;
+        var selected = db.Set<AggregateName>()
+            .AsNoTracking();
+#if (HasRequiredFilters && HasOptionalParameters)
+        // TODO(hardslice): keep the AggregateName that the filters of the query select, such as selected = selected.Where(aggregate => aggregate.FirstFilterName == query.FirstFilterName), and apply an optional filter only when it is given, such as if (query.FirstOptionalFilterName is not null) selected = selected.Where(...).
+#elif (HasRequiredFilters)
+        // TODO(hardslice): keep the AggregateName that the filters of the query select, such as selected = selected.Where(aggregate => aggregate.FirstFilterName == query.FirstFilterName).
+#elif (HasOptionalParameters)
+        // TODO(hardslice): apply each filter of the query only when it is given, such as if (query.FirstOptionalFilterName is not null) selected = selected.Where(aggregate => aggregate.FirstOptionalFilterName == query.FirstOptionalFilterName).
+#endif
+        var total = await selected.CountAsync(cancellationToken);
+        var items = await selected
+            .OrderBy(aggregate => aggregate.Id)
+            .Skip((page - 1) * PageSize)
+            .Take(PageSize)
+            .Select(aggregate => new ResultDtoName(aggregate.Id.Value))
+            .ToListAsync(cancellationToken);
+        return new ResultPageName(items, total, page, PageSize);
+    }
+}
 #else
 internal sealed class QueryNameHandler(AppDbContext db) : IRequestHandler<QueryNameQuery, IReadOnlyList<ResultDtoName>>
 {
     public async Task<IReadOnlyList<ResultDtoName>> Handle(QueryNameQuery query, CancellationToken cancellationToken) =>
         await db.Set<AggregateName>()
             .AsNoTracking()
-#if (ResultIsFiltered)
+#if (ResultIsFiltered && HasOptionalFilters)
+            // TODO(hardslice): keep the AggregateName that the filters of the query select, such as .Where(aggregate => aggregate.FirstFilterName == query.FirstFilterName), an optional filter only when it is given, such as .Where(aggregate => query.FirstOptionalFilterName == null || aggregate.FirstOptionalFilterName == query.FirstOptionalFilterName), and join the other aggregates the use case reads, each with AsNoTracking().
+#elif (ResultIsFiltered)
             // TODO(hardslice): keep the AggregateName that the filters of the query select, such as .Where(aggregate => aggregate.FirstFilterName == query.FirstFilterName), and join the other aggregates the use case reads, each with AsNoTracking().
 #endif
             .OrderBy(aggregate => aggregate.Id)

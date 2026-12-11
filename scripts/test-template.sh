@@ -4354,7 +4354,7 @@ query_dto() {
 }
 
 # Generates the query slice <module>/<name> with the remaining options, checks that its two files exist, and the unit tests of
-# its validator with --result filtered, --result summary, or --parameters with any other result, such as the keys of a single
+# its validator with --result filtered, --result page, --result summary, or --parameters with any other result, such as the keys of a single
 # result or the filters of a computed one, and leaves the printed instructions in $query_output.
 generate_query() {
   local module="$1"
@@ -4376,7 +4376,8 @@ generate_query() {
       exit 1
     fi
   done
-  if [[ " $* " == *" --result filtered "* || " $* " == *" --result summary "* || " $* " == *" --parameters "* ]]; then
+  if [[ " $* " == *" --result filtered "* || " $* " == *" --result page "* || " $* " == *" --result summary "* ||
+    " $* " == *" --parameters "* ]]; then
     if [[ ! -f "$app/$unit_test" ]]; then
       echo "error: dotnet new hardslice-query $* did not create $unit_test in $app_name." >&2
       exit 1
@@ -4664,6 +4665,120 @@ probe_query_template() {
   rm "$work/module-registered.backup"
 }
 
+# PB-155: a field or a filter of --parameters followed by ? is optional, and --result page reads one page of the aggregates that its
+# filters select, with their total. In module <module>, the command <command-name> (--parameters
+# Name:string,Address:string?,ContactId:Guid?), and in module <query-module>, the queries of <aggregate> <filtered-name> (--result
+# filtered --parameters From:DateOnly,Status:string?) and <page-name> (--result page --parameters Status:string?). Before, a type
+# followed by ?? and a filter named Page with --result page are refused with exit 105. The optional field and filters have no rule
+# of presence nor key in the test of the 400, an optional Guid refuses Guid.Empty, and the page holds its size in its handler. Their
+# TODO(hardslice): tests are those of the integration tests that the caller expects to fail.
+generate_optional_parameters() {
+  local module="$1"
+  local command_name="$2"
+  local query_module="$3"
+  local filtered_name="$4"
+  local page_name="$5"
+  local aggregate="$6"
+  local project="src/$app_name/$app_name.csproj"
+  local page_type
+  local generated
+  local expected
+
+  echo "==> Checking that dotnet new hardslice-command and hardslice-query refuse a type followed by ?? and a filter named Page with --result page in $app_name"
+  expect_item_refused hardslice-command "a type followed by ??" "--parameters 'Name:string??' gives Name the type 'string??'" \
+    --project "$project" --module "$module" --name "$command_name" --parameters 'Name:string??'
+  expect_item_refused hardslice-query "a filter named Page with --result page" "--result page adds the filter Page, the number of the page, while --parameters 'Status:string?,Page:int' names it too" \
+    --project "$project" --module "$query_module" --name "$page_name" --aggregate "$aggregate" --result page --parameters 'Status:string?,Page:int'
+  expect_item_refused hardslice-query "--result page without --aggregate" "--aggregate is required" \
+    --project "$project" --module "$query_module" --name "$page_name" --result page
+
+  echo "==> Generating $module/$command_name, $query_module/$filtered_name and $query_module/$page_name with optional parameters in $app_name"
+  generate_command "$module" "$command_name" --parameters 'Name:string,Address:string?,ContactId:Guid?'
+  register_slice hardslice-command "$command_output"
+  generate_query "$query_module" "$filtered_name" --aggregate "$aggregate" --result filtered --parameters 'From:DateOnly,Status:string?'
+  register_slice hardslice-query "$query_output"
+  generate_query "$query_module" "$page_name" --aggregate "$aggregate" --result page --parameters 'Status:string?'
+  register_slice hardslice-query "$query_output"
+  page_type="$(sed -E 's/^[A-Z][a-z0-9]+([A-Z])/\1/' <<< "$page_name")Page"
+  for generated in "src/$app_name/Features/$module/$command_name/$command_name.cs|public sealed record ${command_name}Command(string? Name, string? Address, Guid? ContactId) : ICommand<Guid>;" \
+    "src/$app_name/Features/$module/$command_name/$command_name.cs|        RuleFor(command => command.Name).NotEmpty();" \
+    "src/$app_name/Features/$module/$command_name/$command_name.cs|        RuleFor(command => command.ContactId).NotEqual(Guid.Empty).When(command => command.ContactId is not null, ApplyConditionTo.CurrentValidator);" \
+    "tests/$app_name.Tests/Features/$module/$command_name/${command_name}ValidatorTests.cs|        _validator.TestValidate(new ${command_name}Command(\"value\", null, null))" \
+    "tests/$app_name.Tests/Features/$module/$command_name/${command_name}ValidatorTests.cs|        result.Errors.Select(error => error.PropertyName).ShouldBe([\"ContactId\"]);" \
+    "tests/$app_name.IntegrationTests/Features/$module/$command_name/${command_name}Tests.cs|        problem.Errors.Keys.ShouldBe([\"name\"]);" \
+    "src/$app_name/Features/$query_module/$filtered_name/$filtered_name.cs|public sealed record ${filtered_name}Query(DateOnly? From, string? Status) : IQuery<IReadOnlyList<$(query_dto "$filtered_name")>>;" \
+    "src/$app_name/Features/$query_module/$filtered_name/$filtered_name.cs|        RuleFor(query => query.From).NotNull();" \
+    "tests/$app_name.Tests/Features/$query_module/$filtered_name/${filtered_name}ValidatorTests.cs|        _validator.TestValidate(new ${filtered_name}Query(new DateOnly(2026, 11, 4), null))" \
+    "tests/$app_name.IntegrationTests/Features/$query_module/$filtered_name/${filtered_name}Tests.cs|    private const string QueryString = \"?from=2026-11-04&status=value\";" \
+    "tests/$app_name.IntegrationTests/Features/$query_module/$filtered_name/${filtered_name}Tests.cs|        problem.Errors.Keys.ShouldBe([\"from\"]);" \
+    "src/$app_name/Features/$query_module/$page_name/$page_name.cs|public sealed record ${page_name}Query(string? Status, int? Page) : IQuery<$page_type>;" \
+    "src/$app_name/Features/$query_module/$page_name/$page_name.cs|public sealed record $page_type(IReadOnlyList<$(query_dto "$page_name")> Items, int Total, int Page, int PageSize);" \
+    "src/$app_name/Features/$query_module/$page_name/$page_name.cs|    internal const int PageSize = 20;" \
+    "tests/$app_name.Tests/Features/$query_module/$page_name/${page_name}ValidatorTests.cs|    public void Refuses_a_page_out_of_range(int page)" \
+    "tests/$app_name.IntegrationTests/Features/$query_module/$page_name/${page_name}Tests.cs|        \$\"{Route}?page={page}\";" \
+    "tests/$app_name.IntegrationTests/Features/$query_module/$page_name/${page_name}Tests.cs|    public async Task Reads_the_first_page_when_the_request_gives_none()"; do
+    expected="${generated#*|}"
+    if ! grep -Fxq -- "$expected" "$app/${generated%%|*}"; then
+      cat "$app/${generated%%|*}" >&2
+      echo "error: ${generated%%|*} does not hold the line, for its optional parameters or its page: $expected" >&2
+      exit 1
+    fi
+  done
+  if grep -n 'RuleFor(command => command\.Address)\|RuleFor(query => query\.Status)\|Names_every_missing_filter\|Rejects_a_request_without_its_filters' \
+    "$app_src/Features/$module/$command_name/$command_name.cs" "$app_src/Features/$query_module/$filtered_name/$filtered_name.cs" \
+    "$app_src/Features/$query_module/$page_name/$page_name.cs" "$app/tests/$app_name.Tests/Features/$query_module/$page_name/${page_name}ValidatorTests.cs" \
+    "$app/tests/$app_name.IntegrationTests/Features/$query_module/$page_name/${page_name}Tests.cs"; then
+    echo "error: an optional field or filter has a rule of presence, or a page without required filter tests their absence." >&2
+    exit 1
+  fi
+  if grep -n 'ValuesWith\|OptionalGuidNames\|FirstOptional\|ResultPageName\|page-query-string\|required-query-string\|Parameter[A-Z][A-Za-z]*\|parameter-keys' \
+    "$app_src/Features/$module/$command_name/$command_name.cs" "$app_src/Features/$query_module/$filtered_name/$filtered_name.cs" \
+    "$app_src/Features/$query_module/$page_name/$page_name.cs" \
+    "$app/tests/$app_name.Tests/Features/$module/$command_name/${command_name}ValidatorTests.cs" \
+    "$app/tests/$app_name.Tests/Features/$query_module/$filtered_name/${filtered_name}ValidatorTests.cs" \
+    "$app/tests/$app_name.Tests/Features/$query_module/$page_name/${page_name}ValidatorTests.cs" \
+    "$app/tests/$app_name.IntegrationTests/Features/$module/$command_name/${command_name}Tests.cs" \
+    "$app/tests/$app_name.IntegrationTests/Features/$query_module/$filtered_name/${filtered_name}Tests.cs" \
+    "$app/tests/$app_name.IntegrationTests/Features/$query_module/$page_name/${page_name}Tests.cs"; then
+    echo "error: a slice with optional parameters or a page keeps a placeholder of the template." >&2
+    exit 1
+  fi
+  echo "    ${command_name}Command without rule of Address, ${filtered_name}Query without rule of Status, $page_type of ${page_name}Query"
+}
+
+# PB-155: the reference completion of the slices of generate_optional_parameters: the command returns its optional ContactId, which
+# its test sends, and the queries store their aggregates and select every one, the page test reading 21 of them on 2 pages and 1.
+complete_optional_parameters() {
+  local module="$1"
+  local command_name="$2"
+  local query_module="$3"
+  local filtered_name="$4"
+  local page_name="$5"
+  local aggregate="$6"
+  local create="$7"
+  local slice_name
+
+  complete_route_command "$module" "$command_name" 'Task.FromResult(command.ContactId ?? Guid.Empty)' \
+    '(await response.Content.ReadFromJsonAsync<Guid>(TestContext.Current.CancellationToken)).ShouldBe(command.ContactId!.Value);'
+  for slice_name in "$filtered_name" "$page_name"; do
+    complete_query_tests "$aggregate" "$create" "$app/tests/$app_name.IntegrationTests/Features/$query_module/$slice_name/${slice_name}Tests.cs"
+    sed '/^ *\/\/ TODO(hardslice): /d' "$app_src/Features/$query_module/$slice_name/$slice_name.cs" > "$work/slice.cs"
+    mv "$work/slice.cs" "$app_src/Features/$query_module/$slice_name/$slice_name.cs"
+  done
+}
+
+# Removes the query slices of generate_optional_parameters, after the check of the caller: the command goes with its module.
+remove_optional_parameters() {
+  local query_module="$1"
+  local slice_name
+
+  shift
+  for slice_name in "$@"; do
+    rm -r "${app_src:?}/Features/$query_module/${slice_name:?}" "$app/tests/$app_name.IntegrationTests/Features/$query_module/${slice_name:?}" \
+      "$app/tests/$app_name.Tests/Features/$query_module/${slice_name:?}"
+  done
+}
+
 # PB-065: the slices choose their route under the group of their module and their method. Generates the module <module> with
 # --route <group-route>, registered in Program.cs, with the command <name> (--route versions --method PUT) and the command
 # <delete-name> (--method DELETE, which reads its Id from its route), and in module <query-module>, the query <query-name> of
@@ -4679,6 +4794,8 @@ probe_query_template() {
 # refuses a malformed code, a TODO(hardslice): until its rule is written. Before, a field of a body with DELETE and a key of a
 # single result that the route does not name are refused with exit 105. Their reference completion returns what the route gave,
 # reads the aggregate by its identifier written as text, and refuses a code that is not a Guid.
+# PB-155: the slices of generate_optional_parameters, <optional-name> in module <module>, <optional-filtered-name> and
+# <optional-page-name> in module <query-module>, go through the same check, without a cycle of their own.
 probe_slice_routes() {
   local module="$1"
   local group_route="$2"
@@ -4692,6 +4809,9 @@ probe_slice_routes() {
   local contact_name="${10}"
   local template_name="${11}"
   local key_name="${12}"
+  local optional_name="${13}"
+  local optional_filtered_name="${14}"
+  local optional_page_name="${15}"
   local project="src/$app_name/$app_name.csproj"
   local query_module_file="$app_src/Features/$query_module/${query_module}Module.cs"
   local key_dto
@@ -4813,6 +4933,7 @@ probe_slice_routes() {
     exit 1
   fi
   echo "    PUT {id:guid}/role (Id from the route, Role from the body), DELETE {id:guid}/contacts/{contactId:guid} without body, PUT templates/{key}, GET codes/{code} of $query_module"
+  generate_optional_parameters "$module" "$optional_name" "$query_module" "$optional_filtered_name" "$optional_page_name" "$aggregate"
 
   # The tests of the 400 of the PUT and of the DELETE, and of the 404 of the query, reach their endpoints on the chosen routes.
   echo "==> Checking that $app_name builds the slices on their routes without HardSlice diagnostic and fails the check on their TODO(hardslice): tests only"
@@ -4824,7 +4945,10 @@ probe_slice_routes() {
       "$app_name.IntegrationTests.Features.$module.$template_name.${template_name}Tests.Handles_a_valid_command" \
       "$app_name.IntegrationTests.Features.$query_module.$query_name.${query_name}Tests.Reads_a_stored_aggregate_as_its_dto" \
       "$app_name.IntegrationTests.Features.$query_module.$key_name.${key_name}Tests.Reads_a_stored_aggregate_by_its_keys_as_its_dto" \
-      "$app_name.IntegrationTests.Features.$query_module.$key_name.${key_name}Tests.Rejects_a_filter_that_its_validator_refuses_with_a_validation_problem_before_its_handler" | LC_ALL=C sort)"
+      "$app_name.IntegrationTests.Features.$query_module.$key_name.${key_name}Tests.Rejects_a_filter_that_its_validator_refuses_with_a_validation_problem_before_its_handler" \
+      "$app_name.IntegrationTests.Features.$module.$optional_name.${optional_name}Tests.Handles_a_valid_command" \
+      "$app_name.IntegrationTests.Features.$query_module.$optional_filtered_name.${optional_filtered_name}Tests.Lists_the_stored_aggregates_that_its_filters_select" \
+      "$app_name.IntegrationTests.Features.$query_module.$optional_page_name.${optional_page_name}Tests.Reads_the_selected_aggregates_page_by_page_with_their_total" | LC_ALL=C sort)"
 
   echo "==> Checking that the reference completion of the slices on their routes passes the check of $app_name"
   complete_command "$module" "$name"
@@ -4838,6 +4962,7 @@ probe_slice_routes() {
   complete_route_command "$module" "$template_name" 'Task.FromResult(command.Key == "value" \&\& command.Subject == "value")' \
     'response.IsSuccessStatusCode.ShouldBeTrue("The handler answers false, so 404, unless Key and Subject reach it.");'
   complete_key_query "$query_module" "$key_name" "$aggregate" "$create"
+  complete_optional_parameters "$module" "$optional_name" "$query_module" "$optional_filtered_name" "$optional_page_name" "$aggregate" "$create"
   if grep -rl 'TODO(hardslice):' "$app/src" "$app/tests" --include='*.cs'; then
     echo "error: the reference completion of the slices on their routes leaves TODO(hardslice): markers." >&2
     exit 1
@@ -4847,6 +4972,7 @@ probe_slice_routes() {
   rm -r "$app_src/Features/$query_module/$query_name" "$app/tests/$app_name.IntegrationTests/Features/$query_module/$query_name"
   rm -r "${app_src:?}/Features/$query_module/${key_name:?}" "$app/tests/$app_name.IntegrationTests/Features/$query_module/${key_name:?}" \
     "$app/tests/$app_name.Tests/Features/$query_module/${key_name:?}"
+  remove_optional_parameters "$query_module" "$optional_filtered_name" "$optional_page_name"
   remove_module "$module"
   mv "$work/query-module-routes.backup" "$query_module_file"
   mv "$work/Program-routes.cs.backup" "$app_src/Program.cs"
@@ -7999,7 +8125,7 @@ probe_query_template Bookings GetBookingSummary ListBookingSummaries GetBookings
   "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])"
 probe_slice_routes Timetable schedule ImportSchedule PurgeSchedule Bookings GetBookingTrip Booking \
   "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])" \
-  ChangeScheduleRole RemoveScheduleContact CustomizeScheduleTemplate GetBookingByCode
+  ChangeScheduleRole RemoveScheduleContact CustomizeScheduleTemplate GetBookingByCode UpdateScheduleContact ListBookingsSince BrowseBookings
 probe_route_filters Bookings GetBookingDayReadings GetBookingDatedReadings GetBookingWeekReadings GetBookingDayRoomReadings Booking \
   "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])"
 probe_not_found_results Bookings ReconcileBookingTally CountBookingFigures Booking \
@@ -8356,7 +8482,7 @@ probe_value_object_template Rooms RoomOccupancy Room
 probe_aggregate_concurrency Rooms
 probe_query_template Rooms GetRoomSummary ListRoomSummaries GetRoomsOnDate Room 'Room.Create()'
 probe_slice_routes Timetable schedule ImportSchedule PurgeSchedule Rooms GetRoomTrip Room 'Room.Create()' \
-  ChangeScheduleRole RemoveScheduleContact CustomizeScheduleTemplate GetRoomByCode
+  ChangeScheduleRole RemoveScheduleContact CustomizeScheduleTemplate GetRoomByCode UpdateScheduleContact ListRoomsSince BrowseRooms
 probe_route_filters Rooms GetRoomDayReadings GetRoomDatedReadings GetRoomWeekReadings GetRoomDayNeighbourReadings Room 'Room.Create()'
 probe_not_found_results Rooms ReconcileRoomTally CountRoomFigures Room 'Room.Create()'
 # PB-122: the computed queries and lists of Rooms, without stored aggregate.

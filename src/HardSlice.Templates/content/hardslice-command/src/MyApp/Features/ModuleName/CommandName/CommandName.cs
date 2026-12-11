@@ -72,7 +72,14 @@ public sealed record CommandNameCommand(Guid Id) : ICommand<ResponseTypeName>;
 public sealed record ResponseTypeName(Guid Id);
 #endif
 #elif (FieldsIsList)
+#if (HasOptionalFields && HasRequiredFields)
+// The fields of the use case, each nullable: the validator refuses a command without one of its required fields, naming it, and
+// accepts one without its optional fields.
+#elif (HasOptionalFields)
+// The fields of the use case, each nullable and optional: the validator accepts a command without them.
+#else
 // The fields of the use case, each nullable: the validator refuses a command without one of them, naming it.
+#endif
 #if (ReadsRouteFields)
 RouteFieldComments
 #if (HasBodyFields)
@@ -127,11 +134,16 @@ public sealed record ResponseTypeName(Guid Id);
 // Checks the shape of the input only: business rules stay in the aggregate.
 internal sealed class CommandNameValidator : AbstractValidator<CommandNameCommand>
 {
-#if (FieldsIsList)
+#if (FieldsIsList && HasOptionalFields)
+    // An optional field has no rule of presence: each rule of its value runs only when it is given, under
+    // .When(command => command.FirstOptionalFieldName is not null, ApplyConditionTo.CurrentValidator).
+#endif
+#if (FieldsIsList && HasFieldRules)
     public CommandNameValidator()
     {
         ParameterRules
     }
+#elif (FieldsIsList)
 #else
     public CommandNameValidator() =>
         RuleFor(command => command.Id).NotEmpty();

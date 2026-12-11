@@ -39,7 +39,7 @@
     "Parameters": {
       "type": "parameter",
       "datatype": "text",
-      "description": "What the command takes from the request: id (a Guid Id to replace with the fields of the use case, checked by a validator, by default), none (an empty record, without validator: what it needs comes from the database, the configuration or a service of its module), or the list of its fields as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, such as ServiceDate:DateOnly or From:DateOnly,To:DateOnly. Each field is nullable and has a rule of the validator and its unit test. A field that --route names between braces, such as Key:string with --route templates/{key}, is read from the route and ignored in the JSON of the body, and every other field is read from the body, with its key in the test of the 400. A route parameter that the list does not name is a field too, typed by its constraint, such as Guid for {id:guid}, and with --parameters id the command takes the fields of its route alone. A DELETE has no body: each of its fields comes from its route. --every and --daily-at imply none."
+      "description": "What the command takes from the request: id (a Guid Id to replace with the fields of the use case, checked by a validator, by default), none (an empty record, without validator: what it needs comes from the database, the configuration or a service of its module), or the list of its fields as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, such as ServiceDate:DateOnly or From:DateOnly,To:DateOnly, followed by ? for an optional field, such as Address:string?. Each field is nullable. A required field has a rule of the validator and its unit test, and its key in the test of the 400. An optional field has no rule of presence, the command without it is valid, and an optional Guid refuses Guid.Empty when it is given. A field that --route names between braces, such as Key:string with --route templates/{key}, is read from the route, never missing, so that its ? is ignored, and ignored in the JSON of the body, and every other field is read from the body. A route parameter that the list does not name is a field too, typed by its constraint, such as Guid for {id:guid}, and with --parameters id the command takes the fields of its route alone. A DELETE has no body: each of its fields comes from its route. --every and --daily-at imply none."
     },
     "Endpoint": {
       "type": "parameter",
@@ -557,7 +557,7 @@
       "datatype": "bool",
       "parameters": {
         "source": "ParametersList",
-        "pattern": "^[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)(?:,[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset))*$"
+        "pattern": "^[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??(?:,[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??)*$"
       }
     },
     "UnknownParameterName": {
@@ -567,7 +567,7 @@
         "source": "ParametersList",
         "steps": [
           {
-            "regex": "^(?:[^,]*,)*?([^:,]*):(?!(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)(?:,|$))[^,]*(?:,.*)?$",
+            "regex": "^(?:[^,]*,)*?([^:,]*):(?!(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??(?:,|$))[^,]*(?:,.*)?$",
             "replacement": "$1"
           }
         ]
@@ -581,7 +581,7 @@
         "source": "ParametersList",
         "steps": [
           {
-            "regex": "^(?:[^,]*,)*?[^:,]*:(?!(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)(?:,|$))([^,]*)(?:,.*)?$",
+            "regex": "^(?:[^,]*,)*?[^:,]*:(?!(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??(?:,|$))([^,]*)(?:,.*)?$",
             "replacement": "$1"
           }
         ]
@@ -626,7 +626,7 @@
             "replacement": "[property: JsonIgnore] $2? $1"
           },
           {
-            "regex": "(?<=^|^\u0001|\u001e)[RB]\\|([^|]*)\\|([^|]*)\\|[^\u001e]*",
+            "regex": "(?<=^|^\u0001|\u001e)[RB]\\|([^|]*)\\|([^|?]*)\\??\\|[^\u001e]*",
             "replacement": "$2? $1"
           },
           {
@@ -650,6 +650,10 @@
           {
             "regex": ",",
             "replacement": "\u001e"
+          },
+          {
+            "regex": "\\?(?=\u001e|$)",
+            "replacement": ""
           },
           {
             "regex": "(?<=^|\u001e)[A-Za-z0-9]+:string(?=\u001e|$)",
@@ -728,12 +732,28 @@
             "replacement": "\u001e"
           },
           {
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):Guid\\?(?=\u001e|$)",
+            "replacement": "RuleFor(command => command.$1).NotEqual(Guid.Empty).When(command => command.$1 is not null, ApplyConditionTo.CurrentValidator);"
+          },
+          {
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)\\?(?=\u001e|$)",
+            "replacement": ""
+          },
+          {
             "regex": "(?<=^|\u001e)([A-Za-z0-9]+):string(?=\u001e|$)",
             "replacement": "RuleFor(command => command.$1).NotEmpty();"
           },
           {
             "regex": "(?<=^|\u001e)([A-Za-z0-9]+):[A-Za-z]+(?=\u001e|$)",
             "replacement": "RuleFor(command => command.$1).NotNull();"
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
           },
           {
             "regex": "\u001e",
@@ -750,11 +770,27 @@
         "source": "FieldList",
         "steps": [
           {
+            "regex": ",",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)\\?(?=\u001e|$)",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
             "regex": "([A-Za-z0-9]+):[A-Za-z]+",
             "replacement": "result.ShouldHaveValidationErrorFor(command => command.$1);"
           },
           {
-            "regex": ",",
+            "regex": "\u001e",
             "replacement": "\n        "
           }
         ]
@@ -885,11 +921,27 @@
         "source": "ParametersCamel",
         "steps": [
           {
+            "regex": ",",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)\\?(?=\u001e|$)",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
             "regex": "([A-Za-z0-9]+):[A-Za-z]+",
             "replacement": "\"$1\""
           },
           {
-            "regex": ",",
+            "regex": "\u001e",
             "replacement": ", "
           }
         ]
@@ -903,16 +955,244 @@
         "source": "FieldList",
         "steps": [
           {
+            "regex": ",",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)\\?(?=\u001e|$)",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
             "regex": "([A-Za-z0-9]+):[A-Za-z]+",
             "replacement": "\"$1\""
           },
           {
-            "regex": ",",
+            "regex": "\u001e",
             "replacement": ", "
           }
         ]
       },
       "replaces": "ParameterPropertyNames"
+    },
+    "ParameterValuesWithoutOptional": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldList",
+        "steps": [
+          {
+            "regex": ",",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:[A-Za-z]+\\?(?=\u001e|$)",
+            "replacement": "null"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:string(?=\u001e|$)",
+            "replacement": "\"value\""
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:bool(?=\u001e|$)",
+            "replacement": "true"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:int(?=\u001e|$)",
+            "replacement": "1"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:long(?=\u001e|$)",
+            "replacement": "1L"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:decimal(?=\u001e|$)",
+            "replacement": "1.5m"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:double(?=\u001e|$)",
+            "replacement": "1.5"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:Guid(?=\u001e|$)",
+            "replacement": "Guid.NewGuid()"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:DateOnly(?=\u001e|$)",
+            "replacement": "new DateOnly(2026, 11, 4)"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:TimeOnly(?=\u001e|$)",
+            "replacement": "new TimeOnly(8, 30)"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:DateTimeOffset(?=\u001e|$)",
+            "replacement": "new DateTimeOffset(2026, 11, 4, 8, 30, 0, TimeSpan.Zero)"
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "ParameterValuesWithoutOptional"
+    },
+    "ParameterValuesWithEmptyGuids": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldList",
+        "steps": [
+          {
+            "regex": ",",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:Guid\\?(?=\u001e|$)",
+            "replacement": "Guid.Empty"
+          },
+          {
+            "regex": "\\?(?=\u001e|$)",
+            "replacement": ""
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:string(?=\u001e|$)",
+            "replacement": "\"value\""
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:bool(?=\u001e|$)",
+            "replacement": "true"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:int(?=\u001e|$)",
+            "replacement": "1"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:long(?=\u001e|$)",
+            "replacement": "1L"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:decimal(?=\u001e|$)",
+            "replacement": "1.5m"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:double(?=\u001e|$)",
+            "replacement": "1.5"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:Guid(?=\u001e|$)",
+            "replacement": "Guid.NewGuid()"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:DateOnly(?=\u001e|$)",
+            "replacement": "new DateOnly(2026, 11, 4)"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:TimeOnly(?=\u001e|$)",
+            "replacement": "new TimeOnly(8, 30)"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:DateTimeOffset(?=\u001e|$)",
+            "replacement": "new DateTimeOffset(2026, 11, 4, 8, 30, 0, TimeSpan.Zero)"
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "ParameterValuesWithEmptyGuids"
+    },
+    "OptionalGuidNames": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldList",
+        "steps": [
+          {
+            "regex": ",",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):Guid\\?(?=\u001e|$)",
+            "replacement": "\"$1\""
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:[A-Za-z]+\\??(?=\u001e|$)",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e{2,}",
+            "replacement": "\u001e"
+          },
+          {
+            "regex": "^\u001e|\u001e$",
+            "replacement": ""
+          },
+          {
+            "regex": "\u001e",
+            "replacement": ", "
+          }
+        ]
+      },
+      "replaces": "OptionalGuidNames"
+    },
+    "FirstOptionalFieldName": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FieldList",
+        "steps": [
+          {
+            "regex": "^(?:[^,]*,)*?([A-Za-z0-9]+):[A-Za-z]+\\?(?:,.*)?$",
+            "replacement": "$1"
+          }
+        ]
+      },
+      "replaces": "FirstOptionalFieldName"
+    },
+    "HasRequiredFields": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FieldList",
+        "pattern": "(?:^|,)[A-Za-z0-9]+:[A-Za-z]+(?=,|$)"
+      }
+    },
+    "HasRequiredBodyFields": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "BodyFieldList",
+        "pattern": "(?:^|,)[A-Za-z0-9]+:[A-Za-z]+(?=,|$)"
+      }
+    },
+    "HasOptionalFields": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FieldList",
+        "pattern": "\\?(?=,|$)"
+      }
+    },
+    "HasOptionalGuids": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "FieldList",
+        "pattern": ":Guid\\?(?=,|$)"
+      }
     },
     "TestClient": {
       "type": "generated",
@@ -1090,11 +1370,11 @@
             "replacement": "\u001e"
           },
           {
-            "regex": "(?i)(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)(?=(?:\u001e[^\u001f]*)?\u001f(?:.*/)?(\\{(\\1)(?:[:?][^{}/]*)?\\}))",
+            "regex": "(?i)(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)\\??(?=(?:\u001e[^\u001f]*)?\u001f(?:.*/)?(\\{(\\1)(?:[:?][^{}/]*)?\\}))",
             "replacement": "R|$1|$2|$3|$4"
           },
           {
-            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+)(?=\u001e|\u001f)",
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):([A-Za-z]+\\??)(?=\u001e|\u001f)",
             "replacement": "B|$1|$2||"
           },
           {
@@ -1995,6 +2275,14 @@
     "ReadsRouteFields": {
       "type": "computed",
       "value": "(FieldsIsList && HasRouteFields && !EndpointIsNone)"
+    },
+    "HasFieldRules": {
+      "type": "computed",
+      "value": "(HasRequiredFields || HasOptionalGuids)"
+    },
+    "RejectsMissingFields": {
+      "type": "computed",
+      "value": "(!FieldsIsList || (ReadsRouteFields && HasRequiredBodyFields) || (!ReadsRouteFields && HasRequiredFields))"
     }
   },
   "sources": [

@@ -1623,7 +1623,7 @@ public sealed class TemplatePackageTests
         // Never list: dotnet new would read '--result list' as its own list command.
         symbols.GetProperty("Result").GetProperty("choices").EnumerateArray()
             .Select(choice => choice.GetProperty("choice").GetString())
-            .ShouldBe(["single", "many", "filtered", "summary", "computed", "computed-many"]);
+            .ShouldBe(["single", "many", "filtered", "page", "summary", "computed", "computed-many"]);
         symbols.GetProperty("Result").GetProperty("defaultValue").GetString().ShouldBe("single");
         var modifiers = config.GetProperty("sources")[0].GetProperty("modifiers");
         modifiers[1].GetProperty("condition").GetString().ShouldBe("(!ResultTakesFilters)");
@@ -1758,7 +1758,9 @@ public sealed class TemplatePackageTests
         foreach (var token in new[] { "ParameterDeclarations", "ParameterValues", "ParameterNulls", "ParameterRules", "ParameterMissingAssertions" })
             symbols.GetProperty(token).GetProperty("replaces").GetString().ShouldBe(token);
         slice.ShouldContain($"public sealed record {name}{kind}(ParameterDeclarations) : I{kind}<");
-        slice.ShouldContain($"    public {name}Validator()\n    {{\n        ParameterRules\n    }}\n");
+        slice.ShouldContain(template == "hardslice-command"
+            ? $"    public {name}Validator()\n    {{\n        ParameterRules\n    }}\n"
+            : $"    public {name}Validator()\n    {{\n#if (HasFilterRules)\n        ParameterRules\n#endif\n");
         unitTests.ShouldContain($"_validator.TestValidate(new {name}{kind}(ParameterValues))");
         unitTests.ShouldContain($"var result = _validator.TestValidate(new {name}{kind}(ParameterNulls));\n\n        ParameterMissingAssertions\n");
     }
@@ -1860,7 +1862,8 @@ public sealed class TemplatePackageTests
         foreach (var refusal in new[] { "refuseEveryWithOptions", "refuseDailyTimeWithOptions" })
             actions.Single(action => action.GetProperty("id").GetString() == refusal).GetProperty("manualInstructions")[0].GetProperty("text").GetString()!
                 .ShouldContain("while --parameters id, a list of parameters or --endpoint http asks for the opposite");
-        slice.ShouldContain("#elif (FieldsIsList)\n// The fields of the use case, each nullable: the validator refuses a command without one of them, naming it.\n");
+        slice.ShouldContain("#elif (FieldsIsList)\n#if (HasOptionalFields && HasRequiredFields)\n");
+        slice.ShouldContain("#else\n// The fields of the use case, each nullable: the validator refuses a command without one of them, naming it.\n#endif\n");
         Regex.Matches(slice, @"public sealed record CommandNameCommand\(ParameterDeclarations\)").Count.ShouldBe(5);
         tests.ShouldContain("#if (FieldsIsList)\n        var command = new CommandNameCommand(ParameterValues);\n#else\n        var command = new CommandNameCommand(Guid.NewGuid());\n#endif");
         tests.ShouldContain("PostAsJsonAsync(Route, new CommandNameCommand(ParameterNulls), TestContext.Current.CancellationToken)");
@@ -2008,8 +2011,8 @@ public sealed class TemplatePackageTests
         if (unknown is not null)
             Evaluated(symbols, "UnknownRouteParameter", inputs).ShouldBe(unknown);
         symbols.GetProperty("FilterProbe").GetProperty("parameters").GetProperty("symbols").EnumerateArray()
-            .Select(part => part.GetProperty("value").GetString()).ShouldBe(["ParametersList", "\u001f", "SliceRoute"]);
-        symbols.GetProperty("FiltersAreGenerated").GetProperty("value").GetString().ShouldBe("(ResultTakesFilters && ParametersIsWellFormed)");
+            .Select(part => part.GetProperty("value").GetString()).ShouldBe(["FilterSpec", "\u001f", "SliceRoute"]);
+        symbols.GetProperty("FiltersAreGenerated").GetProperty("value").GetString().ShouldBe("(ResultTakesFilters && FilterSpecIsWellFormed)");
         symbols.GetProperty("HasRouteFilters").GetProperty("value").GetString().ShouldBe("(HasBindingRouteFilters || HasConstrainedRouteFilters || HasStringRouteFilters)");
         symbols.GetProperty("RouteNamesNoFilter").GetProperty("value").GetString().ShouldBe("(FiltersAreGenerated && RouteNamesUnknownParameter)");
         symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("!RouteNamesNoFilter");
@@ -2073,10 +2076,170 @@ public sealed class TemplatePackageTests
         tests.ShouldContain("#if (HasBindingRouteFilters)\n");
         tests.ShouldContain("    [Theory]\n    BindingRouteFilterCases\n    public async Task Rejects_a_filter_that_its_binding_cannot_read_before_its_handler(string filter, string value)");
         tests.ShouldContain("        var response = await app.CreateClient().GetAsync(RouteWith(filter, value) + QueryString, TestContext.Current.CancellationToken);");
-        tests.ShouldContain("#if (HasQueryStringFilters)\n\n    [Fact]\n    public async Task Rejects_a_request_without_its_filters_with_a_validation_problem_before_its_handler()");
+        tests.ShouldContain("#if (HasRequiredQueryStringFilters)\n\n    [Fact]\n    public async Task Rejects_a_request_without_its_filters_with_a_validation_problem_before_its_handler()");
         tests.ShouldNotContain("Filter" + "Name");
         slice.ShouldContain("#elif (ResultIsFiltered)\n// Reads the AggregateName that its filters select. Add the other filters of the use case, each with its rule.\nFilterComments\n");
         slice.ShouldContain("#if (HasRouteFilters && HasQueryStringFilters)\n    // [AsParameters] binds route-filter-bindings of the route,\n");
+    }
+
+    // PB-155: a type followed by ? is an optional field: nullable as any other, without rule of presence, out of the missing fields
+    // of the unit test and of the 400, and a unit test sends the command without it. An optional Guid refuses Guid.Empty when it is
+    // given. A field of the route is never missing: its ? is ignored. Brenier 32.
+    [Fact]
+    public void Command_item_template_writes_an_optional_field_without_rule_of_presence()
+    {
+        var root = CommandTemplateRoot(FindRepositoryRoot());
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        var symbols = template.RootElement.GetProperty("symbols");
+        var inputs = new Dictionary<string, string> { ["Parameters"] = "Name:string,Address:string?,CustomerId:Guid?,Count:int", ["SliceRoute"] = "settings" };
+
+        Evaluated(symbols, "ParameterTypesAreKnown", inputs).ShouldBe("true");
+        Evaluated(symbols, "ParameterDeclarations", inputs).ShouldBe("string? Name, string? Address, Guid? CustomerId, int? Count");
+        Evaluated(symbols, "ParameterValues", inputs).ShouldBe("\"value\", \"value\", Guid.NewGuid(), 1");
+        Evaluated(symbols, "ParameterRules", inputs).ShouldBe(string.Join("\n        ",
+            "RuleFor(command => command.Name).NotEmpty();",
+            "RuleFor(command => command.CustomerId).NotEqual(Guid.Empty).When(command => command.CustomerId is not null, ApplyConditionTo.CurrentValidator);",
+            "RuleFor(command => command.Count).NotNull();"));
+        Evaluated(symbols, "ParameterMissingAssertions", inputs).ShouldBe(
+            "result.ShouldHaveValidationErrorFor(command => command.Name);\n        result.ShouldHaveValidationErrorFor(command => command.Count);");
+        Evaluated(symbols, "ParameterKeys", inputs).ShouldBe("\"name\", \"count\"");
+        Evaluated(symbols, "ParameterPropertyNames", inputs).ShouldBe("\"Name\", \"Count\"");
+        Evaluated(symbols, "ParameterValuesWithoutOptional", inputs).ShouldBe("\"value\", null, null, 1");
+        Evaluated(symbols, "ParameterValuesWithEmptyGuids", inputs).ShouldBe("\"value\", \"value\", Guid.Empty, 1");
+        Evaluated(symbols, "OptionalGuidNames", inputs).ShouldBe("\"CustomerId\"");
+        Evaluated(symbols, "FirstOptionalFieldName", inputs).ShouldBe("Address");
+        foreach (var symbol in new[] { "HasRequiredFields", "HasRequiredBodyFields", "HasOptionalFields", "HasOptionalGuids" })
+            Evaluated(symbols, symbol, inputs).ShouldBe("true");
+        var routed = new Dictionary<string, string> { ["Parameters"] = "Key:string?,Address:string?", ["SliceRoute"] = "templates/{key}" };
+        Evaluated(symbols, "FieldList", routed).ShouldBe("Key:string,Address:string?");
+        Evaluated(symbols, "ParameterRules", routed).ShouldBe("RuleFor(command => command.Key).NotEmpty();");
+        Evaluated(symbols, "HasRequiredBodyFields", routed).ShouldBe("false");
+        Evaluated(symbols, "ParameterTypesAreKnown", new Dictionary<string, string> { ["Parameters"] = "Address:string??" }).ShouldBe("false");
+        symbols.GetProperty("RejectsMissingFields").GetProperty("value").GetString()
+            .ShouldBe("(!FieldsIsList || (ReadsRouteFields && HasRequiredBodyFields) || (!ReadsRouteFields && HasRequiredFields))");
+        foreach (var (symbol, token) in new[]
+        {
+            ("ParameterValuesWithoutOptional", "ParameterValuesWithoutOptional"), ("ParameterValuesWithEmptyGuids", "ParameterValuesWithEmptyGuids"),
+            ("OptionalGuidNames", "OptionalGuidNames"), ("FirstOptionalFieldName", "FirstOptionalFieldName"),
+        })
+            symbols.GetProperty(symbol).GetProperty("replaces").GetString().ShouldBe(token);
+        var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "CommandName", "CommandName.cs"));
+        slice.ShouldContain("    // .When(command => command.FirstOptionalFieldName is not null, ApplyConditionTo.CurrentValidator).\n");
+        var unitTests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Features", "ModuleName", "CommandName", "CommandNameValidatorTests.cs"));
+        unitTests.ShouldContain("#if (!FieldsIsList || HasRequiredFields)\n\n    [Fact]\n    public void Names_every_missing_field()");
+        unitTests.ShouldContain("    public void Accepts_a_command_without_its_optional_fields()\n    {\n        _validator.TestValidate(new CommandNameCommand(ParameterValuesWithoutOptional))");
+        unitTests.ShouldContain("        var result = _validator.TestValidate(new CommandNameCommand(ParameterValuesWithEmptyGuids));\n\n        result.Errors.Select(error => error.PropertyName).ShouldBe([OptionalGuidNames]);");
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "CommandName", "CommandNameTests.cs"));
+        tests.ShouldContain("#if (!ParametersIsNone && RejectsMissingFields)\nusing Microsoft.AspNetCore.Http;");
+        tests.ShouldContain("#elif (!RejectsMissingFields)\n\n    // Every field of the body is optional, so the request without them is valid");
+        tests.ShouldContain("#if (RejectsMissingFields)\n\n    [Fact]\n    public async Task Rejects_an_invalid_command_before_its_handler()");
+    }
+
+    // PB-155: an optional filter of the query string, followed by ?, has no rule of presence, leaves the test of the 400, which runs only
+    // with a required filter of the query string, and the handler applies it only when it is given. A filter of the route keeps its
+    // rule. Brenier 40 and 67.
+    [Fact]
+    public void Query_item_template_writes_an_optional_filter_without_rule_of_presence()
+    {
+        var root = QueryTemplateRoot(FindRepositoryRoot());
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        var symbols = template.RootElement.GetProperty("symbols");
+        var inputs = new Dictionary<string, string>
+        {
+            ["Parameters"] = "Date:DateOnly?,From:DateOnly,Status:string?,CustomerId:Guid?", ["SliceRoute"] = "days/{date}", ["Result"] = "filtered",
+        };
+
+        Evaluated(symbols, "FilterKinds", inputs).ShouldBe("BQOO");
+        Evaluated(symbols, "ParameterDeclarations", inputs).ShouldBe("DateOnly? Date, DateOnly? From, string? Status, Guid? CustomerId");
+        Evaluated(symbols, "ParameterRules", inputs).ShouldBe(string.Join("\n        ",
+            "RuleFor(query => query.Date).NotNull();",
+            "RuleFor(query => query.From).NotNull();",
+            "RuleFor(query => query.CustomerId).NotEqual(Guid.Empty).When(query => query.CustomerId is not null, ApplyConditionTo.CurrentValidator);"));
+        Evaluated(symbols, "ParameterMissingAssertions", inputs).ShouldBe(
+            "result.ShouldHaveValidationErrorFor(query => query.Date);\n        result.ShouldHaveValidationErrorFor(query => query.From);");
+        Evaluated(symbols, "ParameterKeys", inputs).ShouldBe("\"from\"");
+        Evaluated(symbols, "QueryStringExample", inputs).ShouldBe("from=2026-11-04&status=value&customerId=0f8fad5b-d9cb-469f-a165-70867728950e");
+        Evaluated(symbols, "ValuesWithoutOptionalFilters", inputs).ShouldBe("new DateOnly(2026, 11, 4), new DateOnly(2026, 11, 4), null, null");
+        Evaluated(symbols, "ValuesWithEmptyGuids", inputs).ShouldBe("new DateOnly(2026, 11, 4), new DateOnly(2026, 11, 4), \"value\", Guid.Empty");
+        Evaluated(symbols, "OptionalGuidNames", inputs).ShouldBe("\"CustomerId\"");
+        Evaluated(symbols, "FirstFilterName", inputs).ShouldBe("Date");
+        Evaluated(symbols, "FirstOptionalFilterName", inputs).ShouldBe("Status");
+        Evaluated(symbols, "FilterComments", inputs).Split('\n')[2]
+            .ShouldBe("// Status, from the query string: optional, so that a request may leave it out, and read only when it is given.");
+        Evaluated(symbols, "KindsHoldRequiredQueryString", new Dictionary<string, string> { ["Parameters"] = "Status:string?", ["SliceRoute"] = "emails" }).ShouldBe("false");
+        Evaluated(symbols, "ParameterTypesAreKnown", inputs).ShouldBe("true");
+        symbols.GetProperty("HasRequiredQueryStringFilters").GetProperty("value").GetString().ShouldBe("(FiltersAreGenerated && KindsHoldRequiredQueryString)");
+        symbols.GetProperty("ParameterTypeIsUnknown").GetProperty("value").GetString().ShouldBe("(FiltersAreGenerated && ParametersIsGiven && !ParameterTypesAreKnown)");
+        var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "QueryName", "QueryName.cs"));
+        slice.ShouldContain(".Where(aggregate => query.FirstOptionalFilterName == null || aggregate.FirstOptionalFilterName == query.FirstOptionalFilterName)");
+        var unitTests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Features", "ModuleName", "QueryName", "QueryNameValidatorTests.cs"));
+        unitTests.ShouldContain("#if (HasRequiredFilters)\n\n    [Fact]\n    public void Names_every_missing_filter()");
+        unitTests.ShouldContain("        _validator.TestValidate(new QueryNameQuery(ValuesWithoutOptionalFilters))\n            .ShouldNotHaveAnyValidationErrors();");
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "QueryName", "QueryNameTests.cs"));
+        tests.ShouldContain("#if (HasRequiredQueryStringFilters || HasStringRouteFilters)\nusing Microsoft.AspNetCore.Http;");
+    }
+
+    // PB-155: --result page reads one page of the aggregates that its filters select, if any, with their total: Page, an optional int of
+    // the query string, follows the filters of --parameters, which cannot name it, the size of a page is a constant of the handler, the
+    // order ends with the identifier, and its tests read the first page, the next one and the one past the end on a database of
+    // their own, without the optional filters. --aggregate is required with it. Brenier 40.
+    [Fact]
+    public void Query_item_template_reads_a_page_of_the_selected_aggregates_with_their_total()
+    {
+        var root = QueryTemplateRoot(FindRepositoryRoot());
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".template.config", "template.json")));
+        var symbols = template.RootElement.GetProperty("symbols");
+        var actions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
+        var inputs = new Dictionary<string, string>
+        {
+            ["Parameters"] = "Status:string?,From:DateOnly", ["SliceRoute"] = "emails", ["Result"] = "page", ["name"] = "ListOutgoingEmails",
+        };
+
+        Evaluated(symbols, "FilterSpec", inputs).ShouldBe("Status:string?,From:DateOnly,Page:int?");
+        Evaluated(symbols, "ParameterDeclarations", inputs).ShouldBe("string? Status, DateOnly? From, int? Page");
+        Evaluated(symbols, "ParameterDeclarations", new Dictionary<string, string> { ["Parameters"] = "", ["Result"] = "page" }).ShouldBe("int? Page");
+        Evaluated(symbols, "FilterSpecIsWellFormed", new Dictionary<string, string> { ["Parameters"] = "", ["Result"] = "page" }).ShouldBe("true");
+        Evaluated(symbols, "ParameterRules", inputs).ShouldBe("RuleFor(query => query.From).NotNull();");
+        Evaluated(symbols, "PageQueryString", inputs).ShouldBe("from=2026-11-04&page");
+        Evaluated(symbols, "RequiredQueryString", inputs).ShouldBe("from=2026-11-04");
+        Evaluated(symbols, "PageQueryString", new Dictionary<string, string> { ["Parameters"] = "", ["Result"] = "page" }).ShouldBe("page");
+        Evaluated(symbols, "FilterComments", inputs).Split('\n')[^1]
+            .ShouldBe("// Page, from the query string: the number of the page from 1, optional, the first by default.");
+        Evaluated(symbols, "KindsHoldOptionalBeforeLast", inputs).ShouldBe("true");
+        Evaluated(symbols, "ResultPage", inputs).ShouldBe("OutgoingEmailsPage");
+        Evaluated(symbols, "ParametersNamePage", new Dictionary<string, string> { ["Parameters"] = "page:int" }).ShouldBe("true");
+        foreach (var (symbol, value) in new[]
+        {
+            ("ResultIsPage", "(Result == \"page\")"),
+            ("PageNamedByParameters", "(ResultIsPage && ParametersNamePage)"),
+            ("HasOptionalParameters", "(FiltersAreGenerated && ((ResultIsPage && KindsHoldOptionalBeforeLast) || (!ResultIsPage && KindsHoldOptional)))"),
+        })
+            symbols.GetProperty(symbol).GetProperty("value").GetString().ShouldBe(value);
+        symbols.GetProperty("Accepted").GetProperty("value").GetString()!.ShouldContain("!PageNamedByParameters");
+        symbols.GetProperty("AggregateIsMissing").GetProperty("value").GetString().ShouldBe("(!ResultIsComputed && !AggregateIsGiven)");
+        symbols.GetProperty("ResultPage").GetProperty("replaces").GetString().ShouldBe("ResultPageName");
+        symbols.GetProperty("PageQueryString").GetProperty("replaces").GetString().ShouldBe("page-query-string");
+        var refusal = actions.Single(action => action.GetProperty("id").GetString() == "refusePageParameter");
+        refusal.GetProperty("condition").GetString().ShouldBe("(PageNamedByParameters)");
+        refusal.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!.ShouldStartWith("error: --result page adds the filter Page");
+        actions.Single(action => action.GetProperty("id").GetString() == "registerSlice").GetProperty("manualInstructions").EnumerateArray()
+            .Single(instruction => instruction.GetProperty("condition").GetString() == "(ResultIsPage)").GetProperty("text").GetString()!
+            .ShouldContain("            .AddScoped<IRequestHandler<QueryNameQuery, ResultPageName>, QueryNameHandler>()\n            .AddScoped<IValidator<QueryNameQuery>, QueryNameValidator>()\n");
+
+        var slice = File.ReadAllText(Path.Combine(root, "src", "MyApp", "Features", "ModuleName", "QueryName", "QueryName.cs"));
+        slice.ShouldContain("public sealed record ResultPageName(IReadOnlyList<ResultDtoName> Items, int Total, int Page, int PageSize);");
+        slice.ShouldContain("    internal const int PageSize = 20;");
+        slice.ShouldContain("        var total = await selected.CountAsync(cancellationToken);\n        var items = await selected\n            .OrderBy(aggregate => aggregate.Id)\n"
+            + "            .Skip((page - 1) * PageSize)\n            .Take(PageSize)\n");
+        slice.ShouldContain("RuleFor(query => query.Page).InclusiveBetween(1, int.MaxValue / QueryNameHandler.PageSize).When(query => query.Page is not null, ApplyConditionTo.CurrentValidator);");
+        var tests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ModuleName", "QueryName", "QueryNameTests.cs"));
+        tests.ShouldContain("        $\"{Route}?page-query-string={page}\";");
+        tests.ShouldContain("    public async Task Reads_the_selected_aggregates_page_by_page_with_their_total()\n    {\n        await using var isolated = await database.CreateIsolatedAsync();");
+        tests.ShouldContain("        beyond.Items.ShouldBeEmpty();");
+        tests.ShouldContain("    public async Task Reads_the_first_page_when_the_request_gives_none()");
+        tests.ShouldContain("#if (ResultIsSummary || ResultIsPage)\n    // Stores, outside the application, the AggregateName that the query reads in the database <isolated>");
+        var unitTests = File.ReadAllText(Path.Combine(root, "tests", "MyApp.Tests", "Features", "ModuleName", "QueryName", "QueryNameValidatorTests.cs"));
+        unitTests.ShouldContain("    public void Refuses_a_page_out_of_range(int page)");
     }
 
     // The value of the generated symbol <symbol> of a template.json for the values <inputs> of its parameters, as the template engine
@@ -2115,8 +2278,8 @@ public sealed class TemplatePackageTests
         var slice = File.ReadAllText(
             Path.Combine(QueryTemplateRoot(FindRepositoryRoot()), "src", "MyApp", "Features", "ModuleName", "QueryName", "QueryName.cs"));
 
-        Regex.Matches(slice, @"db\.Set<AggregateName>\(\)\s+\.AsNoTracking\(\)").Count.ShouldBe(4);
-        Regex.Matches(slice, @"\.Select\(aggregate => new ResultDtoName\(").Count.ShouldBe(3);
+        Regex.Matches(slice, @"db\.Set<AggregateName>\(\)\s+\.AsNoTracking\(\)").Count.ShouldBe(5);
+        Regex.Matches(slice, @"\.Select\(aggregate => new ResultDtoName\(").Count.ShouldBe(4);
         Regex.Matches(slice, @"\.Select\(group => new ResultDtoName\(group\.Count\(\)\)\)").Count.ShouldBe(1);
         slice.ShouldNotContain("AsTracking()");
         slice.ShouldNotContain("SaveChanges");
@@ -2131,7 +2294,7 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(23);
+        refusals.Length.ShouldBe(24);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
@@ -2156,7 +2319,7 @@ public sealed class TemplatePackageTests
         foreach (var (symbol, value) in new[]
         {
             ("ResultIsSummary", "(Result == \"summary\")"),
-            ("ResultTakesFilters", "(ResultIsFiltered || ResultIsSummary || ReadsByKey || (ResultIsComputed && ParametersIsGiven))"),
+            ("ResultTakesFilters", "(ResultIsFiltered || ResultIsPage || ResultIsSummary || ReadsByKey || (ResultIsComputed && ParametersIsGiven))"),
             ("SummaryWithoutParameters", "(ResultIsSummary && !ParametersIsGiven)"),
             ("ParametersIsUnused", "(!ResultTakesFilters && ParametersIsGiven)"),
             ("ParametersIsMalformed", "(ResultTakesFilters && ParametersIsGiven && !ParametersIsWellFormed)"),
@@ -2213,7 +2376,7 @@ public sealed class TemplatePackageTests
             ("ResultIsComputed", "(Result == \"computed\" || Result == \"computed-many\")"),
             ("AggregateIsMissing", "(!ResultIsComputed && !AggregateIsGiven)"),
             ("AggregateIsUnused", "(ResultIsComputed && AggregateIsGiven)"),
-            ("EndpointTakesQuery", "(ResultIsFiltered || (ResultIsComputed && ResultTakesFilters))"),
+            ("EndpointTakesQuery", "(ResultIsFiltered || ResultIsPage || (ResultIsComputed && ResultTakesFilters))"),
             ("ComputedWithoutFilters", "(ResultIsComputed && !ResultTakesFilters)"),
         })
             symbols.GetProperty(symbol).GetProperty("value").GetString().ShouldBe(value);
@@ -2252,7 +2415,7 @@ public sealed class TemplatePackageTests
             + "#else\n    public async Task Computes_its_dto_from_its_filters()\n#endif\n");
         tests.ShouldContain("#elif (ResultIsComputed)\n    [Fact]\n#if (ResultIsComputedMany)\n    public async Task Computes_its_dtos()\n"
             + "#else\n    public async Task Computes_its_dto()\n#endif\n");
-        tests.ShouldContain("#if (!ResultIsComputed)\n\n#if (ResultIsSummary)\n    // Stores, outside the application,");
+        tests.ShouldContain("#if (!ResultIsComputed)\n\n#if (ResultIsSummary || ResultIsPage)\n    // Stores, outside the application,");
     }
 
     // PB-122: --result computed-many computes the list of the DTOs from the services of the module and the domain, without stored

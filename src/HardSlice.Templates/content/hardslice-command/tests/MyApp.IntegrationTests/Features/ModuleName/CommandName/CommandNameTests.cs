@@ -4,7 +4,7 @@ using System.Globalization;
 #endif
 using MyApp.Features.ModuleName.CommandName;
 #elif (EndpointIsNone)
-#if (!ParametersIsNone)
+#if (!ParametersIsNone && RejectsMissingFields)
 using FluentValidation;
 #endif
 using Microsoft.Extensions.DependencyInjection;
@@ -16,7 +16,7 @@ using System.Globalization;
 #endif
 using System.Net;
 using System.Net.Http.Json;
-#if (!ParametersIsNone && (!ReadsRouteFields || HasBodyFields))
+#if (!ParametersIsNone && RejectsMissingFields)
 using Microsoft.AspNetCore.Http;
 #endif
 using MyApp.Features.ModuleName;
@@ -185,6 +185,7 @@ public sealed class CommandNameTests(PostgresDatabase database)
 
         Assert.Fail("TODO(hardslice): assert the business outcome of CommandName, such as the state stored in PostgreSQL, read with database.CreateDbContext().");
     }
+#if (RejectsMissingFields)
 
     [Fact]
     public async Task Rejects_an_invalid_command_before_its_handler()
@@ -205,6 +206,10 @@ public sealed class CommandNameTests(PostgresDatabase database)
         exception.Errors.Select(error => error.PropertyName).ShouldBe(["Id"]);
 #endif
     }
+#else
+
+    // Every field is optional, so no command is refused for a missing field: the unit tests of CommandNameValidator test its rules.
+#endif
 #endif
 #else
 #if (RouteHasParameters && !ReadsRouteFields)
@@ -306,11 +311,19 @@ public sealed class CommandNameTests(PostgresDatabase database)
 #if (ReadsRouteFields && !HasBodyFields)
 
     // Every field comes from the route, so the request has no body to refuse: the unit tests of CommandNameValidator test its rules.
+#elif (!RejectsMissingFields)
+
+    // Every field of the body is optional, so the request without them is valid: the unit tests of CommandNameValidator test its rules.
 #else
 
-#if (ReadsRouteFields)
+#if (ReadsRouteFields && HasOptionalFields)
+    // The fields of the route hold valid values, so the 400 names the required fields of the body alone: the unit tests of
+    // CommandNameValidator test the rules of the others.
+#elif (ReadsRouteFields)
     // The fields of the route hold valid values, so the 400 names the fields of the body alone: the unit tests of CommandNameValidator
     // test the rules of the others.
+#elif (HasOptionalFields)
+    // The request leaves out every field: the 400 names the required ones alone, since an optional field may be left out.
 #endif
     [Fact]
     public async Task Rejects_an_invalid_command_with_a_validation_problem_before_its_handler()
