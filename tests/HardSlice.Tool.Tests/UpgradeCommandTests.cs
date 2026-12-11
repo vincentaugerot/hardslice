@@ -740,6 +740,134 @@ public sealed class UpgradeCommandTests : IDisposable
         Read(".hardslice/generation/AGENTS.md").ShouldBe(_generator.Files["AGENTS.md"]);
     }
 
+    private const string SnapshotPath = "src/Demo/Shared/Persistence/Migrations/AppDbContextModelSnapshot.cs";
+    private const string Migrations = "src/Demo/Shared/Persistence/Migrations/";
+
+    private static readonly string CheckSnapshotLine =
+        "Check it with 'dotnet tool restore', then 'dotnet ef migrations has-pending-model-changes --project src/Demo', which finds no pending model change";
+
+    // PB-160, Brenier 21: the generation of 0.3.0-preview.4 without the sample held no snapshot, and the upgrade to the outbox left
+    // the snapshot of the application with a diff that removed every table of it. The template had no entity before its first
+    // migration that the solution lacks, AddOutbox: the snapshot gains OutboxMessage beside the entities of the application.
+    [Fact]
+    public void The_snapshot_of_EF_Core_gains_the_entities_of_the_migration_that_the_template_adds_without_a_recorded_snapshot()
+    {
+        RecordThreeWayCase();
+        _solution.Write("src/Demo/Demo.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />\n");
+        _solution.Write(Migrations + "20261210090000_AddVehicles.Designer.cs", SnapshotTexts.Designer("20261210090000_AddVehicles", SnapshotTexts.Vehicle));
+        _solution.Write(SnapshotPath, SnapshotTexts.Snapshot(SnapshotTexts.Vehicle));
+        Commit();
+        _generator.Files["src/Demo/Demo.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />\n";
+        _generator.Files[Migrations + "20261208161054_AddOutbox.Designer.cs"] = SnapshotTexts.Designer("20261208161054_AddOutbox", SnapshotTexts.Outbox);
+        _generator.Files[Migrations + "20261208161054_AddOutbox.cs"] = "// AddOutbox\n";
+        _generator.Files[SnapshotPath] = SnapshotTexts.Snapshot(SnapshotTexts.Outbox);
+
+        var (exitCode, output, error) = Upgrade();
+
+        error.ShouldBeEmpty();
+        exitCode.ShouldBe(0);
+        Read(SnapshotPath).ShouldBe(SnapshotTexts.Snapshot(SnapshotTexts.Vehicle, SnapshotTexts.Outbox));
+        var lines = Lines(output);
+        lines.ShouldContain("==> EF Core model snapshots merged with the template entity by entity, the entities of the application kept (1). Check each one with the command of dotnet ef below:");
+        lines.ShouldContain("    " + SnapshotPath);
+        lines.ShouldContain($"==> In {SnapshotPath}, the template {ToolVersion.Current} adds Demo.Shared.Persistence.OutboxMessage. {CheckSnapshotLine}.");
+        lines.ShouldNotContain(line => line.StartsWith("diff --git", StringComparison.Ordinal));
+        lines[^2].ShouldStartWith("==> Upgrade done: 1 HardSlice file rewritten, 4 files added, 1 updated, 3 merged, 0 removed, 0 conflicts to resolve, 0 files left to merge or to review.");
+        Read(UpgradeCommand.GenerationFolder + SnapshotPath).ShouldBe(SnapshotTexts.Snapshot(SnapshotTexts.Outbox));
+    }
+
+    // With the sample, the generation held a snapshot: git merge-file wrote OutboxMessage and the entity of the application, both
+    // added after Booking, as a conflict.
+    [Fact]
+    public void The_snapshot_of_EF_Core_merges_entity_by_entity_from_the_recorded_snapshot()
+    {
+        RecordThreeWayCase();
+        _solution.Write("src/Demo/Demo.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />\n");
+        Generated(SnapshotPath, SnapshotTexts.Snapshot(SnapshotTexts.Booking));
+        _solution.Write(SnapshotPath, SnapshotTexts.Snapshot(SnapshotTexts.Booking, SnapshotTexts.Vehicle));
+        Commit();
+        _generator.Files["src/Demo/Demo.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />\n";
+        _generator.Files[SnapshotPath] = SnapshotTexts.Snapshot(SnapshotTexts.Booking, SnapshotTexts.Outbox);
+
+        var (exitCode, output, error) = Upgrade();
+
+        error.ShouldBeEmpty();
+        exitCode.ShouldBe(0);
+        Read(SnapshotPath).ShouldBe(SnapshotTexts.Snapshot(SnapshotTexts.Booking, SnapshotTexts.Vehicle, SnapshotTexts.Outbox));
+        Lines(output).ShouldContain($"==> In {SnapshotPath}, the template {ToolVersion.Current} adds Demo.Shared.Persistence.OutboxMessage. {CheckSnapshotLine}.");
+    }
+
+    // Without any recorded generation, as before PB-095, the base is the model of the last migration of the template that the
+    // solution holds. The snapshot keeps the mark of UTF-8 and the line breaks of the solution.
+    [Fact]
+    public void Without_a_recorded_generation_the_snapshot_merges_from_the_model_of_the_migrations_of_the_template_that_the_solution_holds()
+    {
+        var concurrency = Migrations + "20261103115729_AddBookingConcurrencyToken.Designer.cs";
+        _solution.Write("src/Demo/Demo.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />\n");
+        _solution.Write(concurrency, SnapshotTexts.Designer("20261103115729_AddBookingConcurrencyToken", SnapshotTexts.Booking));
+        _solution.Write(SnapshotPath, "\uFEFF" + SnapshotTexts.Snapshot(SnapshotTexts.Booking, SnapshotTexts.Vehicle).Replace("\n", "\r\n", StringComparison.Ordinal));
+        Commit();
+        _generator.Files["src/Demo/Demo.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />\n";
+        _generator.Files[concurrency] = SnapshotTexts.Designer("20261103115729_AddBookingConcurrencyToken", SnapshotTexts.Booking);
+        _generator.Files[Migrations + "20261208161054_AddOutbox.Designer.cs"] = SnapshotTexts.Designer("20261208161054_AddOutbox", SnapshotTexts.Booking, SnapshotTexts.Outbox);
+        _generator.Files[SnapshotPath] = SnapshotTexts.Snapshot(SnapshotTexts.Booking, SnapshotTexts.Outbox);
+
+        var (_, output, error) = Upgrade();
+
+        error.ShouldBeEmpty();
+        System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(_solution.Root, SnapshotPath)))
+            .ShouldBe("\uFEFF" + SnapshotTexts.Snapshot(SnapshotTexts.Booking, SnapshotTexts.Vehicle, SnapshotTexts.Outbox).Replace("\n", "\r\n", StringComparison.Ordinal));
+        Lines(output).ShouldContain($"==> In {SnapshotPath}, the template {ToolVersion.Current} adds Demo.Shared.Persistence.OutboxMessage. {CheckSnapshotLine}.");
+        Listed(output, "Files of the application that differ from the template").ShouldNotContain(SnapshotPath);
+    }
+
+    // An entity that both changed: the snapshot is left as is, without markers of git nor a diff that removes the entities of the
+    // application, with the entities to bring from the recorded generation and the command that checks it.
+    [Fact]
+    public void A_snapshot_that_cannot_merge_is_left_as_is_with_the_entities_to_bring_and_the_command_that_checks_it()
+    {
+        var applicationOutbox = SnapshotTexts.Entity("Demo.Shared.Persistence.OutboxMessage", "outbox_messages", "Id", "ApplicationId");
+        var templateOutbox = SnapshotTexts.Entity("Demo.Shared.Persistence.OutboxMessage", "outbox_messages", "Id", "LeaseId", "TraceId");
+        RecordThreeWayCase();
+        _solution.Write("src/Demo/Demo.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />\n");
+        Generated(SnapshotPath, SnapshotTexts.Snapshot(SnapshotTexts.Outbox));
+        _solution.Write(SnapshotPath, SnapshotTexts.Snapshot(SnapshotTexts.Vehicle, applicationOutbox));
+        Commit();
+        _generator.Files["src/Demo/Demo.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />\n";
+        _generator.Files[SnapshotPath] = SnapshotTexts.Snapshot(templateOutbox);
+
+        var (exitCode, output, error) = Upgrade();
+
+        error.ShouldBeEmpty();
+        exitCode.ShouldBe(UpgradeCommand.MergeLeft);
+        Read(SnapshotPath).ShouldBe(SnapshotTexts.Snapshot(SnapshotTexts.Vehicle, applicationOutbox));
+        var lines = Lines(output);
+        lines.ShouldContain("==> EF Core model snapshots that the upgrade could not merge, left as is (1). Each one comes with what to bring into it and the command of dotnet ef that checks it:");
+        lines.ShouldContain(
+            $"==> {SnapshotPath} is left as is: the solution and the template both changed the entity Demo.Shared.Persistence.OutboxMessage. "
+            + $"Bring into it the blocks 'modelBuilder.Entity' of Demo.Shared.Persistence.OutboxMessage, from .hardslice/generation/{SnapshotPath}, the snapshot of the template {ToolVersion.Current}, "
+            + $"keeping the entities of the application. {CheckSnapshotLine} once the snapshot describes the model.");
+        lines.ShouldNotContain(line => line.StartsWith("diff --git", StringComparison.Ordinal) || line.StartsWith("<<<<<<<", StringComparison.Ordinal));
+        lines[^2].ShouldStartWith("==> Upgrade done: 1 HardSlice file rewritten, 2 files added, 1 updated, 2 merged, 0 removed, 0 conflicts to resolve, 1 file left to merge or to review. Merge the files listed above");
+        Read(UpgradeCommand.GenerationFolder + SnapshotPath).ShouldBe(SnapshotTexts.Snapshot(templateOutbox));
+    }
+
+    // The paths listed under the title that starts with the given text.
+    private static List<string> Listed(string output, string title)
+    {
+        List<string> paths = [];
+        var listing = false;
+        foreach (var line in Lines(output))
+        {
+            if (line.StartsWith("==> ", StringComparison.Ordinal))
+                listing = line.StartsWith("==> " + title, StringComparison.Ordinal);
+            else if (listing && line.StartsWith("    ", StringComparison.Ordinal))
+                paths.Add(line[4..]);
+        }
+
+        return paths;
+    }
+
     // dotnet new draws a new UserSecretsId at each generation: the project keeps the one of the solution, without a conflict on
     // its line, and so does its recorded generation.
     [Fact]

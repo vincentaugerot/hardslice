@@ -9,9 +9,10 @@ namespace HardSlice.Tool;
 // generated them the last time: one that the application did not change is updated, one that both changed is merged with git
 // merge-file, its conflicts written between git markers. A file without a recorded generation, as in a solution generated before
 // it was recorded, is never written over: it is listed with its diff, in the format of git, for a maintainer or the agent to
-// merge. A file that the template may have moved is listed with its diff against its new path. Last, the generation of the
-// template replaces .hardslice/generation/, the base of the next upgrade. Its last line is the dotnet new install that brings the
-// item templates of the machine to the same version (InstalledTemplates).
+// merge. The model snapshot of EF Core merges entity by entity instead (ModelSnapshotMerge). A file that the template may have
+// moved is listed with its diff against its new path. Last, the generation of the template replaces .hardslice/generation/, the
+// base of the next upgrade. Its last line is the dotnet new install that brings the item templates of the machine to the same
+// version (InstalledTemplates).
 internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator generator, TextWriter output, TextWriter error)
 {
     // The upgrade wrote what it could, and conflicts or files of the application are left to merge, or HardSlice files are no
@@ -121,6 +122,13 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
                 continue;
             }
 
+            // PB-160: the model snapshot of EF Core merges entity by entity, never as lines.
+            if (!owned && File.Exists(file) && ModelSnapshotMerge.IsSnapshot(path))
+            {
+                MergeSnapshot(solution, path, generatedFile, baseFile, plan);
+                continue;
+            }
+
             if (owned || !File.Exists(baseFile))
             {
                 // The files that the template owns, and a file of the application without a recorded generation: dotnet hardslice
@@ -224,6 +232,7 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
         WriteList(plan.Added, $"Files added from the template ({plan.Added.Count})");
         WriteList(plan.Updated, $"Files of the application updated from the template, unchanged by the application ({plan.Updated.Count})");
         WriteList(plan.Merged, $"Files of the application merged with the template, without conflict ({plan.Merged.Count}). Review each one with 'git diff'");
+        WriteSnapshots(plan, version);
         WriteList(plan.Removed, $"Files of the application removed, which the template no longer generates and the application did not change ({plan.Removed.Count})");
         WriteList([.. moved.Select(move => $"{move.Old} -> {move.New}")], $"Files of the solution that the template may have moved, left as is ({moved.Length}). Each one has the name of a file added from the template: merge what the application changed in it into the new file, then delete it. In the diffs below, '-' lines are in the file of the solution only, '+' lines in the new file of the template {version} only");
         foreach (var (old, path) in moved)
@@ -240,9 +249,9 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
                 ? $"==> The generation of the template is recorded in {GenerationFolder} ({generation.Length} files): the next upgrade merges the files of the application from it."
                 : $"==> {GenerationFolder} now holds the generation of the template {version}, the base of the next upgrade.");
 
-        var left = plan.ToMerge.Count + moved.Length + notGenerated.Length + plan.NoLongerGenerated.Count + plan.DeletedChanged.Count;
+        var left = plan.ToMerge.Count + moved.Length + notGenerated.Length + plan.NoLongerGenerated.Count + plan.DeletedChanged.Count + plan.SnapshotsLeft.Count;
         var summary = $"{Count(plan.Rewritten.Count, "HardSlice file")} rewritten, {Count(plan.Added.Count, "file")} added, {plan.Updated.Count} updated, "
-            + $"{plan.Merged.Count + plan.Settings.Count} merged, {plan.Removed.Count} removed, {Count(plan.Conflicts.Count, "conflict")} to resolve, {Count(left, "file")} left to merge or to review";
+            + $"{plan.Merged.Count + plan.Settings.Count + plan.Snapshots.Count} merged, {plan.Removed.Count} removed, {Count(plan.Conflicts.Count, "conflict")} to resolve, {Count(left, "file")} left to merge or to review";
         if (left + plan.Conflicts.Count == 0)
         {
             output.WriteLine($"==> Upgrade done: {summary}. Review the changes with 'git diff', then run 'dotnet hardslice check'.");
@@ -290,6 +299,8 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
         public List<string> NoLongerGenerated { get; } = [];
         public List<string> DeletedChanged { get; } = [];
         public List<string> ToMerge { get; } = [];
+        public List<(string Path, string Project, ModelSnapshotMerge.Result Result)> Snapshots { get; } = [];
+        public List<(string Path, string Project, ModelSnapshotMerge.Result Result)> SnapshotsLeft { get; } = [];
 
         public void Write(List<string>? list, string path, byte[] content)
         {
@@ -325,14 +336,121 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
             return false;
         }
 
-        var merged = Encoding.UTF8.GetString(File.ReadAllBytes(current));
+        plan.Write(result.ExitCode == 0 ? plan.Merged : plan.Conflicts, path, Restored(original, Encoding.UTF8.GetString(File.ReadAllBytes(current))));
+        return true;
+    }
+
+    // The merged text, with \n line breaks and without the mark of UTF-8, written with those of the original text of the solution.
+    private static byte[] Restored(string original, string merged)
+    {
         if (original.Contains("\r\n", StringComparison.Ordinal))
             merged = merged.Replace("\n", "\r\n", StringComparison.Ordinal);
         if (original.StartsWith('\uFEFF'))
             merged = '\uFEFF' + merged;
-        plan.Write(result.ExitCode == 0 ? plan.Merged : plan.Conflicts, path, encoding.GetBytes(merged));
-        return true;
+        return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(merged);
     }
+
+    // PB-160: the model snapshot of EF Core, which the template changed, merged with that of the solution entity by entity. Its
+    // base is the snapshot of the recorded generation or, when the generation holds none, as before 0.3.0-preview.5 without the
+    // sample, or when no generation is recorded, the target model of the last migration of the template that the solution holds
+    // (ModelSnapshotMerge.BaseFromMigrations). A snapshot that cannot merge is left as is, with what to bring and the command of
+    // dotnet ef that checks it, rather than a diff that would remove every entity of the application.
+    private static void MergeSnapshot(Solution solution, string path, string generatedFile, string baseFile, Plan plan)
+    {
+        var original = Text(Path.Combine(solution.Root, path));
+        var current = Normalized(original, null);
+        var template = Normalized(Text(generatedFile), null);
+        if (current == template)
+            return;
+
+        ModelSnapshotMerge.Snapshot? @base;
+        if (File.Exists(baseFile))
+        {
+            var recorded = Normalized(Text(baseFile), null);
+            if (recorded == template)
+                return;
+            if (current == recorded)
+            {
+                plan.Write(plan.Updated, path, File.ReadAllBytes(generatedFile));
+                return;
+            }
+
+            @base = ModelSnapshotMerge.Parse(recorded);
+        }
+        else
+        {
+            var folder = Path.GetDirectoryName(path)!;
+            var designers = Directory.EnumerateFiles(Path.GetDirectoryName(generatedFile)!, "*.Designer.cs")
+                .Select(Path.GetFileName)
+                .Where(name => MigrationDesigner.IsMatch(name!))
+                .Select(name => name!)
+                .ToArray();
+            @base = ModelSnapshotMerge.BaseFromMigrations(
+                designers,
+                name => File.Exists(Path.Combine(solution.Root, folder, name)),
+                name => Normalized(Text(Path.Combine(Path.GetDirectoryName(generatedFile)!, name)), null));
+        }
+
+        var result = ModelSnapshotMerge.Merge(current, @base, template);
+        var project = ProjectOf(solution.Root, path);
+        if (result.Text is null)
+            plan.SnapshotsLeft.Add((path, project, result));
+        else if (result.Text != current)
+        {
+            plan.Write(null, path, Restored(original, result.Text));
+            plan.Snapshots.Add((path, project, result));
+        }
+    }
+
+    // The .Designer.cs of a migration, named after its identifier: 20261208161054_AddOutbox.Designer.cs.
+    private static readonly Regex MigrationDesigner = new(@"^\d{14}_\w+\.Designer\.cs$", RegexOptions.CultureInvariant);
+
+    // The folder of the project of a file, relative to the root of the solution: the nearest that holds a .csproj.
+    private static string ProjectOf(string root, string path)
+    {
+        for (var folder = Path.GetDirectoryName(path); !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
+        {
+            var absolute = Path.Combine(root, folder);
+            if (Directory.Exists(absolute) && Directory.EnumerateFiles(absolute, "*.csproj").Any())
+                return folder.Replace('\\', '/');
+        }
+
+        return Path.GetDirectoryName(path)!.Replace('\\', '/');
+    }
+
+    // The snapshots merged entity by entity, then those left as is, each with the command of dotnet ef that checks it.
+    private void WriteSnapshots(Plan plan, string version)
+    {
+        WriteList([.. plan.Snapshots.Select(snapshot => snapshot.Path)],
+            $"EF Core model snapshots merged with the template entity by entity, the entities of the application kept ({plan.Snapshots.Count}). Check each one with the command of dotnet ef below");
+        foreach (var (path, project, result) in plan.Snapshots)
+        {
+            List<string> changes = [];
+            if (result.Added.Count > 0)
+                changes.Add($"adds {ModelSnapshotMerge.Join(result.Added)}");
+            if (result.Updated.Count > 0)
+                changes.Add($"updates {ModelSnapshotMerge.Join(result.Updated)}");
+            if (result.Removed.Count > 0)
+                changes.Add($"removes {ModelSnapshotMerge.Join(result.Removed)}");
+            var what = changes.Count == 0 ? "changes its lines around the entities" : ModelSnapshotMerge.Join(changes);
+            output.WriteLine($"==> In {path}, the template {version} {what}. {CheckSnapshot(project)}, which finds no pending model change.");
+        }
+
+        WriteList([.. plan.SnapshotsLeft.Select(snapshot => snapshot.Path)],
+            $"EF Core model snapshots that the upgrade could not merge, left as is ({plan.SnapshotsLeft.Count}). Each one comes with what to bring into it and the command of dotnet ef that checks it");
+        foreach (var (path, project, result) in plan.SnapshotsLeft)
+        {
+            var bring = result.ToBring.Count == 0
+                ? $"Merge into it what the template {version} changed"
+                : $"Bring into it the blocks 'modelBuilder.Entity' of {ModelSnapshotMerge.Join(result.ToBring)}";
+            output.WriteLine(
+                $"==> {path} is left as is: {result.Failure}. {bring}, from {GenerationFolder}{path}, the snapshot of the template {version}, "
+                + $"keeping the entities of the application. {CheckSnapshot(project)}, which finds no pending model change once the snapshot describes the model.");
+        }
+    }
+
+    private static string CheckSnapshot(string project) =>
+        $"Check it with 'dotnet tool restore', then 'dotnet ef migrations has-pending-model-changes --project {project}'";
 
     // The version of HardSlice.Analyzers that the solution references, that of the template that generated it, read before the
     // upgrade rewrites it: the label of the recorded generation in the conflict markers. Empty when it cannot be read.
