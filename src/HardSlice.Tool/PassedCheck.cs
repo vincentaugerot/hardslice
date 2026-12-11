@@ -7,14 +7,21 @@ namespace HardSlice.Tool;
 // The fingerprint of what it reads, in a git work tree only: the version of the tool, the build files of the folders above the
 // solution, the files that git sees at the root, in .config/, scripts/, .hardslice/ and every top-level folder that holds a project
 // of the .slnx, each by its path and its content, and the TODO(hardslice): markers, which the check also finds in the files that git
-// ignores. Its record, one small file per solution beside the counts of StopRetries, holds the fingerprint on which the check last
-// passed, and is removed as soon as it fails. Conservative: without git, with an unreadable file or any doubt, there is no fingerprint,
-// and the check runs.
+// ignores. Its record, one file per solution beside the counts of StopRetries, holds the fingerprint on which the full check last
+// passed, then each line that the fingerprint hashed, and is removed as soon as the full check fails. Conservative: without git, with
+// an unreadable file or any doubt, there is no fingerprint, and the check runs.
+// PB-150: those lines tell which files changed since the full check last passed, from which the end hook picks the integration tests
+// of a targeted check (ModuleScope). A targeted check never writes the record: only a full check that passed does.
 internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, string currentDirectory)
 {
     public const string NothingChanged = "HardSlice: nothing that the check reads changed since it last passed.";
 
-    private const string Header = "hardslice-passed-check 1";
+    // Version 2 since PB-150, whose record holds the lines of the fingerprint after it.
+    private const string Header = "hardslice-passed-check 2";
+
+    private const string FilePrefix = "file ";
+
+    private const string MarkerPrefix = "marker ";
 
     // The folders of HardSlice at the root of the solution: the tool manifest, the check scripts and the recorded generation.
     private static readonly string[] HardSliceFolders = [".config", "scripts", ".hardslice"];
@@ -30,9 +37,9 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
 
     private readonly Solution? _solution = Solution.Find(currentDirectory, TextWriter.Null);
 
-    // The fingerprint of what the full check reads now, or null when it cannot be told: outside git, git failing, a .slnx that is
-    // not valid XML, a project outside the solution, a folder where git lists a file (a submodule) or a file that cannot be read.
-    public string? Fingerprint()
+    // What the full check reads now, or null when it cannot be told: outside git, git failing, a .slnx that is not valid XML, a
+    // project outside the solution, a folder where git lists a file (a submodule) or a file that cannot be read.
+    public Snapshot? Read()
     {
         if (_solution is not { } solution)
             return null;
@@ -47,29 +54,60 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         }
     }
 
-    // Whether the check last passed on this fingerprint.
-    public bool PassedOn(string fingerprint)
+    // Whether the full check last passed on this fingerprint.
+    public bool PassedOn(string fingerprint) => Recorded() is [var recorded, ..] && recorded == fingerprint;
+
+    // The files, relative to the root of the solution, that were added, changed or deleted since the full check last passed, from
+    // the lines of both fingerprints. Null when no full check passed, or when what changed is not a file of the solution, such as
+    // the version of the tool or a build file above it: then only a full check can tell. The TODO(hardslice): markers are left
+    // out, since every mode of the check looks for them in the whole solution.
+    public IReadOnlyList<string>? ChangedSincePassed(Snapshot now)
+    {
+        if (Recorded() is not [_, .. var lines] || lines.Length == 0)
+            return null;
+
+        var before = lines.Where(line => !line.StartsWith(MarkerPrefix, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
+        var after = now.Lines.Where(line => !line.StartsWith(MarkerPrefix, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
+        var changed = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var line in before.Except(after).Concat(after.Except(before)))
+        {
+            if (FilePath(line) is not { } path)
+                return null;
+            changed.Add(path);
+        }
+
+        return [.. changed];
+    }
+
+    // 'file <path> <hash>', the path holding spaces perhaps, the hash or 'deleted' never.
+    private static string? FilePath(string line) =>
+        line.StartsWith(FilePrefix, StringComparison.Ordinal) && line.LastIndexOf(' ') is var end && end > FilePrefix.Length
+            ? line[FilePrefix.Length..end]
+            : null;
+
+    // The record: the fingerprint on which the full check last passed, then its lines; null when there is none or it cannot be read.
+    private string[]? Recorded()
     {
         if (RecordFile() is not { } file)
-            return false;
+            return null;
 
         try
         {
-            return File.Exists(file) && File.ReadAllText(file).Trim() == fingerprint;
+            return File.Exists(file) ? File.ReadAllText(file).ReplaceLineEndings("\n").TrimEnd('\n').Split('\n') : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return false;
+            return null;
         }
     }
 
-    // After a check that passed: records the fingerprint read after it, so that a file that the build writes in the scope does not
-    // run the next check again, but only when it is the one read before it. A file changed while the check ran, by the user or
-    // another agent, was perhaps not seen by the check: nothing is recorded, and the next end runs it again.
-    public void Passed(string? before)
+    // After a full check that passed: records the fingerprint read after it, so that a file that the build writes in the scope
+    // does not run the next check again, but only when it is the one read before it. A file changed while the check ran, by the
+    // user or another agent, was perhaps not seen by the check: nothing is recorded, and the next end runs it again.
+    public void Passed(Snapshot? before)
     {
-        var after = before is null ? null : Fingerprint();
-        if (after is null || after != before)
+        var after = before is null ? null : Read();
+        if (after is null || after.Fingerprint != before!.Fingerprint)
         {
             Forget();
             return;
@@ -78,7 +116,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         try
         {
             Directory.CreateDirectory(stateDirectory);
-            File.WriteAllText(RecordFile()!, after);
+            File.WriteAllText(RecordFile()!, string.Join("\n", [after.Fingerprint, .. after.Lines]) + "\n");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -108,7 +146,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
             ? Path.Combine(stateDirectory, $"passed-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(solution.Root)))[..16]}.txt")
             : null;
 
-    private string? Compute(Solution solution)
+    private Snapshot? Compute(Solution solution)
     {
         var inWorkTree = git.Capture("git", ["rev-parse", "--is-inside-work-tree"], solution.Root, GitTimeout);
         if (inWorkTree.ExitCode != 0 || inWorkTree.Output.Trim() != "true")
@@ -123,7 +161,12 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
             return null;
 
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        void Add(string line) => hash.AppendData(Encoding.UTF8.GetBytes(line + "\n"));
+        var lines = new List<string>();
+        void Add(string line)
+        {
+            hash.AppendData(Encoding.UTF8.GetBytes(line + "\n"));
+            lines.Add(line);
+        }
 
         Add(Header);
         Add($"tool {ToolVersion.Current}");
@@ -143,16 +186,17 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
             .Order(StringComparer.Ordinal);
         foreach (var path in paths)
         {
+            // A path on several lines would break the lines of the record.
             var file = Path.Combine(solution.Root, path);
-            if (Directory.Exists(file))
+            if (Directory.Exists(file) || path.Contains('\n') || path.Contains('\r'))
                 return null;
-            Add($"file {path} {(File.Exists(file) ? ContentHash(file) : "deleted")}");
+            Add($"{FilePrefix}{path} {(File.Exists(file) ? ContentHash(file) : "deleted")}");
         }
 
         foreach (var marker in TodoMarkers.Find(solution.Root))
-            Add($"marker {marker.Path}:{marker.Line}: {marker.Text}");
+            Add($"{MarkerPrefix}{marker.Path}:{marker.Line}: {marker.Text}");
 
-        return Convert.ToHexString(hash.GetHashAndReset());
+        return new Snapshot(Convert.ToHexString(hash.GetHashAndReset()), lines);
     }
 
     // The top-level folders that the check reads whole: those of HardSlice and every one that holds a project of the .slnx. Whole
@@ -186,4 +230,14 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         using var stream = File.OpenRead(file);
         return Convert.ToHexString(SHA256.HashData(stream));
     }
+}
+
+// The fingerprint of what the full check reads, and the lines it hashed: its version, each build file above the solution, each file
+// of its scope by its path and its content, each marker.
+internal sealed record Snapshot(string Fingerprint, IReadOnlyList<string> Lines)
+{
+    // The files of the scope that exist now, relative to the root of the solution.
+    public IEnumerable<string> Files =>
+        Lines.Where(line => line.StartsWith("file ", StringComparison.Ordinal) && !line.EndsWith(" deleted", StringComparison.Ordinal))
+            .Select(line => line[5..line.LastIndexOf(' ')]);
 }

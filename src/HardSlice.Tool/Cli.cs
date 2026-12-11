@@ -40,7 +40,9 @@ internal static class Cli
                           The hooks of an agent: reads the payload of the CLI on the standard input, refuses the edit
                           of a protected file, runs check --build after the edit of a .cs file and check before the
                           agent hands back, unless, in a git work tree, nothing that check reads changed since it last
-                          passed, and answers the way the CLI hands it to its agent.
+                          passed, and answers the way the CLI hands it to its agent. When only module folders changed
+                          since, that check runs only the integration tests of those modules, of the modules that read
+                          them and of no module: the full check runs before the commit and in CI.
                           hook claude PreToolUse|PostToolUse|Stop     Claude Code, .claude/settings.json: code 2,
                                                                       and code 0 at once under Copilot CLI.
                           hook codex PreToolUse|PostToolUse|Stop      Codex, .codex/hooks.json: code 2.

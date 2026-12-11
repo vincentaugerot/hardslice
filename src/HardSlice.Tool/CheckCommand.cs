@@ -10,6 +10,10 @@ internal enum CheckMode
 
     // The verification after an edit: the incremental build of the solution, errors only, no test.
     Build,
+
+    // PB-150, for the end hook alone: the full check, but for the integration tests, reduced to those of the modules of a
+    // ModuleScope and to those outside every module. Never the verdict on the work: the full check runs before the commit and in CI.
+    Targeted,
 }
 
 internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, TextWriter error)
@@ -37,8 +41,11 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
     // the agent for it once only.
     public bool StoppedOnProtectedFile { get; private set; }
 
-    public int Run(string currentDirectory, CheckMode mode)
+    public int Run(string currentDirectory, CheckMode mode, ModuleScope? scope = null)
     {
+        if (mode == CheckMode.Targeted && scope is null)
+            throw new ArgumentNullException(nameof(scope), "The targeted check runs the integration tests of a scope of modules.");
+
         var solution = Solution.Find(currentDirectory, error);
         if (solution is null || !AnalyzerVersion.References(solution, ToolVersion.Current, error))
         {
@@ -53,7 +60,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
             return RunBuild(solution);
 
         var installed = InstalledTemplates.Version(runner, solution.Root);
-        var exitCode = RunFull(solution);
+        var exitCode = RunFull(solution, mode == CheckMode.Targeted ? scope : null);
         TemplatesWarning(installed);
         return exitCode;
     }
@@ -70,7 +77,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
     // The suffixes of the test projects that the full check runs with --no-build, after the build of the .slnx.
     private static readonly string[] TestSuffixes = ["Tests", "ArchitectureTests", "IntegrationTests"];
 
-    private int RunFull(Solution solution)
+    private int RunFull(Solution solution, ModuleScope? scope)
     {
         var restore = RestoreState.Read(solution);
         return TestProjectsInSolution(solution)
@@ -79,10 +86,23 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
             ?? Step(solution, "Running unit tests", "test", "--project", solution.TestProject("Tests"), "--no-build")
             ?? Step(solution, "Running architecture tests", "test", "--project", solution.TestProject("ArchitectureTests"), "--no-build")
             ?? ContainerRuntime(solution)
-            ?? Step(solution, "Running integration tests", "test", "--project", solution.TestProject("IntegrationTests"), "--no-build")
+            ?? (scope is null
+                ? Step(solution, "Running integration tests", "test", "--project", solution.TestProject("IntegrationTests"), "--no-build")
+                : Step(solution, $"Running the integration tests of {Modules(scope.Tested)} and those outside every module",
+                    "test", "--project", solution.TestProject("IntegrationTests"), "--no-build",
+                    "--filter-query", scope.IntegrationTestsQuery(solution.Name), "--ignore-exit-code", NoTestRan))
             ?? Markers(solution)
-            ?? Passed("==> Check passed");
+            ?? Passed(scope is null
+                ? "==> Check passed"
+                : "==> Targeted check passed: the integration tests of the other modules did not run. Only the full check decides that the work is done.");
     }
+
+    // The exit code of Microsoft.Testing.Platform when no test ran, as a filter that matches none: a module without integration test.
+    private const string NoTestRan = "8";
+
+    // 'module Bookings' or 'modules Bookings, Rooms'.
+    public static string Modules(IReadOnlyList<string> modules) =>
+        $"{(modules.Count == 1 ? "module" : "modules")} {string.Join(", ", modules)}";
 
     // dotnet build --no-restore, after a restore only when a project has never been restored or a file its restore reads
     // changed since its last restore (RestoreState).

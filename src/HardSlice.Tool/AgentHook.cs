@@ -6,7 +6,8 @@ namespace HardSlice.Tool;
 // The hooks of the coding agents, one command per CLI and event: dotnet hardslice hook <cli> <event>, which reads the payload of
 // the CLI on its standard input (docs/agents/support.md). Each CLI hands the answer to its agent its own way (HookCli): before an
 // edit, the hook refuses a protected file; after the edit of a .cs file, the agent reads the errors of the build; before the agent
-// hands back, the full check runs, unless nothing that it reads changed since it last passed, and its failure keeps the agent working.
+// hands back, the full check runs, unless nothing that it reads changed since it last passed or only modules changed, which run a
+// targeted check, and its failure keeps the agent working.
 internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, TextWriter output, TextWriter error, Func<string, string?> environment, string stateDirectory)
 {
     public int Run(string eventName, TextReader input, string currentDirectory)
@@ -163,27 +164,37 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
     // PB-147: when nothing that the check reads changed since it last passed, as after a turn that answered a question or changed
     // only the front end or the documentation, the check does not run again. The git commands that read the fingerprint are never
     // steps of the check: they run on git itself, even when the runner of the steps is replaced.
+    // PB-150: when every file changed since the full check last passed lies in a module folder, the check is targeted: the build,
+    // the unit and architecture tests in full, and the integration tests of those modules, of the modules that read them and of no
+    // module (ModuleScope). Its success is never recorded as a full check that passed: the next end of the agent runs the targeted
+    // check again, and the full check runs before the commit and in CI. Its failure keeps the record of the full check, which still
+    // tells what changed since. Anything else, or no full check that passed yet, runs the full check.
     private int BeforeHandingBack(JsonElement payload, string currentDirectory)
     {
         var retries = new StopRetries(stateDirectory, cli.Name, cli.SessionId(payload) ?? "unknown");
         var passedCheck = new PassedCheck(new ProcessRunner(environment), stateDirectory, currentDirectory);
-        var fingerprint = passedCheck.Fingerprint();
-        if (fingerprint is not null && passedCheck.PassedOn(fingerprint))
+        var snapshot = passedCheck.Read();
+        if (snapshot is not null && passedCheck.PassedOn(snapshot.Fingerprint))
         {
             retries.Forget();
             return cli.LetFinish(PassedCheck.NothingChanged, output);
         }
 
-        var (exitCode, failure, _, stoppedOnProtectedFile) = Check(currentDirectory, CheckMode.Full);
+        var scope = Scope(passedCheck, snapshot, currentDirectory);
+        var (exitCode, failure, _, stoppedOnProtectedFile) = Check(currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope);
         if (exitCode == 0)
         {
             // The agent wrote its last message before this check: only the user can learn that it passed.
-            passedCheck.Passed(fingerprint);
             retries.Forget();
+            if (scope is not null)
+                return cli.LetFinish($"HardSlice: targeted check passed for {CheckCommand.Modules(scope.Tested)}. The full check runs before the commit.", output);
+
+            passedCheck.Passed(snapshot);
             return cli.LetFinish("HardSlice: the check passed.", output);
         }
 
-        passedCheck.Forget();
+        if (scope is null)
+            passedCheck.Forget();
         var stopHookActive = StopHookActive(payload);
         if (stoppedOnProtectedFile)
             return ForAMaintainer(retries, failure, stopHookActive);
@@ -265,6 +276,28 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
         return cli.KeepWorking(reason.ToString(), output, error);
     }
 
+    // The modules of a targeted check, or null for the full check: outside git, without a full check that passed, or when a file
+    // changed since lies outside every module folder.
+    private static ModuleScope? Scope(PassedCheck passedCheck, Snapshot? snapshot, string currentDirectory)
+    {
+        if (snapshot is null || passedCheck.ChangedSincePassed(snapshot) is not { } changed || Solution.Find(currentDirectory, TextWriter.Null) is not { } solution)
+            return null;
+
+        return ModuleScope.Of(solution, changed, snapshot.Files, path => ReadSource(solution.Root, path));
+    }
+
+    private static string? ReadSource(string root, string path)
+    {
+        try
+        {
+            return File.ReadAllText(Path.Combine(root, path));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     // The solution and the paths of the edited files relative to its root, or null when no edited file is in a generated solution.
     private (Solution Solution, string[] Paths)? EditedFiles(JsonElement payload, string currentDirectory, string baseDirectory)
     {
@@ -286,11 +319,11 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
 
     // Runs the check in the given mode with every line it and its commands print kept for the agent, the number of
     // TODO(hardslice): markers when they are its only failure, and whether it stopped on what only a maintainer can fix.
-    private (int ExitCode, string Output, int? MarkersLeft, bool StoppedOnProtectedFile) Check(string currentDirectory, CheckMode mode)
+    private (int ExitCode, string Output, int? MarkersLeft, bool StoppedOnProtectedFile) Check(string currentDirectory, CheckMode mode, ModuleScope? scope = null)
     {
         var captured = new StringWriter();
         var check = new CheckCommand(runner.WithOutput(captured), captured, captured);
-        var exitCode = check.Run(currentDirectory, mode);
+        var exitCode = check.Run(currentDirectory, mode, scope);
         return (exitCode, captured.ToString(), check.MarkersLeft, check.StoppedOnProtectedFile);
     }
 }

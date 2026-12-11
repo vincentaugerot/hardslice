@@ -2347,7 +2347,7 @@ run_protected_files_job() {
 # and accepts a compliant one; the job protected-files of the workflow fails on a change of scripts/check.sh until a maintainer
 # sets the label, and passes a change of documentation. The repository is then removed, the solution left as it was.
 probe_pre_commit_and_ci() {
-  local module="$1" activation baseline commit_status commit_output domain_file
+  local module="$1" activation baseline commit_status commit_output domain_file probe_test
   for activation in 'chmod +x .githooks/pre-commit' 'git config core.hooksPath .githooks'; do
     if ! grep -Fq "\`$activation\`" "$app/AGENTS.md"; then
       echo "error: the AGENTS.md of $app_name does not give the command '$activation' that turns the pre-commit hook on." >&2
@@ -2455,6 +2455,53 @@ CODE
   rm "${app:?}/${domain_file:?}"
   app_git checkout --quiet -- docs/decisions.md
   echo "    end hook in git: a change of docs/ alone lets the agent finish without the check, an untracked file of src/ runs it again"
+
+  # PB-150: since the full check passed, a change of the module folders alone runs a targeted check, the integration tests of those
+  # modules and of no module, and is never remembered as the full check. A failing test in the namespace of another module, written
+  # in the test folder of the module, does not run: the end hook lets the agent finish, and the pre-commit hook, which runs the full
+  # check, refuses the commit. The same test in a namespace outside Features runs and keeps the agent working.
+  probe_test="tests/$app_name.IntegrationTests/Features/$module/TargetedCheckProbeTests.cs"
+  write_targeted_probe() {
+    cat > "$app/$probe_test" <<CODE
+namespace $1;
+
+public sealed class TargetedCheckProbeTests
+{
+    [Fact]
+    public void Fails_whenever_it_runs() => Assert.Fail("The targeted check probe ran.");
+}
+CODE
+  }
+  write_targeted_probe "$app_name.IntegrationTests.Features.Rooms"
+  run_hook codex Stop "$(codex_payload Stop "" false)"
+  if [[ "$hook_status" != 0 || -n "$hook_error" ||
+    "$(cat "$work/hook-output")" != "{\"systemMessage\":\"HardSlice: targeted check passed for module $module. The full check runs before the commit.\"}" ]]; then
+    printf '%s\n' "$hook_error" >&2
+    cat "$work/hook-output" >&2
+    echo "error: the Stop hook of Codex did not pass a targeted check on module $module after a change of its test folder alone (code $hook_status)." >&2
+    exit 1
+  fi
+  app_git add "$probe_test"
+  commit_status=0
+  commit_output="$(app_git commit --message "Add a test of another module" 2>&1)" || commit_status=$?
+  if [[ "$commit_status" == 0 || "$(app_git rev-parse HEAD^)" != "$baseline" ]] ||
+    ! grep -Fq "The targeted check probe ran." <<< "$commit_output" ||
+    ! grep -Fq "HardSlice: the check fails, so the commit is refused." <<< "$commit_output"; then
+    printf '%s\n' "$commit_output" >&2
+    echo "error: the pre-commit hook did not refuse a commit whose full check fails after a targeted check that passed (code $commit_status)." >&2
+    exit 1
+  fi
+  app_git rm --quiet --cached "$probe_test"
+  write_targeted_probe "$app_name.IntegrationTests.Probes"
+  run_hook codex Stop "$(codex_payload Stop "" false)"
+  if [[ "$hook_status" != 2 || "$hook_error" != *"The targeted check probe ran."* ||
+    "$hook_error" != *"==> Running the integration tests of module $module and those outside every module"* ]]; then
+    printf '%s\n' "$hook_error" >&2
+    echo "error: the Stop hook of Codex did not run an integration test outside Features in its targeted check on module $module (code $hook_status)." >&2
+    exit 1
+  fi
+  rm "${app:?}/${probe_test:?}"
+  echo "    end hook in git: a change of the test folder of $module alone runs a targeted check, which leaves out a test in the namespace of another module and runs one outside Features, and the pre-commit hook still refuses the commit on the full check"
 
   printf '# A change of the check\n' >> "$app/scripts/check.sh"
   app_git commit --quiet --no-verify --all --message "Change the check"
