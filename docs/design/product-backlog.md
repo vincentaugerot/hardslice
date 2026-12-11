@@ -5909,6 +5909,499 @@ Statut : fait le 11/12/2026. Commit de version `e742368`, CI et performance vert
 scripts/verify-published.sh 0.3.0-preview.6 <dossier> --clean
 ```
 
+### Arbitrage validé le 11/12/2026 : les frictions de Brenier Demo Location et la vitesse de la boucle, pour `0.3.0-preview.7`
+
+Le journal de la démo Brenier Demo Location (`brenier-demo-location/docs/hardslice-frictions.md`, 70 entrées, sur `0.3.0-preview.4` et `0.3.0-preview.5`) a été relu le 11/12/2026 contre `0.3.0-preview.6`. Deux entrées sont fermées : la 1 (boîte d'envoi, PB-142 à PB-145) et la 70 (vérification de fin relancée sans changement, PB-147). Le mainteneur, le même jour : HardSlice n'a qu'un utilisateur pour l'instant, donc une seule préversion qui prend toute la série, et la vitesse de la boucle de vérification d'abord, sans perdre la pertinence des contrôles. Il a confié le découpage et les options à l'agent de cadrage, et lui a demandé de mettre la série en file.
+
+34. **Une préversion pour Brenier (PB-149 à PB-166).**
+    1. La vitesse, mesurée le 11/12/2026 sur un clone de Brenier (`0.3.0-preview.6`, 4 cœurs partagés, ce VPS) : build incrémental de la solution 3 à 12 s après l'édition d'un fichier `.cs`, dont environ 5 s pour le document OpenAPI que le build Debug de Brenier écrit en démarrant l'application, tests unitaires 6 s, tests d'architecture 9 s, tests d'intégration 240 s. La vérification complète d'une fin de tour qui a changé du C# dure donc plus de 4 min, aux neuf dixièmes dans les tests d'intégration. Ceux-ci démarrent environ 590 hôtes (`new AppFactory(...)` dans chaque test), et 379 tests ouvrent une session, chacune avec un hachage de mot de passe d'Identity.
+       - Option A : garder la vérification complète à chaque fin de tour, et la rendre plus rapide (hôtes, conteneur, parallélisme).
+       - Option B : A, plus une vérification de fin ciblée sur les modules que le tour a changés, la vérification complète restant la barrière du commit (hook pre-commit) et de la CI, et `dotnet hardslice check` restant complète.
+       - Option C : ne lancer les tests d'intégration qu'au commit et en CI.
+       - C retire à l'agent le verdict des tests d'intégration avant de rendre la main, ce que Brenier a montré utile à chaque lot. B garde ce verdict pour tout ce que le tour a pu toucher, et la vérification complète avant que le travail quitte la machine. Décision : B, en trois tickets, dans l'ordre : les tests d'intégration plus rapides (PB-149), la vérification de fin ciblée (PB-150), le build après édition plus court (PB-151). Un ticket ultérieur de la série ne rallonge jamais la vérification d'une solution générée sans le dire dans son statut, chiffres à l'appui.
+    2. Les conventions de la solution. Cinq frictions viennent de ce que les templates d'élément supposent ce que la solution a changé : la route d'un module hors de `/api` (17 et 61, reproduite dans dix modules), les chemins de santé (5 et 22), la supervision sans dossier de `Shared` (15). Option A : des réglages dans `hardslice.json`, lus par les templates et les tests du template. Option B : des options de chaque template, à repasser à chaque appel. Décision : A pour le préfixe des routes et les dossiers de `Shared`, `hardslice.json` restant protégé et son format changé délibérément, avec son test. Les chemins de santé restent des constantes de `Shared/Http`, que les tests du template lisent au lieu d'un texte (PB-152).
+    3. Les templates de slice. Les frictions qui reviennent le plus après la route : les tests d'une politique sans session (12 et 39, onze fois), les paramètres de route autres qu'un `{id:guid}` final (28, 29, 37, 45, 49 et 57, dix fois), les paramètres facultatifs (32, 40 et 67). Puis les formes de réponse qui manquent (25, 27, 31, 36, 38, 56), les fichiers (34, 35, 47, 64) et la lecture de ce que la session peut écrire (51, trois fois). Décision : chacune par une option des templates existants, sans nouveau template, PB-153 à PB-157.
+    4. Les petites corrections de templates et de tests (3, 8, 16, 33, 52, 53, 63 et 69) vont dans PB-158. Le socle de l'API générée et de sa CI (2, 4, 6, 13, 19, 20) dans PB-159. La mise à niveau qui laisse le snapshot d'EF Core à fusionner (21) dans PB-160.
+    5. Les commandes récurrentes. Trois éléments de la section 9 ou de Brenier y ont désormais un second cas réel : la trace durable de chaque cycle (Ghostline, puis Brenier 14 et 42), le cycle au démarrage seul (44) et l'ordre des cycles au démarrage (68). Décision : PB-161, dans `Shared/Messaging`, sans dépendance de runtime à HardSlice.
+    6. Les points d'extension d'un module (23, 26, 46, 55, 59, 60) vont dans PB-162. Les consignes des skills et des fiches (7, 9, 10, 30, 41, 43, 44, 48, 50, 54, 58, 62, 65, 18) dans PB-163, dont la règle des tests d'un module générique qui ne vérifient que ce qu'ils déclarent eux-mêmes.
+    7. Écarté : la 66 (une part de la démo qui relit ce qu'une autre vient d'écrire), propre au module de démonstration de Brenier, que PB-163 documente seulement comme suite de la 62. Le webhook signé (41) et le module Identity (7) restent des recettes de skill, sur un seul cas chacun, sans template.
+    8. PB-164 revalide les paquets sur un clone de Brenier mis à niveau hors de son dépôt, mesure de nouveau la boucle, lit la CI de chaque `ci/<ticket>`, corrige le premier rouge, attend la sienne et pousse `main`. PB-165 prépare la version `0.3.0-preview.7` et s'arrête avant l'étiquette, qui attend l'accord du mainteneur. PB-166 est réservé à la mise à niveau de Brenier par son propre agent, hors de cette file.
+
+### Critères communs à PB-149 à PB-165
+
+- Ceux de l'incrément 4 : tout ticket qui modifie le template étend `scripts/test-template.sh` dans les deux variantes, le code généré compile sans diagnostic HS, seuls les tests `TODO(hardslice):` d'une slice générée échouent avant sa complétion, le contenu livré est en anglais sans tiret cadratin, et le `AGENTS.md` généré reste sous 150 lignes avec et sans l'exemple.
+- La solution générée ne prend aucune dépendance de runtime à HardSlice.
+- Ce que les paquets ont publié ne change que délibérément, avec un test : le format de `hardslice.json`, la liste des fichiers protégés, les options des templates, les textes des diagnostics et des fiches. Une option existante garde son sens. Ce qu'une solution existante doit changer passe par `dotnet hardslice upgrade` et est dit dans `CHANGELOG.md`.
+- La vitesse : un ticket qui ajoute des tests générés ou des tests du template les garde courts, sans attente réelle (`FakeTimeProvider`), et un ticket qui allonge la vérification d'une solution générée le dit dans son statut avec la mesure.
+- Une friction fermée a un test qui échouait avant la correction. Le statut du ticket nomme les entrées de `brenier-demo-location/docs/hardslice-frictions.md` qu'il ferme et le contournement que Brenier peut retirer.
+- Série en file : chaque ticket vérifie en local `dotnet build --no-restore`, `dotnet test --no-build` et les groupes de son domaine (`scripts/test-template.sh --only`, table de `CONTRIBUTING.md`), commite sur `main` en local avec son statut, messages en Conventional Commits qui finissent par le ticket, et pousse ses commits sur `ci/<ticket>` sans attendre sa CI. PB-164 lit la CI de chaque `ci/<ticket>` dans l'ordre, corrige le premier rouge, attend la sienne, qui tient toute la série, et pousse `main`.
+- Aucun ticket ne modifie le dépôt de Brenier Demo Location, ni ceux de Ghostline et d'Ottawa vs Gatineau. Les mesures et les rejeux se font sur un clone hors de son dossier, une session pouvant y travailler en même temps.
+
+### PB-149 : Raccourcir les tests d'intégration d'une solution générée
+
+Statut : à faire. Arbitrage 34, point 1. Premier de la série, à la demande du mainteneur.
+
+**Résultat observable**
+
+Les tests d'intégration d'une solution générée, ceux du template comme ceux que les templates d'élément ajoutent, tournent nettement plus vite à nombre de tests égal, sans qu'un test perde ce qu'il vérifie. Sur la solution de mesure de ce ticket, leur durée baisse d'au moins moitié, chiffres avant et après dans `docs/performance/`.
+
+**Constat**
+
+- Mesure du 11/12/2026 sur un clone de Brenier : 240 s de tests d'intégration sur 4 min de vérification complète. Environ 590 `new AppFactory(...)` par passage (464 sur la base partagée, 120 sur une base isolée) : chaque test construit et démarre un hôte ASP.NET Core complet (conteneur validé à la construction, `ValidateOnBuild`, services hébergés retirés un à un, journal de chacun), puis le jette.
+- Le rapport xUnit du même clone : 722 cas, dont plus de la moitié entre 3 et 5 s chacun sous le parallélisme des 4 cœurs, même pour un seul appel HTTP, ce qui désigne le démarrage de l'hôte plutôt que le travail du test.
+- 379 tests ouvrent une session (`SignInMemberAsync` de Brenier), chacune avec un hachage PBKDF2 d'Identity au coût de production. Ce coût est propre à Brenier, mais rien ne dit à une solution générée de baisser dans `AppFactory` ce qui est volontairement lent en production.
+- Un conteneur PostgreSQL par passage (`PostgresDatabase`), démarré puis migré à chaque vérification.
+
+**Périmètre**
+
+- Mesurer d'abord, sur une solution générée grossie à la taille de Brenier (modules, slices et tests générés par les templates d'élément, par un script de `scripts/`), et sur le clone de Brenier mis à niveau vers les paquets locaux, hors de son dossier : durée de chaque étape, durée de chaque test, part du démarrage de l'hôte.
+- Puis réduire, dans l'ordre de ce que la mesure montre. Pistes à chiffrer : un hôte partagé par configuration pour les tests qui n'en changent rien (`AppFactory` réutilisée par une fixture, `PublishOutboxAsync` et `HoldBeforeCommit` restant limités à ce que le test a écrit ou demandé), le coût de construction de l'hôte (`ValidateOnBuild` une fois par passage plutôt qu'à chaque instance, si la mesure le justifie), un conteneur réutilisé d'une vérification à l'autre en local (`WithReuse` de Testcontainers, jamais en CI), la migration du modèle faite une fois, le parallélisme de xUnit réglé sur les cœurs. Les tests générés par les templates d'élément suivent la forme retenue.
+- La consigne d'`AppFactory` et de `add-module` : ce qu'une solution rend lent en production pour sa sécurité (hachage de mot de passe, dérivation de clé) se règle plus bas dans l'environnement `IntegrationTests`, jamais dans le code de production.
+- `docs/performance/` : le rapport de la mesure, avant et après, et le script qui la refait.
+
+**Cas vérifiés**
+
+- Les tests du template, avec et sans l'exemple, passent avec la forme retenue, et un test qui change l'hôte (`WithWebHostBuilder`, `KeepHostedService`, `KeepRateLimits`) garde son hôte à lui.
+- `PublishOutboxAsync` ne publie jamais le message d'un autre test, `HoldBeforeCommit` ne retient jamais la commande d'un autre test, même avec un hôte partagé : un test le prouve en parallèle.
+- Un conteneur réutilisé en local repart d'une base propre à chaque vérification. La CI n'en réutilise aucun.
+- La durée des tests d'intégration de la solution de mesure, avant et après, est dans le rapport.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank,sample-items,blank-items
+le rapport de docs/performance/ et son script
+```
+
+### PB-150 : Ne lancer en fin de tour que les tests que le tour a pu toucher, la vérification complète restant au commit et en CI
+
+Statut : à faire. Arbitrage 34, point 1, option B.
+
+**Résultat observable**
+
+Quand un tour n'a changé que les fichiers d'un ou de quelques modules (`src/<App>/Features/<Module>/`, `src/<App>.Domain/<Module>/`, leurs dossiers de tests), le hook de fin de tour construit la solution, lance les tests unitaires et d'architecture en entier, et les tests d'intégration de ces modules, de ceux qui lisent leur contrat, et ceux qui ne sont rangés sous aucun module. Il le dit à l'agent (« HardSlice: targeted check passed for modules X, Y. The full check runs before the commit. »). Tout autre changement (`Shared/`, `Program.cs`, migrations, fichiers de build, `hardslice.json`, tests hors d'un dossier de module) lance la vérification complète, comme aujourd'hui. Le hook pre-commit, la CI et `dotnet hardslice check` restent complets.
+
+**Constat**
+
+Arbitrage 34, point 1. PB-147 évite la vérification quand rien de ce qu'elle lit n'a changé. Dès qu'un fichier C# d'un module change, elle relance les 240 s de tests d'intégration de tous les modules.
+
+**Périmètre**
+
+- `AgentHook` et `CheckCommand` : un mode ciblé, réservé au hook de fin de tour, à partir de l'empreinte de PB-147 (les fichiers changés depuis la dernière vérification complète passée) et de la carte des modules (`SliceMap`, ou les dossiers `Features/<Module>`). Les modules qui lisent le contrat d'un module changé sont trouvés par leurs `using` du contrat, ou par la référence de type si la mesure le permet en peu de temps.
+- Le filtre des tests d'intégration par espace de noms (`Features.<Module>`), et les tests hors de `Features` toujours lancés.
+- Le hook pre-commit et la CI générée restent complets. `AGENTS.md` et `.claude/CLAUDE.md` générés disent la différence en une ligne. Les fichiers protégés ne changent pas de liste.
+- `docs/agent-loop.md`, `docs/agents/support.md` et la section `[Unreleased]` de `CHANGELOG.md`.
+
+**Cas vérifiés**
+
+- Un changement dans un module lance ses tests d'intégration et ceux des modules qui lisent son contrat, pas les autres.
+- Un changement dans `Shared/`, `Program.cs`, une migration, un fichier de build, `hardslice.json` ou un test hors d'un dossier de module lance la vérification complète.
+- Une vérification ciblée qui passe n'est jamais retenue comme vérification complète passée : le commit relance la vérification complète, et la fin de tour suivante sans changement ne la saute que si une vérification complète est passée sur la même empreinte.
+- Hors d'un dépôt git, la vérification reste complète.
+- Le hook pre-commit refuse un commit dont la vérification complète échoue, même après une vérification ciblée verte.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-hooks
+```
+
+### PB-151 : Raccourcir le build qui suit chaque édition
+
+Statut : à faire. Arbitrage 34, point 1. Ferme aussi les entrées 11 et 24 de Brenier.
+
+**Résultat observable**
+
+Le hook qui suit l'édition d'un fichier `.cs` (`check --build`) rend son verdict plus vite, et une solution qui génère un document au build (OpenAPI, client) ne démarre plus son application à chaque édition. L'application reconnaît qu'elle est démarrée pour écrire un document, et ne valide alors ni sa configuration ni sa base.
+
+**Constat**
+
+- Mesure du 11/12/2026 sur un clone de Brenier : 5 à 12 s de build après une édition, dont environ 5 s pour `Microsoft.Extensions.ApiDescription.Server`, qui démarre l'application pour écrire `web/openapi/brenier.json`.
+- Brenier 11 : la génération du document au build démarre l'application sans base, et Data Protection écrit une erreur. Brenier 24 : une section validée au démarrage sans valeur par défaut fait échouer le build.
+
+**Périmètre**
+
+- `check --build` passe une propriété MSBuild documentée (`HardSliceCheck=build`) que le template et une solution peuvent lire, et le template de l'API saute avec elle les cibles qui n'apportent rien au verdict d'une édition, dont la génération d'un document au build. La vérification complète et la CI construisent tout.
+- Un environnement dédié, reconnu par l'application générée, pour l'écriture d'un document au build (`Shared/Http`), où elle saute la validation au démarrage et les services d'infrastructure. Le template de l'API ne génère pas de document au build par défaut : `docs/deploying.md` ou la skill qui en parle montre comment l'ajouter avec ces deux protections.
+- Mesurer le reste du build après édition sur la solution de mesure de PB-149 : construire seulement les projets touchés et ceux qui en dépendent, si la mesure le justifie et que le verdict des analyseurs reste celui de la solution entière.
+- `docs/performance/analyzers.md` et le rapport de PB-149 suivent.
+
+**Cas vérifiés**
+
+- Après l'édition d'un fichier `.cs`, une solution qui génère un document au build ne démarre pas l'application. La vérification complète l'écrit toujours.
+- L'application démarrée pour écrire son document, sans base ni secret, n'échoue pas et n'écrit aucune erreur.
+- Les erreurs d'une édition et les marqueurs `TODO(hardslice):` restants arrivent à l'agent comme avant.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-hooks,sample,blank
+```
+
+### PB-152 : Lire le préfixe des routes et les dossiers de `Shared` dans `hardslice.json`
+
+Statut : à faire. Arbitrage 34, point 2. Fermera les entrées 15, 17, 22 et 61 de Brenier, et le chemin de santé de la 5.
+
+**Résultat observable**
+
+`hardslice.json` accepte un préfixe des routes (`"routes": { "prefix": "/api" }`), que `hardslice-module` met devant la route qu'il écrit, et un dossier `Monitoring` parmi les dossiers autorisés de `Shared` par défaut. Un module généré dans Brenier écrit `Route = "/api/fleet"` sans option. Sans préfixe, rien ne change. Les tests du template et ceux que `dotnet hardslice upgrade` ajoute lisent les chemins de santé dans les constantes de `Shared/Http`, jamais dans un texte : une solution qui les déplace ne change qu'une constante.
+
+**Constat**
+
+Brenier 17 et 61, reproduites dans dix modules : `Route = "/fleet"` écrit alors que l'application sert tout sous `/api`, un module régénéré avec `--route api/demo`. Brenier 22 : `OutboxHealthCheckTests`, ajouté par la mise à niveau, attend `GET /health` sans base, alors que Brenier sert `/api/health` qui lit la base. Brenier 15 : la supervision rangée dans `Shared/Http` faute de dossier.
+
+**Périmètre**
+
+- Le format de `hardslice.json` (version, schéma, `HardSliceConfiguration` de l'outil et des tests d'architecture) : `routes.prefix`, et `Monitoring` dans les dossiers autorisés par défaut. Changement délibéré, avec son test.
+- `hardslice-module` lit le préfixe dans `hardslice.json` de la solution (comme les templates lisent déjà le nom de l'application), et avertit quand `--route` le répète. `--route` garde son sens.
+- Les tests du template qui appellent un chemin de santé passent par `ApiHealthCheckServiceCollectionExtensions.HealthPath` et `OutboxHealthPath`.
+- `dotnet hardslice upgrade` apporte la nouvelle clé sans changer une valeur que la solution a posée.
+
+**Cas vérifiés**
+
+- Avec le préfixe, `hardslice-module` écrit la route préfixée, et les tests générés par `hardslice-command` et `hardslice-query` sous ce module passent. Sans le préfixe, la sortie est celle d'aujourd'hui.
+- Un `hardslice.json` sans la nouvelle clé reste valide (HS900 muet).
+- Une solution qui change `HealthPath` garde ses tests verts.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-items,blank-items,upgrade
+```
+
+### PB-153 : Tester une politique avec une session, et poser la politique sur le groupe d'un module
+
+Statut : à faire. Arbitrage 34, point 3. Fermera les entrées 12 et 39 de Brenier, reproduites dans onze modules.
+
+**Résultat observable**
+
+`AppFactory.AuthorizedClients` prend une fabrique asynchrone (`Func<AppFactory, Task<HttpClient>>`), qui peut créer un membre, ouvrir une session à cookie et lire le jeton antiforgery, en plus d'un en-tête. `hardslice-module --require <Politique>` pose la politique sur le groupe du module, et les slices générées sous ce module écrivent leurs tests avec le client de cette politique, plus un test du 401 sans client. `--require` accepte une constante (`Policies.Admin`) autant qu'un texte.
+
+**Constat**
+
+Brenier 12 et 39 : les tests générés appellent `app.CreateClient()` sans session, ou `CreateAuthorizedClient("Admin")`, fondé sur un `Action<HttpClient>` synchrone qui convient à une clé d'API, pas à une session à cookie. Onze modules ont vu leurs tests réécrits avec `SignInMemberAsync`. L'endpoint écrit la politique en texte.
+
+**Périmètre**
+
+- `AppFactory` : le dictionnaire asynchrone, son commentaire d'en-tête, la conversion de l'entrée synchrone existante (une solution qui en a gardera la sienne, par `dotnet hardslice upgrade` qui la signale).
+- `hardslice-module --require`, la politique sur le groupe, et une marque dans le contrat du module que les templates de slice lisent pour leurs tests.
+- `hardslice-command` et `hardslice-query` : `--require` qui accepte une constante, le client de la politique du groupe, le test du 401. Un test du 403 reste à écrire par la solution, signalé par un `TODO(hardslice):` quand la politique a plusieurs rôles.
+- `add-slice`, `add-module` et `docs/item-templates.md`.
+
+**Cas vérifiés**
+
+- Une entrée asynchrone qui ouvre une session à cookie fait passer les tests générés d'une slice d'un module protégé, sans les réécrire.
+- Une politique donnée par sa constante compile et passe HS015.
+- Sans `--require`, la sortie est celle d'aujourd'hui.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-items,blank-items
+```
+
+### PB-154 : Lire depuis la route chaque paramètre que la route nomme, pour toute méthode et tout type
+
+Statut : à faire. Arbitrage 34, point 3. Fermera les entrées 28, 29, 37, 45, 49 et 57 de Brenier.
+
+**Résultat observable**
+
+Dans `hardslice-command` et `hardslice-query`, un paramètre de `--parameters` que `--route` nomme entre accolades (`{id:guid}`, `{key}`, `{code}`, plusieurs) est lu depuis la route, ignoré du JSON (`[property: JsonIgnore]` et `command with { ... }` dans l'endpoint) et absent du document OpenAPI du corps, pour `POST`, `PUT`, `PATCH` et `DELETE`. Une commande dont tous les champs viennent de la route ne lit aucun corps, et son test du 400 ne porte que sur le corps (aucun quand il n'y en a pas, ses règles testées par le validateur). `hardslice-query --route "{code}" --parameters Code:string` lit un DTO par une clé texte et répond 404.
+
+**Constat**
+
+Brenier 28, 29, 37, 45, 49 et 57, reproduites dans quatre modules : `/{id:guid}` ajouté après la route même quand elle le nomme, la commande liée au corps, `DELETE` refusé avec un paramètre de route (code 105), aucune requête par une clé texte sauf en détournant `--result summary`. Les requêtes filtrées savent déjà lire un filtre de la route (PB-104).
+
+**Périmètre**
+
+- Les deux templates, leurs refus (le refus de `DELETE` avec une liste devient celui d'un champ de corps en `DELETE`), leurs tests générés, la ligne de route des tests d'intégration.
+- `add-slice` et `docs/item-templates.md`.
+
+**Cas vérifiés**
+
+- `PUT {id:guid}/role` avec `Role:string` : `Id` de la route, `Role` du corps, le test du 400 nomme `role`.
+- `DELETE {id:guid}/contacts/{contactId:guid}` : généré sans corps et ses tests passent.
+- `PUT templates/{key}` avec `Key:string,Subject:string,Body:string` : `Key` de la route, règle de format au validateur.
+- `GET {code}` d'une requête : 200, 404 et le 400 d'un code mal formé.
+- Les formes d'aujourd'hui (`--parameters id` avec `DELETE`, route sans paramètre) ne changent pas.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-items,blank-items
+```
+
+### PB-155 : Générer un paramètre facultatif et une liste paginée
+
+Statut : à faire. Arbitrage 34, point 3. Fermera les entrées 32, 40 et 67 de Brenier.
+
+**Résultat observable**
+
+`--parameters Address:string?` génère un champ facultatif : pas de `NotEmpty()`, ses autres règles seulement quand il est présent (`When(..., ApplyConditionTo.CurrentValidator)`), absent de la liste des champs manquants du test du 400, et un test qui l'omet. Pour un filtre de requête, il n'est lu que s'il est donné. `hardslice-query --result page` rend un DTO de page (`Items`, `Total`, `Page`, `PageSize`), la taille de page en constante du gestionnaire, `Page` facultatif, l'ordre stable, et ses tests (première page, page suivante, total, filtre facultatif absent).
+
+**Constat**
+
+Brenier 32, 40 et 67 : chaque champ et chaque filtre obligatoire, validateurs et tests réécrits à la main dans cinq slices, une liste paginée réécrite depuis `--result filtered` deux fois.
+
+**Périmètre**
+
+- La grammaire de `--parameters` (le suffixe `?` sur chaque type admis), les deux templates, leurs validateurs et leurs tests.
+- `--result page` de `hardslice-query`, refusé sans agrégat.
+- `add-slice` et `docs/item-templates.md`.
+
+**Cas vérifiés**
+
+- Une commande à champs facultatifs : le test du 400 ne nomme que les obligatoires, la commande sans les facultatifs passe.
+- Un `Guid?` facultatif absent passe, un `Guid.Empty` donné est refusé.
+- Une liste paginée : total juste, deuxième page, page au-delà de la fin vide, filtre absent.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-items,blank-items
+```
+
+### PB-156 : Donner à une commande les réponses qui manquent, et un agrégat à une seule ligne
+
+Statut : à faire. Arbitrage 34, point 3. Fermera les entrées 25, 27, 31 et 36 de Brenier.
+
+**Résultat observable**
+
+- `hardslice-command --response accepted` : l'endpoint répond toujours 202, le gestionnaire rend `bool` pour ses tests, et le test généré vérifie le 202 dans les deux cas.
+- `hardslice-command --response <Type>` accepte un type du contrat du module autre qu'un DTO de la slice, et laisse l'endpoint à écrire derrière un `TODO(hardslice):` qui dit de transformer la réponse en effet HTTP après la validation (la consigne de PB-163 sur le cookie de session).
+- `hardslice-aggregate --singleton` : un identifiant constant, une fabrique sans `New()`, la clé primaire qui refuse une deuxième ligne, le test des deux premiers enregistrements simultanés. `hardslice-query --aggregate <Singleton>` lit sans identifiant de route et rend la valeur par défaut quand la ligne manque. `hardslice-command` sur un singleton accepte `--parameters none` et répond 204.
+
+**Constat**
+
+Brenier 25 (mot de passe oublié, toujours 202), 27 (trois commandes qui ouvrent une session), 31 et 36 (réglages de l'entreprise, une ligne pour toute l'application) : endpoints, gestionnaires et tests réécrits à la main.
+
+**Périmètre**
+
+- Les trois templates, leurs refus, leurs tests générés. HS005 admet la réponse d'un type du contrat, comme aujourd'hui un DTO.
+- `add-slice`, `add-aggregate` et `docs/item-templates.md`.
+
+**Cas vérifiés**
+
+- `--response accepted` : 202 que le gestionnaire rende vrai ou faux.
+- `--response NewSession` : la slice compile et seul son `TODO(hardslice):` reste.
+- Un singleton : lecture sans ligne (valeurs par défaut), premier enregistrement, deux premiers enregistrements simultanés (un 409 au plus, jamais deux lignes), une commande sans paramètre en 204.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-items,blank-items
+```
+
+### PB-157 : Donner à une requête les formes qui manquent, fichiers compris
+
+Statut : à faire. Arbitrage 34, point 3. Fermera les entrées 8, 34, 35, 38, 47, 51, 56 et 64 de Brenier.
+
+**Résultat observable**
+
+- `hardslice-query --result computed` accepte `--not-found` (réponse nullable, 404) et `--method POST` (requête liée au corps, sans transaction, avec son validateur).
+- `hardslice-query --result file` : un DTO `(Tag, ContentType, Content)` en flux, l'endpoint avec `ETag`, `If-None-Match`, 304, `Cache-Control`, la ligne `.Produces` du type de contenu, et ses tests. `--result stream` : un DTO `FileStreamDto(FileName, ContentType, WriteAsync)` de `Shared/Messaging`, écrit par l'endpoint en `PushStreamHttpResult` après le pipeline, que HS006 admet, et un test qui lit les octets et les en-têtes.
+- Un type `file` dans `--parameters` de `hardslice-command` (`File:file`) : `byte[]?` dans la commande, `IFormFile?` lu jusqu'à une limite dans l'endpoint, `multipart/form-data`, la règle de taille au validateur, des tests en `MultipartFormDataContent`.
+- `hardslice-query --can <Politique>` : un booléen `Can<Politique>` dans le DTO, rempli par l'endpoint avec `IAuthorizationService`, et son test (vrai pour un client de la politique, faux pour un autre).
+- `hardslice-query --aggregate <Module>.<Agrégat>` lit l'agrégat d'un autre module.
+
+**Constat**
+
+Brenier 34, 35, 47, 56 et 64 (logo envoyé et servi, photos, PDF, export CSV en flux), 38 (aperçu d'un modèle d'e-mail en `POST`), 51 (« ce que la session peut écrire », trois modules), 8 (`using` faux pour l'agrégat d'un autre module).
+
+**Périmètre**
+
+- Les deux templates, leurs refus et leurs tests générés, `Shared/Messaging` pour `FileStreamDto`, HS006 et sa fiche.
+- `add-slice` et `docs/item-templates.md`.
+
+**Cas vérifiés**
+
+- Un fichier servi : 200 avec `ETag`, 304 sur `If-None-Match`, 404, et le document OpenAPI qui donne le type de contenu.
+- Un export en flux : en-têtes, octets, et aucune ligne lue avant que l'endpoint écrive.
+- Un fichier reçu : 200, 400 au-delà de la limite, 400 sans fichier.
+- `--can` : vrai et faux selon le client.
+- `--aggregate Team.TeamMember` depuis le module `Auth` compile.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-items,blank-items,sample-rules,blank-rules
+```
+
+### PB-158 : Corriger les templates et les tests qui ont dû être réécrits
+
+Statut : à faire. Arbitrage 34, point 4. Fermera les entrées 3, 16, 33, 52, 53, 63 et 69 de Brenier.
+
+**Résultat observable**
+
+- `hardslice-condition` lit le type de réponse de la commande dans son fichier (`ISystemCommand<T>`), `--response` restant pour le forcer, et ne génère le test « retient un cycle » que pour une condition qui retient.
+- Le test de configuration généré d'un agrégat vérifie que chaque propriété publique est mappée, et `add-aggregate` le dit.
+- Le jeton de concurrence prend un nom qu'un domaine n'emploie pas (`RowVersion` ou un nom d'ombre réservé), avec la mise à niveau des solutions existantes sans migration de données, ou un diagnostic clair quand l'agrégat déclare déjà une propriété de ce nom. L'option retenue est dite dans le statut.
+- `hardslice-value-object --stored` : constructeur privé pour EF Core, fabrique `Of(...)` qui nettoie et vérifie, prédicats publics des règles de format, tests sur la fabrique.
+- Un validateur qui reçoit un service : le test généré passe par `TestValidateAsync` avec un faux du service à compléter.
+- Les tests d'architecture ignorent les types générés par le compilateur partout où ils lisent une référence (`InlineArray` de `params ReadOnlySpan`), cas reproduit.
+
+**Constat**
+
+Brenier 63 et 69 (deux conditions qui ne compilaient pas), 16 (migration sans trois colonnes, sans test rouge), 53 (`Version` métier en conflit avec la propriété fantôme), 33 (objet valeur rangé dans sa ligne), 52 (`AsyncValidatorInvokedSynchronouslyException` sur chaque cas), 3 (`NullReferenceException` d'un test d'architecture sur un `string.Join` à dix arguments).
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-items,blank-items,sample,blank
+```
+
+### PB-159 : Compléter le socle de l'API générée et de sa CI
+
+Statut : à faire. Arbitrage 34, point 4. Fermera les entrées 2, 4, 6, 13, 19 et 20 de Brenier.
+
+**Résultat observable**
+
+- `dotnet hardslice check` lance tous les projets de tests de la solution, pas seulement les trois suffixes du template.
+- Le workflow généré ne tourne pas pour un push qui ne change que la documentation (`paths-ignore` réglé par une option du template ou par `hardslice.json`), sans laisser une pull request attendre un contrôle requis qui ne vient jamais. La forme retenue est dite dans le statut.
+- Un `.github/dependabot.yml` généré écarte les paquets de HardSlice et l'outil (`dotnet hardslice upgrade` seulement), les fichiers protégés, `dotnet-ef`, les paquets qu'EF Core Design épingle, et les versions majeures, et le dit en commentaire.
+- Le transformateur de schéma qui type les dates en chaînes (`date-time`, `null` des facultatives) à côté de `TypeNumbersAsNumbers`, pour que `ng-openapi-gen` ou un autre générateur ne les type pas en `any`.
+- Les migrations en pré-déploiement : un bundle EF Core dans l'image (`/app/migrate`), un `CMD` sans `ENTRYPOINT`, et `docs/deploying.md` qui montre la commande de pré-déploiement d'un hébergeur.
+
+**Constat**
+
+Brenier 4 (`Chassis.Tests` compilé, jamais lancé), 2 et 20 (deux minutes de CI pour chaque commit de documentation), 19 (quatre pull requests de Dependabot, trois rouges), 13 (dates en `any` dans le client Angular), 6 (`ENTRYPOINT` remplacé par Railway, migration à la main).
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank,sample-hooks
+scripts/generated-workflow.sh lint
+```
+
+### PB-160 : Insérer dans le snapshot d'EF Core de la solution ce que la mise à niveau ajoute
+
+Statut : à faire. Arbitrage 34, point 4. Fermera l'entrée 21 de Brenier.
+
+**Résultat observable**
+
+Quand `dotnet hardslice upgrade` apporte une migration du template (telle `AddOutbox`), le snapshot du modèle de la solution reçoit les entités qu'elle ajoute, et `dotnet ef migrations has-pending-model-changes` ne voit rien à faire. Quand l'outil ne peut pas fusionner le snapshot, il le dit et donne la commande qui le vérifie, au lieu d'un diff qui retire toutes les tables de l'application.
+
+**Constat**
+
+Brenier 21 : la mise à niveau vers `0.3.0-preview.5` a laissé `AppDbContextModelSnapshot.cs` « tel quel » avec un diff qui retirait toutes les tables, le bloc d'`OutboxMessage` recopié à la main.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only upgrade
+```
+
+### PB-161 : Tracer chaque cycle d'une commande récurrente, lancer un cycle au démarrage seul, et ordonner les cycles du démarrage
+
+Statut : à faire. Arbitrage 34, point 5. Fermera les entrées 14, 42, 44 et 68 de Brenier et la ligne de la section 9 sur la trace durable des cycles.
+
+**Résultat observable**
+
+- Un journal des cycles dans `Shared/Messaging` : chaque fin de cycle, retenu par sa condition compris, est remise à un `IRecurringCycleJournal` que la solution implémente, après la validation ou l'annulation de la transaction, avec la commande, l'échéance, l'essai, l'issue et la durée.
+- `AddRecurringCommand(..., label: ...)` et un service `IRecurringTaskStatus` qui donne, pour chaque tâche, son libellé, son calendrier et le prochain cycle que le service attend (instant, essai, au démarrage ou non).
+- `RecurringSchedule.AtStart()` : un seul cycle au démarrage, avec ses essais et son journal, pour les données de référence qu'un module crée si elles manquent.
+- `AlsoAtStart().After<TCommand>()`, ou une condition qui rend « réessayer dans », pour qu'un cycle au démarrage parte après celui d'une autre commande. L'option retenue est dite dans le statut.
+
+**Constat**
+
+Brenier 14 (journal ajouté à la main dans un fichier généré, à réconcilier à chaque mise à niveau), 42 (prochaine échéance recalculée à côté du service), 44 (données de référence sur un cycle de nuit qui ne fait rien), 68 (la relance partait avant la remise à zéro de la démo).
+
+**Périmètre**
+
+- `RecurringCommand.cs` et ses tests du template, `RecurringCommandCycles` pour les tests d'une solution, `hardslice-command --at-start` qui génère le test « créé puis jamais réécrit ».
+- `add-slice`, `add-module` et `docs/item-templates.md`. `dotnet hardslice upgrade` apporte le changement d'un fichier généré.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank,sample-items,blank-items,upgrade
+```
+
+### PB-162 : Ouvrir les points d'extension qu'un module a dû écrire lui-même
+
+Statut : à faire. Arbitrage 34, point 6. Fermera les entrées 23, 26, 46, 55, 59 et 60 de Brenier.
+
+**Résultat observable**
+
+- `services.AddPipelineBehavior(typeof(...), PipelineStage.InTransaction)` dans `Shared/Behaviors` : un comportement apporté par un module se place à son étage quel que soit l'ordre des enregistrements.
+- Un registre de métadonnées de commande dans `Shared/Messaging` (`AddCommandMetadata<TCommand, TMetadata>`), lu par un module transverse sans que le socle dépende de lui.
+- Une exception du domaine qui nomme un champ (`DomainException(field, message)` ou `FieldException`), répondue par le même problème de validation que le validateur.
+- `hardslice-event --after-commit --port none` (ou `--port <Type>`) pour un effet idempotent par nature, dont le test passe par l'effet réel et la boîte d'envoi.
+- Des types externes traités comme des effets par HS020, déclarés dans `hardslice.json` (`externalEffects`), pour le port d'un paquet qui ne connaît pas `IExternalEffect`.
+- `hardslice-module --environment Development` et `app.InEnvironment("Development")` dans `AppFactory`, qui garde ses réglages de test devant ceux de l'environnement.
+
+**Constat**
+
+Brenier 59 et 60 (journal d'activité), 26 (mot de passe actuel faux nommé par le gestionnaire), 46 (suppression des objets d'un fichier purgé), 23 (`Chassis.Email`), 55 (aperçu des documents en développement).
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank,sample-items,blank-items,sample-rules,blank-rules
+```
+
+### PB-163 : Écrire dans les skills et les fiches ce que Brenier a dû trouver seul
+
+Statut : à faire. Arbitrage 34, point 6. Fermera les entrées 7, 9, 10, 18, 30, 41, 43, 44, 48, 50, 54, 58, 62 et 65 de Brenier, pour leur part de consigne.
+
+**Résultat observable**
+
+- Gabarits de tests et `add-module` : un test d'un module générique ne vérifie que ce qu'il déclare lui-même, jamais une liste exacte de la base partagée, et les données de référence des tests portent un préfixe réservé (`test-`). Les tests du template qui énumèrent la base suivent cette règle.
+- `add-module` : un service du contrat qui écrit dans la transaction de l'appelant, avec un exemple de test d'intégration, et un point d'extension par module (rétention, données de démonstration) dont la tâche commune ne liste pas les parts dans son test.
+- `add-aggregate` : un invariant sur plusieurs agrégats (le nombre passé à la méthode, le verrou consultatif sur une constante, le test qui attend le verrou, et une aide `WaitUntilAdvisoryLockAwaitedAsync` à côté de `HoldBeforeCommit`), un index sur les colonnes d'un objet valeur rangé dans la ligne, l'enregistrement anticipé qui perd les événements des entités supprimées (ou sa correction dans `TransactionBehavior` si elle est simple, dite dans le statut).
+- `add-slice` : la réponse d'une commande transformée en effet HTTP par l'endpoint après la validation (cookie de session), un webhook signé (corps brut, signature, 200, table des messages déjà reçus).
+- La fiche HS015 : la `FallbackPolicy` et les requêtes sans endpoint.
+- Une recette « Identity dans un module », et comment vérifier la barrière de déploiement sans commit rouge sur `main`.
+
+**Constat**
+
+Les entrées nommées ci-dessus. Le contournement de chacune est dans le journal de Brenier.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample,blank
+```
+
+### PB-164 : Revalider les paquets après PB-149 à PB-163, sur un clone de Brenier
+
+Statut : à faire. Arbitrage 34, point 8. Paquets reconstruits par `scripts/pack-local.sh`, `scripts/verify-published.sh` sur eux, un clone de Brenier mis à niveau vers ces paquets hors de son dossier (`dotnet hardslice upgrade`), sa vérification complète verte, et la boucle mesurée de nouveau comme le 11/12/2026 : build après édition, vérification ciblée d'un module, vérification complète, chiffres avant et après dans `docs/performance/`. La liste des entrées de Brenier fermées, et des contournements que Brenier peut retirer, va dans le statut. Puis la CI de chaque `ci/<ticket>` de la série lue dans l'ordre, le premier rouge corrigé dans un commit qui finit par son ticket, la CI de `ci/pb-164` verte sur chaque groupe, et `main` poussé. N'étiquette rien et ne publie rien.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+CI de ci/pb-164, chaque groupe vert
+scripts/verify-published.sh <version du pack> <dossier> --source artifacts/packages
+```
+
+### PB-165 : Préparer `0.3.0-preview.7`
+
+Statut : à faire. Comme PB-148 : `Directory.Build.props` à `0.3.0-preview.7`, les lignes d'installation des README, les liens des README à l'étiquette `v0.3.0-preview.7`, le paragraphe « Status and limitations » du README, l'exemple de version locale de `CONTRIBUTING.md` et la section datée de `CHANGELOG.md` dans un seul commit, sa CI verte. L'étiquette annotée, l'approbation de l'environnement `nuget`, `verify` et la release GitHub n'ont lieu qu'après l'accord du mainteneur : la tâche s'arrête avant l'étiquette et le dit.
+
+**Acceptation**
+
+```text
+CI verte sur le commit de version
+```
+
+PB-166 est réservé : la mise à niveau de Brenier Demo Location vers `0.3.0-preview.7` par son propre agent, qui retire ses contournements, hors de cette file.
+
 ## 8. Incréments suivants
 
 | Incrément | Résultat produit | Contenu principal | Acceptation globale |
@@ -5944,14 +6437,14 @@ scripts/verify-published.sh 0.3.0-preview.6 <dossier> --clean
 | Base de la fusion de `dotnet hardslice upgrade` restaurée depuis NuGet.org | écarté par l'arbitrage 9 : la base est enregistrée dans la solution (PB-095), ce qui marche aussi sous une version reconstruite |
 | Diagnostic sur l'écriture d'un agrégat d'un autre module (arbitrage 14, option B), vu par Ghostline | à arbitrer sur un cas réel : aucune écriture entre modules à ce jour, la lecture est documentée par PB-098 dans `HS012.md` |
 | Commande planifiée fabriquée avec ses paramètres (`AddRecurringCommand` avec une fabrique de la commande), vue par Ghostline | à arbitrer sur un second cas réel (arbitrage 26) : le service du contrat du module, documenté par PB-103, sert un cas d'usage à deux déclencheurs |
-| Trace durable de chaque cycle d'une commande récurrente, écrite hors de sa transaction, vue par Ghostline puis par Brenier Demo Location (§9.2 de son socle) | à arbitrer (arbitrage 26) : la boîte d'envoi, livrée pour `0.3.0-preview.5` (PB-142 à PB-145), n'en tient pas lieu, une écriture qui survit à un rollback n'étant pas un effet après la validation (arbitrage 33). Un cycle validé peut noter son résultat par un gestionnaire après validation, qui écrit un agrégat de son module, mais un cycle en échec ne laisse que son journal |
+| Trace durable de chaque cycle d'une commande récurrente, écrite hors de sa transaction, vue par Ghostline puis par Brenier Demo Location (§9.2 de son socle) | pris par PB-161 (arbitrage 34), sur le second cas de Brenier. Avant : à arbitrer (arbitrage 26) : la boîte d'envoi, livrée pour `0.3.0-preview.5` (PB-142 à PB-145), n'en tient pas lieu, une écriture qui survit à un rollback n'étant pas un effet après la validation (arbitrage 33). Un cycle validé peut noter son résultat par un gestionnaire après validation, qui écrit un agrégat de son module, mais un cycle en échec ne laisse que son journal |
 | Option `--immutable` de `hardslice-aggregate` | écarté par l'arbitrage 17 : documenté dans `add-aggregate` par PB-101 |
 | Liste à part des diffs sans ligne du template dans `dotnet hardslice upgrade` | écarté par l'arbitrage 26 : ne touche qu'une solution sans génération enregistrée |
 | Liste, par `dotnet hardslice upgrade`, des fichiers générés par un template d'élément que la nouvelle version écrirait autrement, vue par Ghostline | à arbitrer sur un cas réel qui touche du code et non des commentaires (arbitrage 27) : l'outil ne sait pas quels fichiers viennent d'un template d'élément ni avec quels paramètres, et le `git grep` de la ligne de `CHANGELOG.md` suffit |
 | Mise à niveau d'une solution générée par une construction locale non publiée | couverte par PB-086 (option B), qui ne restaure aucune génération de départ, puis par la fusion de PB-095 une fois la base enregistrée |
 | Application sans PostgreSQL, ou dont la base arrive avec son premier agrégat, vue par Ottawa vs Gatineau | à arbitrer sur un second cas réel (arbitrage 29) : Ottawa garde sa liste d'attente, et PB-102 isole déjà la base d'un test |
 | Vérifications hors .NET dans `hardslice.json` (`extraChecks`), que `check` lance et dont la CI générée hérite, vues par Ottawa vs Gatineau | à arbitrer (arbitrage 29) : l'outil de capture d'Ottawa a sa propre commande, écrite dans son `AGENTS.md` |
-| Hook de fin de tour qui saute la partie .NET quand le tour n'a rien changé de ce qu'elle construit, et build après l'édition d'une ressource embarquée, vus par Ottawa vs Gatineau | à arbitrer (arbitrage 29) |
+| Hook de fin de tour qui saute la partie .NET quand le tour n'a rien changé de ce qu'elle construit, et build après l'édition d'une ressource embarquée, vus par Ottawa vs Gatineau | le saut fait par PB-147, la vérification ciblée prise par PB-150 (arbitrage 34). Le build après l'édition d'une ressource embarquée reste à arbitrer (arbitrage 29) |
 | Templates `hardslice-domain-service`, `hardslice-enum` et `hardslice-contract-service`, vus par Ottawa vs Gatineau | écarté pour `0.3.0-preview.2` par l'arbitrage 29 et pour `0.3.0-preview.3` par l'arbitrage 30 : la forme est documentée par PB-117 et PB-126, à rouvrir si un second projet les écrit autrement |
 | Type énumération et type liste dans `--parameters` des templates de slice, vus par Ottawa vs Gatineau | à arbitrer sur un second cas réel (arbitrage 30) : la chaîne vérifiée contre ses codes donne le 400 qui nomme le champ, documentée par PB-126 |
 | Option qui ajoute un champ à un objet valeur existant, vue par Ottawa vs Gatineau | à arbitrer (arbitrage 30) : la marche à suivre est documentée par PB-126 |
