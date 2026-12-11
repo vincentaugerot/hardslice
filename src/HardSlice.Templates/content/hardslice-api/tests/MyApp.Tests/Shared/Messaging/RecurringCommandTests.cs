@@ -544,6 +544,29 @@ public sealed class RecurringCommandTests
         status.Tasks.ShouldAllBe(task => task.Next == null, "A service that stopped waits for no cycle.");
     }
 
+    // PB-161: a service stopped before ExecuteAsync runs, which .NET starts on a thread of the pool, waits for no cycle either,
+    // and frees a cycle at start that waits for its own. Its start with a token already canceled never runs ExecuteAsync.
+    [Fact]
+    public async Task Waits_for_no_cycle_once_stopped_before_it_ran()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.Services
+            .AddSingleton<TimeProvider>(new FakeTimeProvider(Start))
+            .AddSingleton(new Cycles())
+            .AddMediator()
+            .AddScoped<IRequestHandler<Tick, int>, TickHandler>()
+            .AddRecurringCommand<Tick, int>("Ticks", Interval);
+        using var host = builder.Build();
+        var service = host.Services.GetServices<IHostedService>().OfType<RecurringCommandService<Tick, int>>().Single();
+        var status = host.Services.GetRequiredService<IRecurringTaskStatus>();
+
+        await service.StartAsync(new CancellationToken(canceled: true));
+        status.Tasks.ShouldHaveSingleItem().Next.ShouldBe(new RecurringCycle(Start + Interval, false, 0));
+        await service.StopAsync(TestContext.Current.CancellationToken);
+
+        status.Tasks.ShouldHaveSingleItem().Next.ShouldBeNull("A service that stopped waits for no cycle.");
+    }
+
     // PB-161 (Brenier 44): a schedule at start only sends its command once, with its retries, then never again until the next start.
     [Fact]
     public async Task Sends_a_schedule_at_start_once_with_its_retries_then_never_again()
@@ -605,14 +628,20 @@ public sealed class RecurringCommandTests
     public async Task Starts_its_cycle_at_start_once_the_one_of_the_command_it_follows_has_ended()
     {
         var cycles = new Cycles(1);
+        var tockWaits = new Waits();
         using var host = await StartAsync(cycles, RecurringSchedule.Every(Interval).AlsoAtStart().After<Tock>(), configure: services => services
+            .AddSingleton<IRecurringCommandMonitor<Tock, int>>(tockWaits)
             .AddScoped<IRequestHandler<Tock, int>, TockHandler>()
             .AddRecurringCommand<Tock, int>("Tocks", RecurringSchedule.AtStart().WithRetries(TimeSpan.FromMinutes(5), 1)));
         var clock = host.Services.GetRequiredService<FakeTimeProvider>();
 
+        (await tockWaits.NextAsync()).ShouldBe(Start);
         (await cycles.NextAsync()).ShouldBe(1);
         cycles.Commands.ShouldHaveSingleItem().ShouldBeOfType<Tock>();
-        clock.Advance(TimeSpan.FromMinutes(5));
+        // The retry of Tock: the clock moves once its service waits for it, never before it arms its timer.
+        var retry = await tockWaits.NextAsync();
+        retry.ShouldBe(Start.AddMinutes(5));
+        clock.SetUtcNow(retry);
         (await cycles.NextAsync()).ShouldBe(2);
         (await cycles.NextAsync()).ShouldBe(3);
 
@@ -791,7 +820,7 @@ public sealed class RecurringCommandTests
     }
 
     // The instants that the service of Tick, or of Ping, waits for, in order, and the reasons of the cycles that a condition held back.
-    private sealed class Waits : IRecurringCommandMonitor<Tick, int>, IRecurringCommandMonitor<Ping, int>
+    private sealed class Waits : IRecurringCommandMonitor<Tick, int>, IRecurringCommandMonitor<Ping, int>, IRecurringCommandMonitor<Tock, int>
     {
         private readonly Channel<DateTimeOffset> _waits = Channel.CreateUnbounded<DateTimeOffset>();
         private readonly Channel<string> _held = Channel.CreateUnbounded<string>();

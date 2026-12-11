@@ -3132,7 +3132,8 @@ generate_command() {
     echo "error: dotnet new hardslice-command failed on the slice $module/$name of $app_name." >&2
     exit 1
   fi
-  if [[ " $* " == *" --parameters none "* || " $* " == *" --every "* || " $* " == *" --daily-at "* ]]; then
+  # PB-161: --at-start alone generates a command without parameters too.
+  if [[ " $* " == *" --parameters none "* || " $* " == *" --every "* || " $* " == *" --daily-at "* || " $* " == *" --at-start "* ]]; then
     if [[ -e "$app/$validator_tests" || -e "$app/$(dirname "$validator_tests")" ]]; then
       echo "error: dotnet new hardslice-command $* created $(dirname "$validator_tests") in $app_name." >&2
       exit 1

@@ -437,6 +437,21 @@ internal sealed class RecurringCommandService<TCommand, TResponse>(
         return base.StartAsync(cancellationToken);
     }
 
+    // A host stopped before ExecuteAsync runs, which .NET starts on a thread of the pool, never enters it: its finally never runs,
+    // so the status forgets the cycle here too, and a cycle at start that waits for this one goes on.
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await base.StopAsync(cancellationToken);
+        }
+        finally
+        {
+            _task.Waits(null);
+            _task.AtStartEnded.TrySetResult();
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var schedule = _schedule;
