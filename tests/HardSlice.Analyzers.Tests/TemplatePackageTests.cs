@@ -2055,7 +2055,10 @@ public sealed class TemplatePackageTests
         application.GetProperty("replaces").GetString().ShouldBe("MyApp");
         // The route of the group has no default value: the name of the module in kebab-case replaces it.
         symbols.GetProperty("Route").TryGetProperty("defaultValue", out _).ShouldBeFalse();
-        symbols.GetProperty("GroupRoute").GetProperty("replaces").GetString().ShouldBe("module-route");
+        // PB-152: the prefix of routes.prefix in hardslice.json, bound as the application, comes before the route of the group.
+        symbols.GetProperty("RoutePrefix").GetProperty("binding").GetString().ShouldBe("msbuild:HardSliceRoutePrefix");
+        symbols.GetProperty("FullRoute").GetProperty("replaces").GetString().ShouldBe("module-route");
+        symbols.GetProperty("GroupRoute").TryGetProperty("replaces", out _).ShouldBeFalse();
     }
 
     // The contract has the shape of BookingsModule: registration and mapping on one group, which the lines of the slice templates complete.
@@ -2086,7 +2089,7 @@ public sealed class TemplatePackageTests
         var postActions = template.RootElement.GetProperty("postActions").EnumerateArray().ToArray();
         var refusals = postActions.Where(action => action.GetProperty("id").GetString()!.StartsWith("refuse", StringComparison.Ordinal)).ToArray();
 
-        refusals.Length.ShouldBe(5);
+        refusals.Length.ShouldBe(6);
         refusals.ShouldAllBe(action => !action.GetProperty("continueOnError").GetBoolean());
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
@@ -3971,8 +3974,8 @@ public sealed class TemplatePackageTests
             + "// its own for each host");
 
         var hardsliceJson = File.ReadAllText(Path.Combine(templateRoot, "hardslice.json"));
-        hardsliceJson.ShouldContain("\"allowedFolders\": [\"Messaging\", \"Persistence\", \"Behaviors\", \"Http\"]",
-            customMessage: "A store outside the database goes in Shared/Persistence: hardslice.json gains no folder (arbitrage 19).");
+        hardsliceJson.ShouldContain("\"allowedFolders\": [\"Messaging\", \"Persistence\", \"Behaviors\", \"Http\", \"Monitoring\"]",
+            customMessage: "A store outside the database goes in Shared/Persistence: hardslice.json gains no folder for it (arbitrage 19), Monitoring alone for the supervision (arbitrage 34).");
 
         static string Section(string markdown, string heading)
         {
@@ -4410,7 +4413,9 @@ public sealed class TemplatePackageTests
         configuration.RootElement.GetProperty("contracts").GetProperty("systemCommand").GetString().ShouldBe("MyApp.Shared.Messaging.ISystemCommand`1, MyApp");
         configuration.RootElement.GetProperty("shared").GetProperty("allowedFolders").EnumerateArray()
             .Select(folder => folder.GetString())
-            .ShouldBe(["Messaging", "Persistence", "Behaviors", "Http"]);
+            .ShouldBe(["Messaging", "Persistence", "Behaviors", "Http", "Monitoring"]);
+        // PB-152: the prefix of the routes of the modules, none by default, which dotnet new hardslice-module reads.
+        configuration.RootElement.GetProperty("routes").GetProperty("prefix").GetString().ShouldBe("");
     }
 
     // PB-079: each folder that hardslice.json allows is in Shared, with its role in HS017.md and its row in AGENTS.md, with and without
@@ -4427,13 +4432,21 @@ public sealed class TemplatePackageTests
         var sheet = File.ReadAllText(Path.Combine(templateRoot, "docs", "rules", "HS017.md"));
         var agents = File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md"));
 
-        Directory.GetDirectories(shared).Select(Path.GetFileName).Order().ShouldBe(folders.Order());
+        // PB-152: Monitoring, for the supervision of the application, has no file in the template, and git keeps no empty folder.
+        Directory.GetDirectories(shared).Select(Path.GetFileName).Order().ShouldBe(folders.Where(folder => folder != "Monitoring").Order());
         sheet.ShouldContain($"by default {string.Join(", ", folders[..^1].Select(folder => $"`{folder}`"))} and `{folders[^1]}`.");
         sheet.ShouldContain($"\"allowedFolders\": [{string.Join(", ", folders.Select(folder => $"\"{folder}\""))}]");
         sheet.ShouldContain($"in the folders allowed by hardslice.json: {string.Join(", ", folders)}. Fix:");
+        foreach (var noSample in new[] { false, true })
+            AgentGuidance(agents, noSample).ShouldContain(
+                line => line.StartsWith("| `src/MyApp/Shared/Http/` | ", StringComparison.Ordinal)
+                    && line.Contains("goes in the folder `Monitoring` of `Shared`, which `hardslice.json` allows and the template leaves empty."),
+                $"AGENTS.md (noSample: {noSample}) says nowhere where the supervision goes.");
         foreach (var folder in folders)
         {
             sheet.ShouldContain($"| `{folder}` | ", customMessage: $"HS017.md gives no role to Shared/{folder}.");
+            if (folder == "Monitoring")
+                continue;
             foreach (var noSample in new[] { false, true })
                 AgentGuidance(agents, noSample).ShouldContain(
                     line => line.StartsWith($"| `src/MyApp/Shared/{folder}/` | ", StringComparison.Ordinal),

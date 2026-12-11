@@ -8,7 +8,8 @@ using Microsoft.CodeAnalysis.Text;
 namespace HardSlice.Analyzers.Configuration;
 
 // hardslice.json, added to every compilation by build/HardSlice.Analyzers.targets. The analyzers check its version and its root
-// keys, and read 'contracts'; the architecture tests validate 'style' and 'shared'.
+// keys, and read 'contracts'; the architecture tests validate 'style', 'routes' and 'shared'. 'routes', the prefix that
+// dotnet new hardslice-module puts before the route of a module, is optional: a file without it keeps its meaning (PB-152).
 // The format is versioned: 'version' is required, and a version these analyzers do not know is reported before anything else,
 // since a later format may add keys. '$schema' is accepted for editors. Any other unknown key is rejected: a misspelled key would
 // otherwise turn a rule off without notice.
@@ -19,7 +20,7 @@ internal sealed class HardSliceConfiguration
     // The only version of the format these analyzers read.
     public const int Version = 1;
 
-    private static readonly string[] RootKeys = ["$schema", "version", "style", "contracts", "shared"];
+    private static readonly string[] RootKeys = ["$schema", "version", "style", "contracts", "routes", "shared"];
 
     // '<metadata name>, <assembly>', such as 'MyApp.Shared.Messaging.ICommand`1, MyApp'.
     private static readonly Regex ContractValue = new(

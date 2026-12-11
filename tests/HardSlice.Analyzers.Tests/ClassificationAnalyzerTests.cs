@@ -509,6 +509,7 @@ public sealed class ClassificationAnalyzerTests
     [InlineData("{ 'style': 'slices' }", "hardslice.json is not valid JSON at line 1, column 3: expected a property name in double quotes")]
     [InlineData("[]", "the root of hardslice.json must be a JSON object")]
     [InlineData("{ \"version\": 1, \"styles\": \"slices\" }", "hardslice.json has an unknown key 'styles'")]
+    [InlineData("{ \"version\": 1, \"route\": { \"prefix\": \"/api\" } }", "hardslice.json has an unknown key 'route'")]
     [InlineData("{ \"version\": 1, \"contracts\": [] }", "'contracts' in hardslice.json must be a JSON object")]
     [InlineData("{ \"version\": 1, \"contracts\": { \"entities\": \"MyApp.Domain.IEntity, MyApp.Domain\" } }", "hardslice.json has an unknown key 'contracts.entities'")]
     [InlineData("{ \"version\": 1, \"contracts\": { \"entity\": \"MyApp.Domain.IEntity, MyApp.Domain\", \"entity\": \"MyApp.Domain.IEntity, MyApp.Domain\" } }", "hardslice.json declares 'contracts.entity' twice")]
@@ -550,6 +551,19 @@ public sealed class ClassificationAnalyzerTests
     {
         var configuration = Configuration.Replace("\"version\": 1,", "\"$schema\": \"https://example.invalid/hardslice.schema.json\", \"version\": 1,");
 
+        (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldBeEmpty();
+    }
+
+    // PB-152: the prefix of the routes of the modules, optional. The architecture tests validate it: the analyzers only accept the key,
+    // and a file without it, as every file written before it, stays silent.
+    [Fact]
+    public async Task Accepts_hardslice_json_with_or_without_the_prefix_of_the_routes()
+    {
+        Configuration.ShouldNotContain("\"routes\"");
+        (await AnalyzeAllAsync(CompileDomain(), Configuration)).ShouldBeEmpty();
+
+        var configuration = Configuration.Replace("\"shared\"", "\"routes\": { \"prefix\": \"/api\" }, \"shared\"");
+        configuration.ShouldContain("\"routes\"");
         (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldBeEmpty();
     }
 

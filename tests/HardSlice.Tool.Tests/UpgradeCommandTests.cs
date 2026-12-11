@@ -139,6 +139,138 @@ public sealed class UpgradeCommandTests : IDisposable
         ]);
     }
 
+    // PB-152: hardslice.json of Brenier Demo Location before 0.3.0-preview.7, with a key of its own, its folders of Shared and
+    // none of the routes. The upgrade adds the prefix of the routes where the template puts it, the folders of Shared that the
+    // template allows after those of the solution, and keeps every value of the solution, which it lists when it differs.
+    [Fact]
+    public void Hardslice_json_gains_the_keys_of_the_template_and_keeps_the_values_of_the_solution()
+    {
+        MatchTheTemplate();
+        _solution.Write("hardslice.json", Settings(OldSettings).Replace("{\n  \"version\"", "{\n  \"$schema\": \"https://example.invalid/hardslice.schema.json\",\n  \"version\""));
+        Commit();
+
+        var (exitCode, output, error) = Upgrade();
+
+        exitCode.ShouldBe(0);
+        error.ShouldBeEmpty();
+        Read("hardslice.json").ShouldBe(Settings(
+            """
+            {
+              "$schema": "https://example.invalid/hardslice.schema.json",
+              "version": 1,
+              "style": "slices",
+              "contracts": {
+                "entity": "Demo.Domain.IEntity, Demo.Domain",
+                "command": "Demo.Shared.Messaging.ICommand`1, Demo"
+              },
+              "routes": {
+                "prefix": ""
+              },
+              "shared": {
+                "allowedFolders": ["Messaging", "Persistence", "Behaviors", "Http", "Monitoring"]
+              }
+            }
+
+            """));
+        Lines(output)[2..].ShouldBe([
+            "==> HardSlice settings merged with the template, which adds the keys that they lack and keeps their values (1):",
+            "    hardslice.json",
+            "==> Values of hardslice.json kept, which differ from the template (1). A maintainer takes the one of the template where the application needs it:",
+            "    $schema: \"https://example.invalid/hardslice.schema.json\", which the template does not have",
+            "==> The generation of the template is recorded in .hardslice/generation/ (7 files): the next upgrade merges the files of the application from it.",
+            "==> Upgrade done: 0 HardSlice files rewritten, 0 files added, 0 updated, 1 merged, 0 removed, 0 conflicts to resolve, 0 files left to merge or to review. Review the changes with 'git diff', then run 'dotnet hardslice check'.",
+            InstallLine,
+        ]);
+
+        // A prefix and a folder that the solution set stay, and a second upgrade has nothing to write.
+        _solution.Write("hardslice.json", Read("hardslice.json").Replace("\"prefix\": \"\"", "\"prefix\": \"/api\"").Replace("[\"Messaging\", ", "[\"Security\", \"Messaging\", "));
+        Commit();
+        var settings = Read("hardslice.json");
+        (exitCode, output, _) = Upgrade();
+        exitCode.ShouldBe(0);
+        Read("hardslice.json").ShouldBe(settings);
+        settings.ShouldContain("\"prefix\": \"/api\"");
+        settings.ShouldContain("[\"Security\", \"Messaging\", \"Persistence\", \"Behaviors\", \"Http\", \"Monitoring\"]");
+        output.ShouldNotContain("hardslice.json");
+
+        // A folder that the solution lists and the template does not is kept and listed when the file changes.
+        _solution.Write("hardslice.json", settings.Replace("  \"routes\": {\n    \"prefix\": \"/api\"\n  },\n", ""));
+        Commit();
+        (exitCode, output, _) = Upgrade();
+        exitCode.ShouldBe(0);
+        Read("hardslice.json").ShouldBe(settings.Replace("\"/api\"", "\"\""));
+        Lines(output).ShouldContain("    shared.allowedFolders: [\"Security\", \"Messaging\", \"Persistence\", \"Behaviors\", \"Http\", \"Monitoring\"], where the template has [\"Messaging\", \"Persistence\", \"Behaviors\", \"Http\", \"Monitoring\"]");
+    }
+
+    // A file that the template writes as is, its own hardslice.json among them, is left unchanged and not listed.
+    [Fact]
+    public void Hardslice_json_as_the_template_writes_it_is_not_listed()
+    {
+        MatchTheTemplate();
+        var template = File.ReadAllText(Path.Combine(Repository.Template, "hardslice.json")).Replace("MyApp", "Demo");
+        _generator.Files["hardslice.json"] = template;
+        _solution.Write("hardslice.json", template);
+        Commit();
+
+        var (exitCode, output, _) = Upgrade();
+
+        exitCode.ShouldBe(0);
+        Read("hardslice.json").ShouldBe(template);
+        output.ShouldNotContain("hardslice.json");
+        SettingsMerge.Merge(template, template)!.Text.ShouldBe(template);
+    }
+
+    // A file that is not a JSON object with each key once has no value to keep: it is rewritten from the template, as before.
+    [Theory]
+    [InlineData("{ \"version\": 1, ")]
+    [InlineData("[]")]
+    [InlineData("{ \"version\": 1, \"version\": 1 }")]
+    public void An_unreadable_hardslice_json_is_rewritten_from_the_template(string content)
+    {
+        MatchTheTemplate();
+        _solution.Write("hardslice.json", content);
+        Commit();
+
+        var (exitCode, output, _) = Upgrade();
+
+        exitCode.ShouldBe(0);
+        Read("hardslice.json").ShouldBe(_generator.Files["hardslice.json"]);
+        Lines(output)[2..4].ShouldBe([
+            "==> HardSlice files rewritten from the template (1). A change made to one of them in the solution is gone: 'git diff' shows it, for a maintainer to put back one that still applies:",
+            "    hardslice.json",
+        ]);
+    }
+
+    private const string OldSettings =
+        """
+        {
+          "version": 1,
+          "style": "slices",
+          "contracts": {
+            "entity": "Demo.Domain.IEntity, Demo.Domain",
+            "command": "Demo.Shared.Messaging.ICommand`1, Demo"
+          },
+          "shared": {
+            "allowedFolders": ["Messaging", "Persistence", "Behaviors", "Http"]
+          }
+        }
+
+        """;
+
+    private static string Settings(string text) => text.Replace("\r\n", "\n");
+
+    // The template generates the files of the solution as they are, and a hardslice.json with the keys of PB-152.
+    private void MatchTheTemplate()
+    {
+        _generator.Files[".claude/skills/add-slice/SKILL.md"] = Read(".claude/skills/add-slice/SKILL.md");
+        _generator.Files["AGENTS.md"] = Read("AGENTS.md");
+        _generator.Files.Remove("docs/rules/HS020.md");
+        _generator.Files.Remove("src/Demo/Shared/Http/DomainExceptionHandler.cs");
+        _generator.Files["hardslice.json"] = Settings(OldSettings)
+            .Replace("  \"shared\"", "  \"routes\": {\n    \"prefix\": \"\"\n  },\n  \"shared\"")
+            .Replace("\"Http\"]", "\"Http\", \"Monitoring\"]");
+    }
+
     [Fact]
     public void A_tree_with_changes_is_refused_before_the_generation_and_nothing_is_written()
     {

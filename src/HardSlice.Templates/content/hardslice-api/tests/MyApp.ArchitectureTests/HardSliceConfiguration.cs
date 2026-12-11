@@ -4,9 +4,11 @@ using System.Text.RegularExpressions;
 namespace MyApp.ArchitectureTests;
 
 // hardslice.json at the solution root: the version of its format, the architecture style, the contracts that classify types
-// (read by the analyzers, HS900) and the folders Shared may contain (HS017). '$schema' is accepted for editors.
+// (read by the analyzers, HS900), the prefix of the routes of the modules and the folders Shared may contain (HS017). '$schema'
+// is accepted for editors. 'routes' is optional: dotnet new hardslice-module puts its prefix before the route of a new module,
+// through the property HardSliceRoutePrefix of Directory.Build.targets, and a file without it has none.
 // A missing or invalid file fails the architecture tests instead of silently falling back to defaults.
-internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDictionary<string, string> Contracts, IReadOnlyList<string> SharedFolders)
+internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDictionary<string, string> Contracts, IReadOnlyList<string> SharedFolders, string RoutePrefix = "")
 {
     public const string FileName = "hardslice.json";
 
@@ -52,19 +54,20 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
                 throw Invalid("the root must be a JSON object.");
             // Checked before the keys: a file of a later version may hold keys that this version does not know.
             ReadVersion(root);
-            ExpectObject(root, "the root", "$schema", "version", "style", "contracts", "shared");
+            ExpectObject(root, "the root", "$schema", "version", "style", "contracts", "routes", "shared");
 
             if (!root.TryGetProperty("style", out var style) || style.ValueKind != JsonValueKind.String || style.GetString() != "slices")
                 throw Invalid("'style' must be \"slices\", the only architecture style these tests check.");
 
             var contracts = ReadContracts(root);
+            var prefix = ReadRoutePrefix(root);
 
             if (!root.TryGetProperty("shared", out var shared))
                 throw Invalid("'shared' is missing: it lists the folders Shared may contain.");
             ExpectObject(shared, "'shared'", "allowedFolders");
 
             if (!shared.TryGetProperty("allowedFolders", out var folders) || folders.ValueKind != JsonValueKind.Array || folders.GetArrayLength() == 0)
-                throw Invalid("'shared.allowedFolders' must be a non-empty array of folder names, such as [\"Messaging\", \"Persistence\", \"Behaviors\", \"Http\"].");
+                throw Invalid("'shared.allowedFolders' must be a non-empty array of folder names, such as [\"Messaging\", \"Persistence\", \"Behaviors\", \"Http\", \"Monitoring\"].");
 
             var names = new List<string>();
             foreach (var folder in folders.EnumerateArray())
@@ -76,7 +79,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
                 names.Add(folder.GetString()!);
             }
 
-            return new HardSliceConfiguration(style.GetString()!, contracts, names);
+            return new HardSliceConfiguration(style.GetString()!, contracts, names, prefix);
         }
     }
 
@@ -120,6 +123,21 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
         return values;
     }
 
+    // The prefix of the routes of the modules, such as "/api": empty, or lowercase words after slashes, as a route of a module.
+    private static string ReadRoutePrefix(JsonElement root)
+    {
+        if (!root.TryGetProperty("routes", out var routes))
+            return "";
+        ExpectObject(routes, "'routes'", "prefix");
+
+        if (!routes.TryGetProperty("prefix", out var prefix))
+            throw Invalid("'routes.prefix' is missing: it holds the prefix of the routes of the modules, such as \"/api\", or \"\" for none.");
+        if (prefix.ValueKind != JsonValueKind.String || !RoutePrefixValue().IsMatch(prefix.GetString()!))
+            throw Invalid($"'routes.prefix' is {prefix.GetRawText()}, not \"\" nor lowercase words separated by hyphens, each after a slash, such as \"/api\".");
+
+        return prefix.GetString()!;
+    }
+
     // Unknown keys are rejected: a misspelled key would otherwise be ignored without notice.
     private static void ExpectObject(JsonElement element, string name, params string[] keys) =>
         ExpectObjectWithKeys(element, name, keys, SharedRule);
@@ -142,6 +160,10 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
     // A namespace segment, so that the folder matches the namespace of the code it holds.
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
     private static partial Regex FolderName();
+
+    // "" or "/api", "/api/v1": the words of a route of dotnet new hardslice-module, each after a slash, none at the end.
+    [GeneratedRegex("^(/[a-z0-9]+(-[a-z0-9]+)*)*$")]
+    private static partial Regex RoutePrefixValue();
 
     // A metadata name ('MyApp.Shared.Messaging.ICommand`1'), a comma, then the simple name of its declaring assembly.
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(`[0-9]+)?([.+][A-Za-z_][A-Za-z0-9_]*(`[0-9]+)?)*, [A-Za-z_][A-Za-z0-9_.-]*$")]

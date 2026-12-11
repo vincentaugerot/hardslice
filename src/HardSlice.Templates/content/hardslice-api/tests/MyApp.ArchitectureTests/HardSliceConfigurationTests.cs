@@ -142,6 +142,51 @@ public sealed class HardSliceConfigurationTests : IDisposable
             .ShouldContain("'contracts.externalEffect' is \"MyApp.Shared.Messaging.IExternalEffect\", not \"<metadata name>, <assembly>\"");
     }
 
+    // PB-152: the prefix of the routes of the modules, optional, so that a file written before it keeps its meaning.
+    [Fact]
+    public void The_route_prefix_is_optional_and_read_when_present()
+    {
+        var path = Path.Combine(_directory, "hardslice.json");
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] } }""");
+        HardSliceConfiguration.Load(path).RoutePrefix.ShouldBe("");
+
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "routes": { "prefix": "" }, "shared": { "allowedFolders": ["Messaging"] } }""");
+        HardSliceConfiguration.Load(path).RoutePrefix.ShouldBe("");
+
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "routes": { "prefix": "/api/v1-beta" }, "shared": { "allowedFolders": ["Messaging"] } }""");
+        HardSliceConfiguration.Load(path).RoutePrefix.ShouldBe("/api/v1-beta");
+    }
+
+    [Theory]
+    [InlineData("\"api\"", "'routes.prefix' is \"api\", not")]
+    [InlineData("\"/api/\"", "'routes.prefix' is \"/api/\", not")]
+    [InlineData("\"/\"", "'routes.prefix' is \"/\", not")]
+    [InlineData("\"/Api\"", "'routes.prefix' is \"/Api\", not")]
+    [InlineData("42", "'routes.prefix' is 42, not")]
+    public void A_malformed_route_prefix_fails_explicitly(string prefix, string reason)
+    {
+        var path = Path.Combine(_directory, "hardslice.json");
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "routes": { "prefix": {{prefix}} }, "shared": { "allowedFolders": ["Messaging"] } }""");
+
+        var message = Should.Throw<InvalidOperationException>(() => HardSliceConfiguration.Load(path)).Message;
+
+        message.ShouldStartWith("hardslice.json: ");
+        message.ShouldContain(reason);
+        message.ShouldContain("Skill: fix-architecture-violation. Doc: 'docs/rules/HS017.md'.");
+    }
+
+    [Theory]
+    [InlineData("""{ "prefixes": "/api" }""", "unknown key 'prefixes' in 'routes'")]
+    [InlineData("""{ }""", "'routes.prefix' is missing")]
+    [InlineData("""[]""", "'routes' must be a JSON object")]
+    public void A_malformed_routes_object_fails_explicitly(string routes, string reason)
+    {
+        var path = Path.Combine(_directory, "hardslice.json");
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "routes": {{routes}}, "shared": { "allowedFolders": ["Messaging"] } }""");
+
+        Should.Throw<InvalidOperationException>(() => HardSliceConfiguration.Load(path)).Message.ShouldContain(reason);
+    }
+
     [Theory]
     [InlineData("\"MyApp.Domain.IEntity\"")]
     [InlineData("\"IEntity, \"")]

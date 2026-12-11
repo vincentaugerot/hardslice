@@ -23,9 +23,10 @@ internal static class Cli
                           maintainer approves with the label hardslice-approved.
           upgrade         Brings the solution to the template of the version of the tool, from a git tree without changes
                           but the tool manifest: generates hardslice-api anew under its name in a temporary folder, rewrites
-                          the files the template owns (protected files and rule sheets), adds the files the solution lacks,
-                          and merges the files of the application in three ways from the generation recorded in
-                          .hardslice/generation/: updates those the application did not change, merges with git merge-file
+                          the files the template owns (protected files and rule sheets) but hardslice.json, which gains the
+                          keys of the template and keeps its values, adds the files the solution lacks, and merges the
+                          files of the application in three ways from the generation recorded in .hardslice/generation/:
+                          updates those the application did not change, merges with git merge-file
                           those both changed, writing a conflict between git markers, and lists with their diff those
                           without a recorded generation, to merge, and the files the template may have moved with their
                           diff against the new file. Each diff has the headers of git and applies with git apply. Then

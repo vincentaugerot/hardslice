@@ -109,6 +109,18 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
             if (!owned && File.Exists(file))
                 KeepUserSecretsId(file, generatedFile);
             var baseFile = Path.Combine(oldBase, path);
+            // PB-152: hardslice.json gains the keys of the template and keeps the values of the solution.
+            if (path == SettingsMerge.FileName && File.Exists(file) && SettingsMerge.Merge(Text(file), Text(generatedFile)) is { } settings)
+            {
+                if (!SameText(File.ReadAllBytes(file), Encoding.UTF8.GetBytes(settings.Text)))
+                {
+                    plan.Write(plan.Settings, path, Encoding.UTF8.GetBytes(settings.Text));
+                    plan.KeptSettings.AddRange(settings.Kept);
+                }
+
+                continue;
+            }
+
             if (owned || !File.Exists(baseFile))
             {
                 // The files that the template owns, and a file of the application without a recorded generation: dotnet hardslice
@@ -207,6 +219,8 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
             return CheckCommand.Failure;
 
         WriteList(plan.Rewritten, $"HardSlice files rewritten from the template ({plan.Rewritten.Count}). A change made to one of them in the solution is gone: 'git diff' shows it, for a maintainer to put back one that still applies");
+        WriteList(plan.Settings, $"HardSlice settings merged with the template, which adds the keys that they lack and keeps their values ({plan.Settings.Count})");
+        WriteList(plan.KeptSettings, $"Values of {SettingsMerge.FileName} kept, which differ from the template ({plan.KeptSettings.Count}). A maintainer takes the one of the template where the application needs it");
         WriteList(plan.Added, $"Files added from the template ({plan.Added.Count})");
         WriteList(plan.Updated, $"Files of the application updated from the template, unchanged by the application ({plan.Updated.Count})");
         WriteList(plan.Merged, $"Files of the application merged with the template, without conflict ({plan.Merged.Count}). Review each one with 'git diff'");
@@ -228,7 +242,7 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
 
         var left = plan.ToMerge.Count + moved.Length + notGenerated.Length + plan.NoLongerGenerated.Count + plan.DeletedChanged.Count;
         var summary = $"{Count(plan.Rewritten.Count, "HardSlice file")} rewritten, {Count(plan.Added.Count, "file")} added, {plan.Updated.Count} updated, "
-            + $"{plan.Merged.Count} merged, {plan.Removed.Count} removed, {Count(plan.Conflicts.Count, "conflict")} to resolve, {Count(left, "file")} left to merge or to review";
+            + $"{plan.Merged.Count + plan.Settings.Count} merged, {plan.Removed.Count} removed, {Count(plan.Conflicts.Count, "conflict")} to resolve, {Count(left, "file")} left to merge or to review";
         if (left + plan.Conflicts.Count == 0)
         {
             output.WriteLine($"==> Upgrade done: {summary}. Review the changes with 'git diff', then run 'dotnet hardslice check'.");
@@ -269,6 +283,8 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
         public List<string> Added { get; } = [];
         public List<string> Updated { get; } = [];
         public List<string> Merged { get; } = [];
+        public List<string> Settings { get; } = [];
+        public List<string> KeptSettings { get; } = [];
         public List<string> Conflicts { get; } = [];
         public List<string> Removed { get; } = [];
         public List<string> NoLongerGenerated { get; } = [];

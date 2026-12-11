@@ -13,7 +13,10 @@
     "afterCommitHandler": "MyApp.Shared.Messaging.IAfterCommitHandler`1, MyApp",
     "externalEffect": "MyApp.Shared.Messaging.IExternalEffect, MyApp"
   },
+  "routes": {
+    "prefix": ""
+  },
   "shared": {
-    "allowedFolders": ["Messaging", "Persistence", "Behaviors", "Http"]
+    "allowedFolders": ["Messaging", "Persistence", "Behaviors", "Http", "Monitoring"]
   }
 }

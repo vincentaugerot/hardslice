@@ -223,7 +223,7 @@ Chaque règle a un identifiant Roslyn propre, une sévérité par défaut (modif
 | HS014 | Tout handler de commande et tout gestionnaire d'événement de domaine a des tests au chemin de sa slice | Test d'architecture | Les deux |
 | HS015 | L'endpoint d'une slice est dans la slice, s'enregistre dans le `MapGroup` du module et renvoie des `TypedResults` | Analyseur | Slices |
 | **HS016** | **Une slice n'utilise aucun type d'une autre slice** (ni son handler, ni sa commande, ni son DTO). Pour partager : le domaine, un événement ou le contrat du module. Les handlers, validateurs et endpoints sont `internal` | Test d'architecture et analyseur | Slices |
-| **HS017** | **`Shared` reste transverse** : il ne dépend jamais de `Features` ni d'un module, et ne contient que les dossiers autorisés dans `hardslice.json` (par défaut `Messaging`, `Persistence`, `Behaviors`, `Http`) | Test d'architecture | Slices |
+| **HS017** | **`Shared` reste transverse** : il ne dépend jamais de `Features` ni d'un module, et ne contient que les dossiers autorisés dans `hardslice.json` (par défaut `Messaging`, `Persistence`, `Behaviors`, `Http`, `Monitoring`) | Test d'architecture | Slices |
 | **HS018** | **Les tests reflètent les slices** : les tests de `Features/<Module>/<Slice>/` sont au même chemin dans `tests/`. Une slice sans dossier de tests est signalée | Test d'architecture | Slices |
 | HS019 | Les événements de domaine sont nommés au passé (`BookingConfirmed`). Convention de nommage, jamais bloquante : suggestion | Analyseur | Les deux |
 

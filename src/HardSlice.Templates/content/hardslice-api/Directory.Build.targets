@@ -15,6 +15,15 @@
     <HardSliceDomainFiles Condition="Exists('$(_HardSliceDomainTestsFolder)')">$(HardSliceDomainFiles);$([System.String]::Join(';', $([System.IO.Directory]::GetFiles('$(_HardSliceDomainTestsFolder)', '*.cs', 'System.IO.SearchOption.AllDirectories'))))</HardSliceDomainFiles>
   </PropertyGroup>
 
+  <!-- The prefix of the routes of the modules, "prefix" of "routes" in hardslice.json at the root of the solution, such as /api, read by dotnet new
+       hardslice-module through its project binding to put it before the route of a new module. Empty when hardslice.json has none. -->
+  <PropertyGroup>
+    <_HardSliceSettingsFile>$([MSBuild]::GetPathOfFileAbove('hardslice.json', '$(MSBuildProjectDirectory)'))</_HardSliceSettingsFile>
+    <_HardSliceSettings Condition="'$(_HardSliceSettingsFile)' != ''">$([System.IO.File]::ReadAllText('$(_HardSliceSettingsFile)'))</_HardSliceSettings>
+    <_HardSliceRoutePrefixPattern>&quot;routes&quot;\s*:\s*\{\s*&quot;prefix&quot;\s*:\s*&quot;(?&lt;prefix&gt;[^&quot;]*)&quot;</_HardSliceRoutePrefixPattern>
+    <HardSliceRoutePrefix Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_HardSliceSettings)', '$(_HardSliceRoutePrefixPattern)'))">$([System.Text.RegularExpressions.Regex]::Match('$(_HardSliceSettings)', '$(_HardSliceRoutePrefixPattern)').Result('${prefix}'))</HardSliceRoutePrefix>
+  </PropertyGroup>
+
   <!-- HardSliceCheck=build: the build after each edit, the build mode of dotnet hardslice check, which the hooks of the agents run. It skips what
        adds nothing to its verdict, the errors of the compiler and of the analyzers: the OpenAPI document that
        Microsoft.Extensions.ApiDescription.Server writes after each build once the application adds it (docs/deploying.md), which starts
