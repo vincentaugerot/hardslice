@@ -22,6 +22,7 @@ HS011 | HardSlice.Architecture | Error | AsyncUsageAnalyzer
 HS015 | HardSlice.Architecture | Error | SliceEndpointAnalyzer
 HS016 | HardSlice.Architecture | Error | SliceReferenceAnalyzer
 HS019 | HardSlice.Naming | Disabled | DomainEventNameAnalyzer
+HS020 | HardSlice.Architecture | Error | ExternalEffectAnalyzer
 HS900 | HardSlice.Configuration | Error | ClassificationAnalyzer
 HS901 | HardSlice.Configuration | Error | ClassificationAnalyzer
 HS902 | HardSlice.Configuration | Error | ClassificationAnalyzer

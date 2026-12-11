@@ -22,8 +22,8 @@ dotnet hardslice upgrade
 
 ## Documentation
 
-- [Getting started](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.6/docs/getting-started.md)
-- [Agent loop: hooks and protected files](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.6/docs/agent-loop.md)
-- [Rules](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.6/docs/rules.md)
-- [Changelog](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.6/CHANGELOG.md)
+- [Getting started](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.7/docs/getting-started.md)
+- [Agent loop: hooks and protected files](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.7/docs/agent-loop.md)
+- [Rules](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.7/docs/rules.md)
+- [Changelog](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.7/CHANGELOG.md)
 - [License (MIT)](https://github.com/vincentaugerot/hardslice/blob/main/LICENSE)

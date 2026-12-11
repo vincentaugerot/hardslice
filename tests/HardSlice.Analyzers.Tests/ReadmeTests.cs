@@ -164,6 +164,22 @@ public sealed partial class ReadmeTests
             $"Move the rules of AnalyzerReleases.Unshipped.md under '## Release {release}' of AnalyzerReleases.Shipped.md in the commit that sets the version.");
     }
 
+    // PB-165: HS020, published in 0.3.0-preview.5, stayed in AnalyzerReleases.Unshipped.md through the commits of 0.3.0-preview.5 and
+    // 0.3.0-preview.6. The commit that sets a version dates the section of the changelog and ships every rule: while the changelog
+    // has no [Unreleased] section, no rule waits in Unshipped.md.
+    [Fact]
+    public void Analyzer_releases_hold_no_unshipped_rule_once_the_changelog_dates_the_version()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var changelog = File.ReadAllLines(Path.Combine(repositoryRoot, "CHANGELOG.md"));
+        if (changelog.Contains("## [Unreleased]"))
+            return;
+
+        File.ReadAllLines(Path.Combine(repositoryRoot, "src", "HardSlice.Analyzers", "AnalyzerReleases.Unshipped.md"))
+            .Where(line => Regex.IsMatch(line, @"^HS\d{3}\s*\|"))
+            .ShouldBeEmpty($"CHANGELOG.md dates {PackageVersion(repositoryRoot)}: move the rules of AnalyzerReleases.Unshipped.md to AnalyzerReleases.Shipped.md in the commit that sets the version.");
+    }
+
     [Fact]
     public void Readme_lists_every_rule_sheet_the_template_ships_and_no_other()
     {
