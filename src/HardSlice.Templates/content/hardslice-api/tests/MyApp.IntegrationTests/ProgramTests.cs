@@ -16,6 +16,8 @@ public sealed class ProgramTests(PostgresDatabase database)
     private static readonly Type[] RegisteredContracts =
         [typeof(IRequestHandler<,>), typeof(IValidator<>), typeof(IDomainEventHandler<>), typeof(IRecurringCommandCondition<>)];
 
+    // An unknown path answers 404 without credentials, a FallbackPolicy included, which lets a request without endpoint through
+    // (docs/rules/HS015.md).
     [Fact]
     public async Task Starts_and_answers_HTTP_requests_on_its_migrated_database()
     {

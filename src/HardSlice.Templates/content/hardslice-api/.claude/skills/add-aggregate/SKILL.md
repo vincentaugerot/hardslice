@@ -1,6 +1,6 @@
 ---
 name: add-aggregate
-description: Adds an aggregate to a module of this HardSlice solution with dotnet new hardslice-aggregate, a child entity of an aggregate with dotnet new hardslice-entity, or a value object of a module with dotnet new hardslice-value-object, gives it its state, its invariants and their unit tests, maps it and adds its migration, then runs the check. Use when asked to add an aggregate, an entity, a business object or a table that slices will create, change or read, such as a Product in a Catalog module, or the parts of an aggregate, such as the lines of an order, or children that a command writes in bulk. Also use when a mapping changes a table that already holds rows, when an entity stores its state in another shape than the one it shows, in private fields, or a value object in the columns of its row, when two commands may change the same aggregate at the same time, for an aggregate never changed, such as a trace, when a command deletes rows in bulk, and for an enum, a domain service or periods of effect.
+description: Adds an aggregate to a module of this HardSlice solution with dotnet new hardslice-aggregate, a child entity of an aggregate with dotnet new hardslice-entity, or a value object of a module with dotnet new hardslice-value-object, gives it its state, its invariants and their unit tests, maps it and adds its migration, then runs the check. Use when asked to add an aggregate, an entity, a business object or a table that slices will create, change or read, such as a Product in a Catalog module, its parts, such as the lines of an order, or children written in bulk. Also use when a mapping changes a table that already holds rows, when an entity stores its state in another shape than the one it shows, in private fields, or a value object in the columns of its row, with their index, when two commands change the same aggregate at once, for a rule over several aggregates, a save before the commit, an aggregate never changed, such as a trace, rows deleted in bulk, and for an enum, a domain service or periods of effect.
 ---
 
 # Add an aggregate
@@ -249,6 +249,37 @@ Two commands that change the same aggregate at the same time, from two requests,
 
 The test of the model proves that the token is mapped: a migration that records its removal leaves the other tests green, those of the 409 aside, and this one fails. The integration test of the 409 comes with the first command that changes the aggregate, as `add-slice` says: it lets two commands load the aggregate before either saves, then asserts that one commits and the other throws `ConflictException`, the first one held before its commit by `app.HoldBeforeCommit<TCommand>()`.
 
+## An invariant over several aggregates
+
+A rule that holds over several aggregates of a module, such as a team that always keeps an active manager, belongs to no single aggregate, and the concurrency token of one row does not protect it: two commands that each deactivate one of the last two managers each count two, each change a different row, and both commit. The team is left without a manager.
+
+1. The domain still decides. The method of the aggregate receives what it needs of the others as a parameter, such as `member.Deactivate(at, activeManagers)`, which throws a `ConflictException` when the member is the last active manager. Its unit tests pass each count.
+2. The handler, or the service of the contract that the slices of the rule share (`add-slice`), takes a transaction lock before it counts, `await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({ManagersLock})", cancellationToken);`, with a `long` constant for the rule, released by the commit or the rollback of the command. Then it counts, loads the aggregate and calls its method. Every command that can break the rule takes the same lock before its read: they run one after the other, and the second counts what the first committed. A rule that holds per group, such as per team, locks the group alone, `pg_advisory_xact_lock({ManagersLockClass}, hashtext({teamId.ToString()}))` with an `int` constant: the commands of other teams never wait.
+3. Its integration test holds the first command before its commit, sends the second without awaiting it, waits until PostgreSQL shows the second waiting on the lock with `app.WaitUntilAdvisoryLockAwaitedAsync(key)`, or `app.WaitUntilAdvisoryLockOfClassAwaitedAsync(lockClass)` for a lock per group, then releases the first and asserts that one commits and the other answers 409. Without the lock, the second never waits, the wait fails after 30 seconds, and the test with it:
+
+```csharp
+// tests/MyApp.IntegrationTests/Features/<Module>/DeactivateMember/DeactivateMemberTests.cs, a test of the class that receives PostgresDatabase database
+[Fact]
+public async Task Keeps_an_active_manager_when_the_last_two_deactivate_each_other_at_the_same_time()
+{
+    var (first, second) = await TeamScenario.TwoActiveManagersAsync(database);
+    await using var app = new AppFactory(database);
+    using var hold = app.HoldBeforeCommit<DeactivateMemberCommand>();
+    var client = await app.CreateAuthorizedClientAsync(Policies.Manager);
+
+    var held = client.PutAsync($"{TeamModule.Route}/members/{first}/deactivation", null, TestContext.Current.CancellationToken);
+    await hold.WaitUntilHeldAsync(TestContext.Current.CancellationToken);
+    var waiting = client.PutAsync($"{TeamModule.Route}/members/{second}/deactivation", null, TestContext.Current.CancellationToken);
+    await app.WaitUntilAdvisoryLockAwaitedAsync(DeactivateMemberHandler.ManagersLock, TestContext.Current.CancellationToken);
+    hold.Release();
+
+    (await held).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+    (await waiting).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+}
+```
+
+The lock serializes only the commands that take it: a command that changes one of these aggregates without touching the rule, such as the name of a member, takes none, and its concurrency token still answers 409 to a concurrent change of the same row.
+
 ## An aggregate that never changes
 
 An aggregate that a command creates and nothing changes after, such as a trace, an entry of a log or a reading, is generated and completed as any other: the template has no other form for it.
@@ -269,6 +300,14 @@ A command that writes many children of one root at once, such as the millions of
 4. Keep the foreign key to the root immediate, as the migration of the child creates it: PostgreSQL checks each row as it is written, against the root saved before. Never make it `DEFERRABLE INITIALLY DEFERRED` nor remove it to write the children first: a deferred key is checked row by row at the commit, which then takes minutes and outlasts its timeout.
 5. A write that takes longer than the 30 seconds that Npgsql gives a command by default gets a longer timeout in that command only: the `Timeout` of the importer for a `COPY`, `db.Database.SetCommandTimeout(...)` for the SQL that EF Core sends. Never raise it in the connection string, which would change it for every request.
 6. The integration test of the command reads the children back from the database, and checks that a command that fails partway, such as on an invalid row of its source, leaves neither the root nor any child.
+
+## Saving before the commit
+
+A handler saves before the commit only in the cases that this skill and `add-slice` name: to translate a database error into an exception of the domain, to save a root before its children written in bulk, or to let a part of a task read what the part before wrote (`add-module`). `await db.SaveChangesAsync(cancellationToken)` then writes in the transaction of the command, which still commits or rolls back everything.
+
+- The aggregates that the save adds or changes stay tracked, with their domain events, which the pipeline publishes before the commit.
+- EF Core stops tracking the aggregates that the save deletes. Their domain events, such as the one that a method of the aggregate raised before its removal, are taken by `DomainEventPublisher` just before the save and published with the others, in the order of the aggregates, before the commit: a removal through a method of the aggregate keeps its event, saved early or not.
+- A query after the save reads what it wrote, and no longer finds what it deleted. A rollback of the command still undoes everything, the save included.
 
 ## Rows deleted in bulk
 
@@ -385,6 +424,32 @@ private static void MapMeasure(ComplexPropertyBuilder<Measure> measure)
 - The value object stays a `sealed record` of the domain, with no EF Core attribute nor reference, and no setter: a change of the entity replaces it whole, through a method of the entity.
 - Prefer [Mapping private fields](#mapping-private-fields) when the row stores the state in another shape than the value object, such as a list of `TripStop` stored in two arrays, or a collection of value objects of any length: `ComplexProperty` maps one value object, held once or a fixed number of times, column by column.
 
+### An index on the columns of a value object
+
+An index or a constraint on the columns of a value object stored in the row, such as the number of a document unique per type, held in `Number_Prefix` and `Number_Sequence`, cannot be declared in the mapping: EF Core 10 accepts no property of a `ComplexProperty` in `HasIndex`. It goes in the migration of the mapping, through `migrationBuilder.Sql`, `CREATE UNIQUE INDEX "IX_Documents_Number" ON "Documents" ("Type", "Number_Prefix", "Number_Sequence");` in `Up` and `DROP INDEX "IX_Documents_Number";` in `Down`, as step 7 says of a constraint that EF Core cannot model.
+
+- Name it in a comment of the mapping, above its `ComplexProperty`, such as `// Unique per type: IX_Documents_Number, created by the migration AddDocuments.`, so that whoever changes these columns changes the index too.
+- The model of EF Core does not know it: `dotnet ef migrations add` never changes nor drops it, and the integration tests that compare the model with the migrations never see it. A test of the mapping, in `<Aggregate>ConfigurationTests`, reads it from PostgreSQL:
+
+```csharp
+// The unique index of the number of a document, which the migration creates and the model of EF Core does not hold.
+[Fact]
+public async Task Keeps_the_unique_index_of_the_number_of_a_document_by_its_type()
+{
+    await using var db = database.CreateDbContext();
+
+    var definition = await db.Database
+        .SqlQuery<string>($"SELECT indexdef AS \"Value\" FROM pg_indexes WHERE tablename = 'Documents' AND indexname = 'IX_Documents_Number'")
+        .SingleOrDefaultAsync(TestContext.Current.CancellationToken);
+
+    definition.ShouldNotBeNull("The migration of Documents creates no index IX_Documents_Number.");
+    definition.ShouldContain("UNIQUE INDEX");
+    definition.ShouldEndWith("(\"Type\", \"Number_Prefix\", \"Number_Sequence\")");
+}
+```
+
+- The command that breaks it gets the 409 of a unique index, as any creation under a unique key, and its integration test asserts it (`add-slice`).
+
 ## Mapping private fields
 
 When the table stores the state of an entity in another shape than the one the entity shows, such as the stops of a trip stored in two arrays and read as a list of `TripStop`, the entity keeps the stored shape in private fields and shows a read-only view built from them. HS007 accepts private fields, and EF Core reads and writes them by their names. For an aggregate `Trip` generated by `dotnet new hardslice-aggregate`, with its value object `TripStop`:
@@ -446,6 +511,7 @@ These are the workarounds of [Forbidden](../../../AGENTS.md#forbidden); if the c
 - Put an invariant in a handler, a validator or an endpoint instead of the aggregate.
 - Remove the concurrency token `RowVersion` from a mapping, or add, change or remove a child from outside its root, which its token would then not cover.
 - Write children in bulk before their root, through a connection or a transaction of your own, or under a deferred or a missing foreign key.
+- Protect a rule over several aggregates with their concurrency tokens alone, or count them before the lock of the rule.
 - Delete in bulk the rows of another module, through a connection or a transaction of your own, or without the domain checking the counts deleted.
 - Apply a migration that drops or changes a table holding rows without converting them, in both directions, or raise the command timeout in the connection string of the application.
 - Make a mapped private field public, or show the array it holds, so that a slice or a test reaches it.

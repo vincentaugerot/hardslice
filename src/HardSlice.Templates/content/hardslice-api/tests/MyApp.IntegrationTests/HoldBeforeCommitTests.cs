@@ -10,7 +10,8 @@ using MyApp.Shared.Persistence;
 namespace MyApp.IntegrationTests;
 
 // AppFactory.HoldBeforeCommit<TCommand>(), on commands that change a counter of these tests only, mapped as an aggregate is,
-// with its concurrency token on xmin, in a model that only these instances of the application see.
+// with its concurrency token on xmin, in a model that only these instances of the application see. And the wait of a transaction
+// lock that goes with it, WaitUntilAdvisoryLockAwaitedAsync, on locks that two connections of the test take.
 public sealed class HoldBeforeCommitTests(PostgresDatabase database)
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
@@ -57,6 +58,79 @@ public sealed class HoldBeforeCommitTests(PostgresDatabase database)
         var refusal = Should.Throw<InvalidOperationException>(() => app.HoldBeforeCommit<ReadCounter>());
 
         refusal.Message.ShouldBe("HoldBeforeCommit: ReadCounter is no ICommand<TResponse>. Only a command runs in a transaction that commits.");
+    }
+
+    // A lock on one key, such as the constant of a rule over several aggregates: the wait returns once another connection waits for
+    // that key, never for another one.
+    [Fact]
+    public async Task Waits_until_a_connection_waits_for_the_advisory_lock_of_its_key()
+    {
+        var key = Random.Shared.NextInt64();
+        await using var app = new AppFactory(database);
+        await using var holder = database.CreateDbContext();
+        await using var holding = await holder.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await holder.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({key})", TestContext.Current.CancellationToken);
+        await using var other = database.CreateDbContext();
+        await using var otherHolding = await other.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await other.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({key + 1})", TestContext.Current.CancellationToken);
+        var otherWaiting = WaitForLockAsync($"SELECT pg_advisory_xact_lock({key + 1})");
+
+        await app.WaitUntilAdvisoryLockAwaitedAsync(key + 1, TestContext.Current.CancellationToken);
+        await NeverReturnsAsync(token => app.WaitUntilAdvisoryLockAwaitedAsync(key, token));
+        var waiting = WaitForLockAsync($"SELECT pg_advisory_xact_lock({key})");
+        await app.WaitUntilAdvisoryLockAwaitedAsync(key, TestContext.Current.CancellationToken);
+
+        waiting.IsCompleted.ShouldBeFalse();
+        await holding.CommitAsync(TestContext.Current.CancellationToken);
+        await otherHolding.CommitAsync(TestContext.Current.CancellationToken);
+        await waiting.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+        await otherWaiting.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+    }
+
+    // A lock on a class and a value, such as a creation that locks the hash of its unique value: the wait reads the class alone.
+    [Fact]
+    public async Task Waits_until_a_connection_waits_for_an_advisory_lock_of_its_class()
+    {
+        var lockClass = Random.Shared.Next();
+        var value = Guid.NewGuid().ToString();
+        await using var app = new AppFactory(database);
+        await using var holder = database.CreateDbContext();
+        await using var holding = await holder.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await holder.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({lockClass}, hashtext({value}))", TestContext.Current.CancellationToken);
+
+        await NeverReturnsAsync(token => app.WaitUntilAdvisoryLockOfClassAwaitedAsync(lockClass, token));
+        var waiting = WaitForLockAsync($"SELECT pg_advisory_xact_lock({lockClass}, hashtext({value}))");
+        await app.WaitUntilAdvisoryLockOfClassAwaitedAsync(lockClass, TestContext.Current.CancellationToken);
+
+        waiting.IsCompleted.ShouldBeFalse();
+        await holding.CommitAsync(TestContext.Current.CancellationToken);
+        await waiting.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+    }
+
+    // Takes the lock in a transaction of its own, which it commits once it has it.
+    private async Task WaitForLockAsync(FormattableString takeLock)
+    {
+        await using var db = database.CreateDbContext();
+        await using var transaction = await db.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await db.Database.ExecuteSqlAsync(takeLock, TestContext.Current.CancellationToken);
+        await transaction.CommitAsync(TestContext.Current.CancellationToken);
+    }
+
+    // No connection waits: the wait is still polling when the test gives up on it.
+    private static async Task NeverReturnsAsync(Func<CancellationToken, Task> wait)
+    {
+        using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        giveUp.CancelAfter(TimeSpan.FromMilliseconds(200));
+        try
+        {
+            await wait(giveUp.Token);
+        }
+        catch (OperationCanceledException) when (giveUp.IsCancellationRequested)
+        {
+            return;
+        }
+
+        Assert.Fail("The wait returned while no connection waited for the lock.");
     }
 
     // The instance of the tests of the counter: its model maps Counter, and its handlers change it.

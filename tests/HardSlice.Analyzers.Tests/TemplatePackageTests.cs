@@ -4311,7 +4311,7 @@ public sealed class TemplatePackageTests
         duplicate.ShouldContain("`await db.Database.ExecuteSqlAsync($\"SELECT pg_advisory_xact_lock({LockClass}, hashtext({address}))\", cancellationToken);`");
         duplicate.ShouldContain("never a lock on a constant alone, which would serialize every run of the command");
         duplicate.ShouldContain("`using var hold = app.HoldBeforeCommit<<Slice>Command>();`");
-        duplicate.ShouldContain("`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`");
+        duplicate.ShouldContain("`await app.WaitUntilAdvisoryLockOfClassAwaitedAsync(<Slice>Handler.LockClass, TestContext.Current.CancellationToken)`");
         addSlice.ShouldContain("follows [A creation whose duplicate answers like a creation](#a-creation-whose-duplicate-answers-like-a-creation)");
 
         addSlice.ShouldContain("   - two groups of optional filters exclusive of each other, such as the dwelling of a tenant");

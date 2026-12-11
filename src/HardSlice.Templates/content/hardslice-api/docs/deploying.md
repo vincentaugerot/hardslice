@@ -1,6 +1,6 @@
 # Deploying MyApp
 
-The API ships as a container image, built from the `Dockerfile` at the root of the solution. This sheet says what the image holds, what the host gives the container, how the host checks a deployment, how and when the migrations of production are applied, and how the outbox publishes the external effects of the commands. The application owns this file, the `Dockerfile` and `.dockerignore`: adapt them to its host, and write its choices here.
+The API ships as a container image, built from the `Dockerfile` at the root of the solution. This sheet says what the image holds, what the host gives the container, how the host checks a deployment, how and when the migrations of production are applied, how to check that a commit whose check fails is never deployed, and how the outbox publishes the external effects of the commands. The application owns this file, the `Dockerfile` and `.dockerignore`: adapt them to its host, and write its choices here.
 
 ## The image
 
@@ -52,6 +52,16 @@ A deployment runs in this order:
 1. Apply the migrations of the commit to deploy, with `/app/migrate` of its image. The version that still runs keeps working on the migrated database: a migration adds what the new version needs, such as a table, a nullable column or a column with a default.
 2. Deploy the API. The host routes the traffic to it once its health check answers.
 3. A migration that removes or renames what the previous version reads waits for the next deployment: deploy first the version that no longer reads it, then remove it.
+
+## The gate of a deployment
+
+A host that deploys each push of `main`, such as Railway, deploys only a commit whose check passed once it waits for the CI of the commit, `.github/workflows/hardslice.yml`: on Railway, the option `Wait for CI` of the service. Check that gate when the host is set up, and after a change of its settings, without a commit that fails on `main`:
+
+1. Give the host an environment of its own for the check, with the settings of production, the wait for the CI included, its own database and its own variables, that deploys a branch of its own, such as `deploy-gate-check`: on Railway, an environment of the project whose service deploys that branch.
+2. Push to that branch a commit that fails a test, such as an assertion inverted in a unit test, and open a draft pull request of the branch, never merged, so that the CI runs on its commits. The check fails, and the host must not deploy the commit: its deployment waits or is skipped, and the version that runs in that environment keeps running.
+3. Push a commit that reverts it: the check passes, and the host deploys it. Then close the pull request, and remove the branch and the environment.
+
+The commit that fails is written and pushed by a human, never by an agent, which never commits while the check fails: `AGENTS.md` forbids it, and the pre-commit hook refuses it until it is skipped by hand for that branch alone.
 
 ## The outbox
 

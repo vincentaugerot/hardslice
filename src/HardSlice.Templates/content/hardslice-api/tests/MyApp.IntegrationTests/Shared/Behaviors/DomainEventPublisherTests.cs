@@ -46,6 +46,38 @@ public sealed class DomainEventPublisherTests(PostgresDatabase database)
         observations.ShouldBe([new ProbeObservation(id, 1, InTransaction: true), new ProbeObservation(id, 2, InTransaction: true)]);
     }
 
+    // A handler that deletes an aggregate and saves early, such as one whose next step reads what it wrote: the save stops tracking
+    // the aggregate, and the event of its deletion is still published, inside the transaction, in the order of the aggregates.
+    [Fact]
+    public async Task Publishes_the_events_of_an_aggregate_that_the_handler_deleted_and_saved_early()
+    {
+        var (removed, raised) = (Guid.NewGuid(), Guid.NewGuid());
+        await using (var db = database.CreateDbContext())
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                $"CREATE TABLE IF NOT EXISTS \"{RemovableProbe.Table}\" (\"Id\" uuid PRIMARY KEY)", TestContext.Current.CancellationToken);
+            await db.Database.ExecuteSqlAsync(
+                $"INSERT INTO \"DomainEventPublisherRemovableProbes\" (\"Id\") VALUES ({removed})", TestContext.Current.CancellationToken);
+        }
+
+        var observations = new List<ProbeObservation>();
+        await using var app = App(services => services
+            .ConfigureDbContext<AppDbContext>(options => options.ReplaceService<IModelCustomizer, RemovableProbeModelCustomizer>())
+            .AddSingleton(observations)
+            .AddScoped<IRequestHandler<RemoveProbeThenSave, bool>, RemoveProbeThenSaveHandler>()
+            .AddScoped<IDomainEventHandler<ProbeRemoved>, ObservingRemovedProbeHandler>()
+            .AddScoped<IDomainEventHandler<ProbeRaised>, ObservingProbeHandler>());
+        await using var scope = app.Services.CreateAsyncScope();
+
+        await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new RemoveProbeThenSave(removed, raised), TestContext.Current.CancellationToken);
+
+        observations.ShouldBe([new ProbeObservation(removed, 0, InTransaction: true), new ProbeObservation(raised, 1, InTransaction: true)]);
+        await using var reader = database.CreateDbContext();
+        (await reader.Database
+            .SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM \"DomainEventPublisherRemovableProbes\" WHERE \"Id\" = {removed}")
+            .SingleAsync(TestContext.Current.CancellationToken)).ShouldBe(0);
+    }
+
     public sealed record RaiseProbeEvents(Guid Id, int Count) : ICommand<bool>;
 
     public sealed record ProbeRaised(Guid ProbeId, int Order) : IDomainEvent;
@@ -101,6 +133,68 @@ public sealed class DomainEventPublisherTests(PostgresDatabase database)
         public Task Handle(ProbeRaised domainEvent, CancellationToken cancellationToken)
         {
             observations.Add(new ProbeObservation(domainEvent.ProbeId, domainEvent.Order, db.Database.CurrentTransaction is not null));
+            return Task.CompletedTask;
+        }
+    }
+
+    public sealed record RemoveProbeThenSave(Guid Removed, Guid Raised) : ICommand<bool>;
+
+    public sealed record ProbeRemoved(Guid ProbeId) : IDomainEvent;
+
+    // An aggregate of these tests, stored in a table that the test creates: its removal raises an event.
+    public sealed class RemovableProbe : IAggregateRoot
+    {
+        public const string Table = "DomainEventPublisherRemovableProbes";
+
+        private readonly List<IDomainEvent> _domainEvents = [];
+
+        private RemovableProbe(Guid id) => Id = id;
+
+        public Guid Id { get; }
+
+        public void Remove() => _domainEvents.Add(new ProbeRemoved(Id));
+
+        public IReadOnlyList<IDomainEvent> DequeueDomainEvents()
+        {
+            var domainEvents = _domainEvents.ToArray();
+            _domainEvents.Clear();
+            return domainEvents;
+        }
+    }
+
+    private sealed class RemovableProbeModelCustomizer(ModelCustomizerDependencies dependencies) : RelationalModelCustomizer(dependencies)
+    {
+        public override void Customize(ModelBuilder modelBuilder, DbContext context)
+        {
+            base.Customize(modelBuilder, context);
+            modelBuilder.Entity<Probe>().HasKey(probe => probe.Id);
+            modelBuilder.Entity<RemovableProbe>(builder =>
+            {
+                builder.ToTable(RemovableProbe.Table);
+                builder.HasKey(probe => probe.Id);
+            });
+        }
+    }
+
+    // Removes the stored probe, saves early, then tracks a probe that raises an event after it.
+    private sealed class RemoveProbeThenSaveHandler(AppDbContext db) : IRequestHandler<RemoveProbeThenSave, bool>
+    {
+        public async Task<bool> Handle(RemoveProbeThenSave command, CancellationToken cancellationToken)
+        {
+            var probe = await db.Set<RemovableProbe>().SingleAsync(probe => probe.Id == command.Removed, cancellationToken);
+            probe.Remove();
+            db.Remove(probe);
+            await db.SaveChangesAsync(cancellationToken);
+            db.Attach(Probe.Raise(command.Raised, 1));
+            return true;
+        }
+    }
+
+    private sealed class ObservingRemovedProbeHandler(AppDbContext db, List<ProbeObservation> observations) : IDomainEventHandler<ProbeRemoved>
+    {
+        public Task Handle(ProbeRemoved domainEvent, CancellationToken cancellationToken)
+        {
+            observations.Add(new ProbeObservation(domainEvent.ProbeId, 0, db.Database.CurrentTransaction is not null));
             return Task.CompletedTask;
         }
     }

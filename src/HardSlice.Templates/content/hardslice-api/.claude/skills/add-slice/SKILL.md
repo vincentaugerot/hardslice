@@ -1,6 +1,6 @@
 ---
 name: add-slice
-description: Adds a use case to a module of this HardSlice solution, a command that changes state, a system command that only the application sends, or a query that only reads, its endpoint protected by an authorization policy when only some callers may call it, by generating its slice and its tests with dotnet new hardslice-command or hardslice-query, and the condition of a job with hardslice-condition, putting its business rule in the aggregate, registering it, filling its logic and its tests, then running the check. Use when asked to add a use case, an endpoint, a command, a job, a query or a feature to an existing module, such as renaming a product. Also use when a command writes two aggregates, when two slices share a use case or a response, for figures over many rows, shared test data, the tests of a purge or of several slices, a filter repeated, of an enumeration, that needs or excludes another, a creation that hides its duplicate, a link to a request, and to change a published response.
+description: Adds a use case to a module of this HardSlice solution, a command that changes state, a system command that only the application sends, or a query that only reads, its endpoint protected by an authorization policy when only some callers may call it, by generating its slice and its tests with dotnet new hardslice-command or hardslice-query, and the condition of a job with hardslice-condition, putting its business rule in the aggregate, registering it, filling its logic and its tests, then running the check. Use when asked to add a use case, an endpoint, a command, a job, a query or a feature to an existing module, such as renaming a product. Also use when a command writes two aggregates or a cookie, when two slices share a use case or a response, a signed webhook, figures over many rows, shared test data, the tests of a purge or of several slices, a filter repeated, of an enumeration, that needs or excludes another, a creation that hides its duplicate, a link to a request, and to change a published response.
 ---
 
 # Add a slice
@@ -22,7 +22,7 @@ Run every command from the root of the solution, the folder of `MyApp.slnx`. If 
      ```
 
    - the response must not tell what the command found, such as a reset of password that never says whether an account holds the address: `--response accepted`. The endpoint answers 202 whatever the handler returns, a `bool` that only its tests read, and a second integration test sends a command that the handler answers with `false`. A system command refuses it.
-   - the command returns a type that its module shares, such as a session that a login and a change of password write in a cookie: `--response <Type>`, declared in `Features/<Module>/<Type>.cs`. Write the HTTP effect of the endpoint at its `TODO(hardslice):` marker, such as `TypedResults.SignIn`, with each result in the signature of the delegate (HS015).
+   - the command returns a type that its module shares, such as a session that a login and a change of password write in a cookie: `--response <Type>`, declared in `Features/<Module>/<Type>.cs`. Write the HTTP effect of the endpoint at its `TODO(hardslice):` marker, such as `TypedResults.SignIn`, with each result in the signature of the delegate (HS015), as [An HTTP effect of a command](#an-http-effect-of-a-command) says.
    - the command changes an aggregate of one row, generated with `hardslice-aggregate --singleton`, such as the settings of the company: `--aggregate <Aggregate>`, without identifier, `--parameters none` by default or the list of its fields, and `--response none`, answered with 204 whatever the handler returns. The handler loads the row by `<Aggregate>.SingletonId`, or creates it with `<Aggregate>.Create()` when there is none yet.
    - the command receives a file, such as a logo: the type `file`, its only field, such as `--parameters Logo:file`. The command holds a `byte[]?`, the endpoint reads it from a body in `multipart/form-data` up to one byte past `MaxFileBytes` of the validator, 1 MiB to raise to the largest file of the use case, and the tests send a `MultipartFormDataContent`. Send the other values of the use case in a command of their own.
 
@@ -162,7 +162,7 @@ A creation under a unique key whose response must not tell a duplicate apart, su
 
 - the command returns a DTO of values that a duplicate can return too, such as a receipt, with `--response <Dto>`, never the identifier of the aggregate that it created or found;
 - its handler takes a transaction lock keyed on the unique value before its read, `await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({LockClass}, hashtext({address}))", cancellationToken);`, with an `int` constant of the handler for the class of the lock and the value as the unique index stores it, normalized by the domain. Only the commands of the same value wait for each other: never a lock on a constant alone, which would serialize every run of the command, every address. Then it reads whether the value exists, with `AnyAsync`, returns the same response when it does, and creates the aggregate otherwise. The unique index stays, as a guarantee;
-- its integration tests send the same creation twice, one after the other, and assert two identical responses and one row; and they send it twice at the same time: `using var hold = app.HoldBeforeCommit<<Slice>Command>();` holds the first command before its commit, the test sends the second without awaiting it, waits until PostgreSQL shows it waiting on the lock (`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted` greater than zero), then calls `hold.Release()` and asserts two identical responses and one row. Without the lock, the second command passes its read and breaks the index, and the test fails with a 409.
+- its integration tests send the same creation twice, one after the other, and assert two identical responses and one row; and they send it twice at the same time: `using var hold = app.HoldBeforeCommit<<Slice>Command>();` holds the first command before its commit, the test sends the second without awaiting it, waits until PostgreSQL shows it waiting on the lock, `await app.WaitUntilAdvisoryLockOfClassAwaitedAsync(<Slice>Handler.LockClass, TestContext.Current.CancellationToken)`, then calls `hold.Release()` and asserts two identical responses and one row. Without the lock, the second command passes its read and breaks the index, and the test fails with a 409.
 
 ## A response shape that two slices of a module serve
 
@@ -175,7 +175,7 @@ A link to a request of a slice that the domain builds, such as the query string 
 
 ## Test data shared by the slices of a module
 
-The integration tests of a slice create the rows they need. When several slices of a module need the same data, such as a module that reads the aggregates of two other modules, the code that creates it goes in the test folder of the module, `tests/MyApp.IntegrationTests/Features/<Module>/<Name>Scenario.cs`, named after the situation it builds, such as `ServiceDayScenario`, and each test of those slices calls it. It builds the aggregates of another module through their own factories and methods, such as `ScheduleVersion.Import` or `ObservedTrip.FirstSeen`, never by writing their rows in SQL nor by setting their state, so that their rules hold in the tests too. It stores them through `database.CreateDbContext()`, gives each row a key of its own, such as a new `Guid` or a day that no other test uses, and never relies on rows that another test created.
+The integration tests of a slice create the rows they need. When several slices of a module need the same data, such as a module that reads the aggregates of two other modules, the code that creates it goes in the test folder of the module, `tests/MyApp.IntegrationTests/Features/<Module>/<Name>Scenario.cs`, named after the situation it builds, such as `ServiceDayScenario`, and each test of those slices calls it. It builds the aggregates of another module through their own factories and methods, such as `ScheduleVersion.Import` or `ObservedTrip.FirstSeen`, never by writing their rows in SQL nor by setting their state, so that their rules hold in the tests too. It stores them through `database.CreateDbContext()`, gives each row a key of its own, such as a new `Guid` or a day that no other test uses, and never relies on rows that another test created. Reference data that a test declares, such as a list of values, takes a key under the prefix `test-`, and a test of a module that others extend checks only what it declared, as `add-module` says in [Tests of a module that others extend](../add-module/SKILL.md#tests-of-a-module-that-others-extend).
 
 ## The tests of a job over every row that matches a rule
 
@@ -194,6 +194,36 @@ When several queries of the module count the same way, such as a day, a ranking 
 A query that reads a period of a large table, such as the outcomes of 30 days, needs an index that covers it: declare it in the mapping of the aggregate with the columns of its filters first and the columns that it counts as included columns, such as `builder.HasIndex(outcome => new { outcome.ServiceDate, outcome.RouteId }).IncludeProperties(outcome => new { outcome.Status })`, then add its migration. PostgreSQL then counts from the index, without reading the rows.
 
 Its integration tests count rows, so each one takes a database of its own, as [The tests of a job over every row that matches a rule](#the-tests-of-a-job-over-every-row-that-matches-a-rule) says: the generated tests of `--result summary` already do.
+
+## An HTTP effect of a command
+
+A command whose outcome the endpoint turns into an effect of HTTP, such as the cookie of the session that a login opens, never produces the effect in its handler: the transaction of the command can still roll back once the handler returns, and HS005 limits what a handler returns. The command returns the outcome as a type of its module, and its endpoint writes the effect once `IMediator` has returned, after the validation, the handler and the commit.
+
+1. Declare the outcome in the contract of the module, `src/MyApp/Features/<Module>/<Type>.cs`, a record of what the effect needs, such as `public sealed record NewSession(ClaimsPrincipal Principal, bool Persistent);`, shared by the slices that open a session, such as a login and a change of password.
+2. Generate the command with `--response <Type>`, `--response NewSession`. Its handler checks the use case through the domain, such as a password that the stored hash refuses, answered by a `FieldException`, and returns the session.
+3. At the `TODO(hardslice):` marker of the endpoint, write the effect with `TypedResults` and declare it in the signature of the delegate:
+
+   ```csharp
+   group.MapPost("/sessions", async Task<SignInHttpResult> (SignInCommand command, IMediator mediator, CancellationToken cancellationToken) =>
+   {
+       var session = await mediator.Send(command, cancellationToken);
+       return TypedResults.SignIn(session.Principal, new AuthenticationProperties { IsPersistent = session.Persistent });
+   })
+   .ProducesValidationProblem();
+   ```
+
+   A sign-out answers `TypedResults.SignOut()` the same way, after its command.
+4. The integration tests read the effect from the response, such as its `Set-Cookie`, then send a request with the client that kept the cookie and assert what the session opens, and a refused request answers without the effect.
+
+## A webhook signed by its provider
+
+A webhook, such as the bounces that an e-mail provider posts, is a command of its module whose endpoint differs from the one that `hardslice-command` generates: the signature covers the bytes of the body as they arrive, and the provider retries what it does not see accepted. Generate the command with the fields it reads, those that the provider may leave out made optional with `?`, and `--response none`, then rewrite its endpoint and its tests:
+
+1. The endpoint receives the `HttpRequest`, reads the raw body into bytes, under a limit of size, such as `[RequestSizeLimit(64 * 1024)]` on its delegate, checks the signature over those bytes with the secret of the configuration, through a class of the module, such as `ProviderWebhooks.IsSigned(request.Headers, body, secret)`, which compares with `CryptographicOperations.FixedTimeEquals` and refuses a timestamp too old, and only then reads the command from those bytes with `JsonSerializer`, before it sends it. Never bind the command from the body, which would read it a second time.
+2. It answers 401 to a request without signature or with a wrong one, before the command, and 200 to every signed one, whatever the handler returns, a delivery already received or an address unknown included: `Task<Results<Ok, UnauthorizedHttpResult>>`. A command that its validator refuses still answers 400, and a failure of the handler 500, which the provider retries.
+3. It stays on the group of its module, with `.AllowAnonymous()` when a policy covers the group, `.DisableAntiforgery()`, and `.ExcludeFromDescription()`, which keeps it out of the OpenAPI document of the clients of the API.
+4. A delivery that the provider sends twice is received once: an aggregate of the module, such as `WebhookReceipt`, holds the identifier of each delivery under a unique index, created by the command in its transaction. The handler finds the identifier already there and changes nothing, and two deliveries at the same time meet the index, whose 409 the provider retries into a 200.
+5. Its integration tests sign each body as the provider does, with a helper of the test folder of the module, such as `WebhookScenario.Signed(body)`, and post the bytes with `ByteArrayContent`: one test per kind of event, one of a delivery sent twice that answers 200 and changes nothing more, and one of the 401 without signature and with a wrong one, that changes nothing.
 
 ## Protected endpoints
 

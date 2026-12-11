@@ -103,7 +103,8 @@ public sealed class CommandNameTests(PostgresDatabase database)
     }
 #elif (AtStartOnly)
     // RecurringSchedule.AtStart sends the command once when the application starts, and never again until the next start. Each
-    // start sends it again: the second one, on the same database, finds what the first one created and writes nothing.
+    // start sends it again: the second one, on the same database, finds what the first one created and writes nothing. The shared
+    // database holds what other modules and tests created: assert the rows that CommandName declares, by their keys, never the table.
     [Fact]
     public async Task Creates_at_start_what_is_missing_then_never_writes_it_again()
     {
@@ -125,7 +126,7 @@ public sealed class CommandNameTests(PostgresDatabase database)
 #endif
         var again = await second.RunNextAsync();
 
-        Assert.Fail("TODO(hardslice): assert what the first start of CommandName created, read with database.CreateDbContext(), and that the second start wrote nothing, such as the same rows with the same RowVersion.");
+        Assert.Fail("TODO(hardslice): assert what the first start of CommandName created, read with database.CreateDbContext() by the keys it declares, never the whole table, and that the second start wrote nothing, such as the same rows with the same RowVersion.");
     }
 #endif
 #if (AlsoAtStart)
