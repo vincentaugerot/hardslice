@@ -1,18 +1,30 @@
 using System.Net;
 using System.Net.Http.Json;
+#if (ResultIsStream)
+using System.Text;
+#endif
+#if (ResultIsFile)
+using System.Text.Json.Nodes;
+#endif
 #if (HasRequiredQueryStringFilters || HasStringRouteFilters)
 using Microsoft.AspNetCore.Http;
 #endif
 #if (HasBindingRouteFilters)
 using Microsoft.AspNetCore.Mvc;
 #endif
+#if (ResultIsStream)
+using Microsoft.Extensions.DependencyInjection;
+#endif
 #if (!ResultIsComputed)
-using MyApp.Domain.ModuleName;
+using MyApp.Domain.OwnerOfAggregate;
 #endif
 using MyApp.Features.ModuleName;
 using MyApp.Features.ModuleName.QueryName;
-#if (RequireIsConstant)
+#if (RequireIsConstant || CanIsConstant || ResultIsFile)
 using MyApp.Shared.Http;
+#endif
+#if (ResultIsStream)
+using MyApp.Shared.Messaging;
 #endif
 
 namespace MyApp.IntegrationTests.Features.ModuleName.QueryName;
@@ -27,7 +39,7 @@ public sealed class QueryNameTests(PostgresDatabase database)
 #else
     private const string Route = ModuleNameModule.Route + "/query-route";
 #endif
-#if (HasQueryStringFilters)
+#if (HasQueryStringFilters && !ReadsBody)
 
     // A valid value of each filter of the query string.
     private const string QueryString = "?query-string-example";
@@ -98,7 +110,63 @@ public sealed class QueryNameTests(PostgresDatabase database)
 
     // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
 #endif
-#elif (ReadsSingleton)
+#elif (ResultIsFile)
+    [Fact]
+    public async Task Serves_the_file_of_a_stored_aggregate_under_its_tag()
+    {
+        var id = await StoreAggregateName();
+        await using var app = new AppFactory(database);
+
+        var response = await app.CreateClient().GetAsync($"{Route}/{id}", TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Headers.ETag.ShouldNotBeNull();
+        response.Headers.CacheControl.ShouldNotBeNull().NoCache.ShouldBeTrue();
+        var content = await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken);
+        content.ShouldNotBeNull();
+        Assert.Fail("TODO(hardslice): store the AggregateName with a file, then assert its content type, response.Content.Headers.ContentType, and its bytes, content.");
+    }
+
+    // A client that keeps the file asks again with its tag in If-None-Match: 304, without content, under the same tag.
+    [Fact]
+    public async Task Answers_304_to_a_request_that_holds_its_tag()
+    {
+        var id = await StoreAggregateName();
+        await using var app = new AppFactory(database);
+        var served = await app.CreateClient().GetAsync($"{Route}/{id}", TestContext.Current.CancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{Route}/{id}");
+        request.Headers.IfNoneMatch.Add(served.Headers.ETag.ShouldNotBeNull());
+
+        var response = await app.CreateClient().SendAsync(request, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotModified);
+        response.Headers.ETag.ShouldBe(served.Headers.ETag);
+        (await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Returns_404_for_an_unknown_aggregate()
+    {
+        await using var app = new AppFactory(database);
+
+        var response = await app.CreateClient().GetAsync($"{Route}/{Guid.NewGuid()}", TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    // A client generated from the OpenAPI document reads the response as a file of that type, not as JSON.
+    [Fact]
+    public async Task Gives_the_content_type_of_its_file_to_the_OpenAPI_document()
+    {
+        await using var app = new AppFactory(database);
+
+        var document = JsonNode.Parse(await app.CreateClient().GetStringAsync(ApiDocumentServiceCollectionExtensions.DocumentPath, TestContext.Current.CancellationToken))!;
+
+        var responses = document["paths"]![Route + "/{id}"]!["get"]!["responses"]!;
+        responses["200"]!["content"]!.AsObject().Select(content => content.Key).ShouldBe(["application/octet-stream"]);
+        responses["304"].ShouldNotBeNull();
+    }
+POLICY_BY_ID#elif (ReadsSingleton)
     // AggregateName is a singleton: the test runs on a database of its own, where it reads the values by default before the first
     // save, then the row that it stores, while the other tests store theirs in the shared one.
     [Fact]
@@ -263,7 +331,9 @@ public sealed class QueryNameTests(PostgresDatabase database)
     {
         await using var app = new AppFactory(database);
 
-#if (HasRouteFilters && HasQueryStringFilters)
+#if (ReadsBody)
+        var response = await app.CreateClient().PostAsJsonAsync(Route, new QueryNameQuery(ParameterValues), TestContext.Current.CancellationToken);
+#elif (HasRouteFilters && HasQueryStringFilters)
         var response = await app.CreateClient().GetAsync(RouteWith() + QueryString, TestContext.Current.CancellationToken);
 #elif (HasRouteFilters)
         var response = await app.CreateClient().GetAsync(RouteWith(), TestContext.Current.CancellationToken);
@@ -276,11 +346,136 @@ public sealed class QueryNameTests(PostgresDatabase database)
         var dtos = await response.Content.ReadFromJsonAsync<ResultDtoName[]>(TestContext.Current.CancellationToken);
         dtos.ShouldNotBeNull();
         Assert.Fail("TODO(hardslice): assert each ResultDtoName of the list that the handler computes for the filters of the request, and their order, then add a test for each other case of the use case.");
+#elif (ReadsBody)
+        var dto = await response.Content.ReadFromJsonAsync<ResultDtoName>(TestContext.Current.CancellationToken);
+        dto.ShouldNotBeNull();
+        Assert.Fail("TODO(hardslice): assert each value of ResultDtoName that the handler computes for the parameters of the body, then add a test for each other case of the use case.");
 #else
         var dto = await response.Content.ReadFromJsonAsync<ResultDtoName>(TestContext.Current.CancellationToken);
         dto.ShouldNotBeNull();
         Assert.Fail("TODO(hardslice): assert each value of ResultDtoName that the handler computes for the filters of the request, then add a test for each other case of the use case.");
 #endif
+    }
+#if (ComputedNotFound)
+
+    // The handler returns null when nothing matches the request: the endpoint answers 404.
+    [Fact]
+    public async Task Returns_404_when_it_computes_no_dto()
+    {
+        await using var app = new AppFactory(database);
+
+#if (ReadsBody)
+        // TODO(hardslice): send parameters that match nothing, for which the handler returns null.
+        var response = await app.CreateClient().PostAsJsonAsync(Route, new QueryNameQuery(ParameterValues), TestContext.Current.CancellationToken);
+#elif (HasRouteFilters && HasQueryStringFilters)
+        // TODO(hardslice): send filters that match nothing, for which the handler returns null.
+        var response = await app.CreateClient().GetAsync(RouteWith() + QueryString, TestContext.Current.CancellationToken);
+#elif (HasRouteFilters)
+        // TODO(hardslice): send filters that match nothing, for which the handler returns null.
+        var response = await app.CreateClient().GetAsync(RouteWith(), TestContext.Current.CancellationToken);
+#else
+        // TODO(hardslice): send filters that match nothing, for which the handler returns null.
+        var response = await app.CreateClient().GetAsync(Route + QueryString, TestContext.Current.CancellationToken);
+#endif
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+#endif
+#elif (ResultIsStream && HasRouteFilters && HasQueryStringFilters)
+    [Fact]
+    public async Task Writes_its_file_with_its_headers()
+    {
+        var id = await StoreAggregateName();
+        await using var app = new AppFactory(database);
+
+        var response = await app.CreateClient().GetAsync(RouteWith() + QueryString, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("text/csv");
+        response.Content.Headers.ContentDisposition.ShouldNotBeNull().FileName.ShouldBe("query-file-name.csv");
+        var lines = (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        lines.ShouldContain(id.ToString());
+        Assert.Fail("TODO(hardslice): store the AggregateName that the file holds, and another one that it leaves out if the query selects them, then assert each line of the file and their order.");
+    }
+
+    // The handler returns before it reads a row: the endpoint writes them once the response starts, so a row stored in between is in
+    // the file.
+    [Fact]
+    public async Task Reads_no_row_before_the_endpoint_writes_the_file()
+    {
+        await using var app = new AppFactory(database);
+        await using var scope = app.Services.CreateAsyncScope();
+        var file = await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new QueryNameQuery(ParameterValues), TestContext.Current.CancellationToken);
+        var id = await StoreAggregateName();
+        using var output = new MemoryStream();
+
+        await file.WriteAsync(output, TestContext.Current.CancellationToken);
+
+        Encoding.UTF8.GetString(output.ToArray()).ShouldContain(id.ToString());
+    }
+#elif (ResultIsStream && HasRouteFilters)
+    [Fact]
+    public async Task Writes_its_file_with_its_headers()
+    {
+        var id = await StoreAggregateName();
+        await using var app = new AppFactory(database);
+
+        var response = await app.CreateClient().GetAsync(RouteWith(), TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("text/csv");
+        response.Content.Headers.ContentDisposition.ShouldNotBeNull().FileName.ShouldBe("query-file-name.csv");
+        var lines = (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        lines.ShouldContain(id.ToString());
+        Assert.Fail("TODO(hardslice): store the AggregateName that the file holds, and another one that it leaves out if the query selects them, then assert each line of the file and their order.");
+    }
+
+    // The handler returns before it reads a row: the endpoint writes them once the response starts, so a row stored in between is in
+    // the file.
+    [Fact]
+    public async Task Reads_no_row_before_the_endpoint_writes_the_file()
+    {
+        await using var app = new AppFactory(database);
+        await using var scope = app.Services.CreateAsyncScope();
+        var file = await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new QueryNameQuery(ParameterValues), TestContext.Current.CancellationToken);
+        var id = await StoreAggregateName();
+        using var output = new MemoryStream();
+
+        await file.WriteAsync(output, TestContext.Current.CancellationToken);
+
+        Encoding.UTF8.GetString(output.ToArray()).ShouldContain(id.ToString());
+    }
+#elif (ResultIsStream)
+    [Fact]
+    public async Task Writes_its_file_with_its_headers()
+    {
+        var id = await StoreAggregateName();
+        await using var app = new AppFactory(database);
+
+        var response = await app.CreateClient().GetAsync(Route + QueryString, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("text/csv");
+        response.Content.Headers.ContentDisposition.ShouldNotBeNull().FileName.ShouldBe("query-file-name.csv");
+        var lines = (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        lines.ShouldContain(id.ToString());
+        Assert.Fail("TODO(hardslice): store the AggregateName that the file holds, and another one that it leaves out if the query selects them, then assert each line of the file and their order.");
+    }
+
+    // The handler returns before it reads a row: the endpoint writes them once the response starts, so a row stored in between is in
+    // the file.
+    [Fact]
+    public async Task Reads_no_row_before_the_endpoint_writes_the_file()
+    {
+        await using var app = new AppFactory(database);
+        await using var scope = app.Services.CreateAsyncScope();
+        var file = await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new QueryNameQuery(ParameterValues), TestContext.Current.CancellationToken);
+        var id = await StoreAggregateName();
+        using var output = new MemoryStream();
+
+        await file.WriteAsync(output, TestContext.Current.CancellationToken);
+
+        Encoding.UTF8.GetString(output.ToArray()).ShouldContain(id.ToString());
     }
 #else
     [Fact]
@@ -311,7 +506,9 @@ public sealed class QueryNameTests(PostgresDatabase database)
     {
         await using var app = new AppFactory(database);
 
-#if (HasRouteFilters)
+#if (ReadsBody)
+        var response = await app.CreateClient().PostAsJsonAsync(Route, new { }, TestContext.Current.CancellationToken);
+#elif (HasRouteFilters)
         var response = await app.CreateClient().GetAsync(RouteWith(), TestContext.Current.CancellationToken);
 #else
         var response = await app.CreateClient().GetAsync(Route, TestContext.Current.CancellationToken);
@@ -406,13 +603,70 @@ public sealed class QueryNameTests(PostgresDatabase database)
         await using var app = new AppFactory(database);
         var anonymous = app.CreateClient();
 
-#if (HasRouteFilters && HasQueryStringFilters)
+#if (ReadsBody)
+        var response = await anonymous.PostAsJsonAsync(Route, new QueryNameQuery(ParameterValues), TestContext.Current.CancellationToken);
+#elif (HasRouteFilters && HasQueryStringFilters)
         var response = await anonymous.GetAsync(RouteWith() + QueryString, TestContext.Current.CancellationToken);
 #elif (HasRouteFilters)
         var response = await anonymous.GetAsync(RouteWith(), TestContext.Current.CancellationToken);
 #else
         var response = await anonymous.GetAsync(Route + QueryString, TestContext.Current.CancellationToken);
 #endif
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
+#endif
+#elif (ResultIsStream)
+    [Fact]
+    public async Task Writes_its_file_with_its_headers()
+    {
+        var id = await StoreAggregateName();
+        await using var app = new AppFactory(database);
+
+        var response = await app.CreateClient().GetAsync(Route, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("text/csv");
+        response.Content.Headers.ContentDisposition.ShouldNotBeNull().FileName.ShouldBe("query-file-name.csv");
+        var lines = (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        lines.ShouldContain(id.ToString());
+        Assert.Fail("TODO(hardslice): store the AggregateName that the file holds, and another one that it leaves out if the query selects them, then assert each line of the file and their order.");
+    }
+
+    // The handler returns before it reads a row: the endpoint writes them once the response starts, so a row stored in between is in
+    // the file.
+    [Fact]
+    public async Task Reads_no_row_before_the_endpoint_writes_the_file()
+    {
+        await using var app = new AppFactory(database);
+        await using var scope = app.Services.CreateAsyncScope();
+        var file = await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new QueryNameQuery(), TestContext.Current.CancellationToken);
+        var id = await StoreAggregateName();
+        using var output = new MemoryStream();
+
+        await file.WriteAsync(output, TestContext.Current.CancellationToken);
+
+        Encoding.UTF8.GetString(output.ToArray()).ShouldContain(id.ToString());
+    }
+#if (SendsPolicyClient)
+
+#if (RequireIsGiven)
+    // The policy AuthorizationPolicyName refuses a request without authentication before the endpoint: its 401 is not in the signature
+    // of the endpoint (HS015), this test stands for it. The other tests send the client of the policy, which AppFactory holds.
+#else
+    // The policy of the group of the module, ModuleNameModule.Policy, refuses a request without authentication before the endpoint: its
+    // 401 is not in the signature of the endpoint (HS015), this test stands for it. The other tests send the client of the policy,
+    // which AppFactory holds.
+#endif
+    [Fact]
+    public async Task Rejects_a_request_without_authentication_before_its_handler()
+    {
+        await using var app = new AppFactory(database);
+        var anonymous = app.CreateClient();
+
+        var response = await anonymous.GetAsync(Route, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
@@ -442,6 +696,20 @@ public sealed class QueryNameTests(PostgresDatabase database)
         Assert.Fail("TODO(hardslice): assert each value of ResultDtoName that the handler computes.");
 #endif
     }
+#if (ComputedNotFound)
+
+    // The handler returns null when there is nothing to compute: the endpoint answers 404.
+    [Fact]
+    public async Task Returns_404_when_it_computes_no_dto()
+    {
+        await using var app = new AppFactory(database);
+
+        // TODO(hardslice): set up the case of the use case for which the handler returns null, such as through WithWebHostBuilder.
+        var response = await app.CreateClient().GetAsync(Route, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+#endif
 #if (SendsPolicyClient)
 
 #if (RequireIsGiven)
@@ -503,6 +771,61 @@ public sealed class QueryNameTests(PostgresDatabase database)
 
     // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
 #endif
+#endif
+#if (CanIsGiven)
+
+    // CanPropertyName is true for the client of the policy CanPolicyName and false for another one, which the endpoint admits all the
+    // same. When the endpoint requires a policy too, AuthorizedClients gives the client of CanPolicyName that policy as well.
+    [Fact]
+    public async Task Tells_each_client_whether_it_satisfies_the_policy_of_CanPropertyName()
+    {
+#if (ReadsById)
+        var id = await StoreAggregateName();
+        await using var app = new AppFactory(database);
+        var route = $"{Route}/{id}";
+#elif (ReadsByKey)
+        await StoreAggregateName();
+        await using var app = new AppFactory(database);
+        var route = RouteWith();
+#elif (ResultIsSummary)
+        await using var isolated = await database.CreateIsolatedAsync();
+        await StoreAggregateName(isolated);
+        await using var app = new AppFactory(isolated);
+#else
+        await using var app = new AppFactory(database);
+#endif
+#if (ReadsBody)
+        var query = new QueryNameQuery(ParameterValues);
+
+        var allowed = await (await (await app.CreateAuthorizedClientAsync(CanPolicyArgument)).PostAsJsonAsync(Route, query, TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<ResultDtoName>(TestContext.Current.CancellationToken);
+        var other = await (await app.CreateClient().PostAsJsonAsync(Route, query, TestContext.Current.CancellationToken))
+            .Content.ReadFromJsonAsync<ResultDtoName>(TestContext.Current.CancellationToken);
+#else
+#if (ResultIsPage)
+        var route = PageRoute(1);
+#elif ((ResultIsSummary || ResultIsComputed) && HasRouteFilters && HasQueryStringFilters)
+        var route = RouteWith() + QueryString;
+#elif ((ResultIsSummary || ResultIsComputed) && HasRouteFilters)
+        var route = RouteWith();
+#elif ((ResultIsSummary || ResultIsComputed) && ResultTakesFilters)
+        var route = Route + QueryString;
+#elif (!ReadsById && !ReadsByKey)
+        var route = Route;
+#endif
+
+#if (ResultIsPage)
+        var allowed = await (await app.CreateAuthorizedClientAsync(CanPolicyArgument)).GetFromJsonAsync<ResultPageName>(route, TestContext.Current.CancellationToken);
+        var other = await app.CreateClient().GetFromJsonAsync<ResultPageName>(route, TestContext.Current.CancellationToken);
+#else
+        var allowed = await (await app.CreateAuthorizedClientAsync(CanPolicyArgument)).GetFromJsonAsync<ResultDtoName>(route, TestContext.Current.CancellationToken);
+        var other = await app.CreateClient().GetFromJsonAsync<ResultDtoName>(route, TestContext.Current.CancellationToken);
+#endif
+#endif
+
+        allowed.ShouldNotBeNull().CanPropertyName.ShouldBeTrue();
+        other.ShouldNotBeNull().CanPropertyName.ShouldBeFalse();
+    }
 #endif
 #if (!ResultIsComputed)
 

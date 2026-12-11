@@ -44,6 +44,16 @@ public sealed class CommandNameValidatorTests
             .ShouldNotHaveAnyValidationErrors();
     }
 #endif
+#if (ReceivesFile)
+
+    [Fact]
+    public void Refuses_a_file_beyond_its_limit()
+    {
+        var result = _validator.TestValidate(new CommandNameCommand(new byte[CommandNameValidator.MaxFileBytes + 1]));
+
+        result.ShouldHaveValidationErrorFor(command => command.FileFieldName);
+    }
+#endif
 #if (FieldsIsList && HasOptionalGuids)
 
     // An optional identifier may be left out, never given empty.

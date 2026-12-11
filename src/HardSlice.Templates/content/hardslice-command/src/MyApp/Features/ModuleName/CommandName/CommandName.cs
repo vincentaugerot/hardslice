@@ -179,6 +179,11 @@ public sealed record ResponseTypeName(Guid Id);
 // Checks the shape of the input only: business rules stay in the aggregate.
 internal sealed class CommandNameValidator : AbstractValidator<CommandNameCommand>
 {
+#if (ReceivesFile)
+    // The most bytes of FileFieldName, which the endpoint reads one byte past at most: raise it to the largest file of the use case.
+    internal const int MaxFileBytes = 1024 * 1024;
+
+#endif
 #if (FieldsIsList && HasOptionalFields)
     // An optional field has no rule of presence: each rule of its value runs only when it is given, under
     // .When(command => command.FirstOptionalFieldName is not null, ApplyConditionTo.CurrentValidator).
@@ -249,6 +254,11 @@ internal static class CommandNameEndpoint
     // The policy AuthorizationPolicyName answers 401 or 403 before the delegate runs: those responses are not in its signature (HS015),
     // and an integration test asserts the 401.
 #endif
+#if (ReceivesFile)
+    // The file comes in a body in multipart/form-data, under the name file-form-name, read up to the limit of the validator.
+    // DisableAntiforgery: the API authenticates its clients without a cookie that another site could make a browser send. An
+    // application whose session is a cookie checks the token of antiforgery of its form instead.
+#endif
 #if (ResponseIsAlwaysAccepted)
     // 202 whatever CommandNameHandler returns: the response never tells what the command found, such as whether an account holds an
     // address.
@@ -290,12 +300,12 @@ internal static class CommandNameEndpoint
                 return FixedResultValue;
             })RequireAuthorizationChain;
 #elif (ResponseIsFixedStatus)
-        group.MapPost("/command-route", async Task<FixedResultType> (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
+        group.MapPost("/command-route", async Task<FixedResultType> (CommandBodyParameter, IMediator mediator, CancellationToken cancellationToken) =>
             {
-                await mediator.Send(command, cancellationToken);
+                await mediator.Send(SentCommand, cancellationToken);
                 return FixedResultValue;
             })
-            .ProducesValidationProblem()RequireAuthorizationChain;
+            .ProducesValidationProblem()FileEndpointChainRequireAuthorizationChain;
 #elif (ReadsRouteFields && HasBodyFields && ResponseIsNone)
         group.MapPost("/command-route", async Task<Results<NoContent, NotFound>> (RouteFieldParameters CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
                 await mediator.Send(command with { RouteFieldAssignments }, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())
@@ -340,19 +350,19 @@ internal static class CommandNameEndpoint
             .ProducesValidationProblem()
             .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven && ResponseIsNone)
-        group.MapPost("/command-route", async Task<Results<NoContent, NotFound>> (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
-                await mediator.Send(command, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())
-            .ProducesValidationProblem()
+        group.MapPost("/command-route", async Task<Results<NoContent, NotFound>> (CommandBodyParameter, IMediator mediator, CancellationToken cancellationToken) =>
+                await mediator.Send(SentCommand, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())
+            .ProducesValidationProblem()FileEndpointChain
             .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven && DtoOrNotFound)
-        group.MapPost("/command-route", async Task<Results<Ok<ResponseTypeName>, NotFound>> (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
-                await mediator.Send(command, cancellationToken) is { } response ? TypedResults.Ok(response) : TypedResults.NotFound())
-            .ProducesValidationProblem()
+        group.MapPost("/command-route", async Task<Results<Ok<ResponseTypeName>, NotFound>> (CommandBodyParameter, IMediator mediator, CancellationToken cancellationToken) =>
+                await mediator.Send(SentCommand, cancellationToken) is { } response ? TypedResults.Ok(response) : TypedResults.NotFound())
+            .ProducesValidationProblem()FileEndpointChain
             .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (RequireIsGiven)
-        group.MapPost("/command-route", async (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
-                TypedResults.Ok(await mediator.Send(command, cancellationToken)))
-            .ProducesValidationProblem()
+        group.MapPost("/command-route", async (CommandBodyParameter, IMediator mediator, CancellationToken cancellationToken) =>
+                TypedResults.Ok(await mediator.Send(SentCommand, cancellationToken)))
+            .ProducesValidationProblem()FileEndpointChain
             .RequireAuthorization(AuthorizationPolicyArgument);
 #elif (ParametersIsNone)
         group.MapPost("/command-route", async (IMediator mediator, CancellationToken cancellationToken) =>
@@ -370,17 +380,31 @@ internal static class CommandNameEndpoint
                 TypedResults.Ok(await mediator.Send(new CommandNameCommand(id), cancellationToken)))
             .ProducesValidationProblem();
 #elif (ResponseIsNone)
-        group.MapPost("/command-route", async Task<Results<NoContent, NotFound>> (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
-                await mediator.Send(command, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())
-            .ProducesValidationProblem();
+        group.MapPost("/command-route", async Task<Results<NoContent, NotFound>> (CommandBodyParameter, IMediator mediator, CancellationToken cancellationToken) =>
+                await mediator.Send(SentCommand, cancellationToken) ? TypedResults.NoContent() : TypedResults.NotFound())
+            .ProducesValidationProblem()FileEndpointChain;
 #elif (DtoOrNotFound)
-        group.MapPost("/command-route", async Task<Results<Ok<ResponseTypeName>, NotFound>> (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
-                await mediator.Send(command, cancellationToken) is { } response ? TypedResults.Ok(response) : TypedResults.NotFound())
-            .ProducesValidationProblem();
+        group.MapPost("/command-route", async Task<Results<Ok<ResponseTypeName>, NotFound>> (CommandBodyParameter, IMediator mediator, CancellationToken cancellationToken) =>
+                await mediator.Send(SentCommand, cancellationToken) is { } response ? TypedResults.Ok(response) : TypedResults.NotFound())
+            .ProducesValidationProblem()FileEndpointChain;
 #else
-        group.MapPost("/command-route", async (CommandNameCommand command, IMediator mediator, CancellationToken cancellationToken) =>
-                TypedResults.Ok(await mediator.Send(command, cancellationToken)))
-            .ProducesValidationProblem();
+        group.MapPost("/command-route", async (CommandBodyParameter, IMediator mediator, CancellationToken cancellationToken) =>
+                TypedResults.Ok(await mediator.Send(SentCommand, cancellationToken)))
+            .ProducesValidationProblem()FileEndpointChain;
+#endif
+#if (ReceivesFile)
+
+    // Reads the file up to one byte past CommandNameValidator.MaxFileBytes, which the validator then refuses: a larger file never sits
+    // whole in the command. A request without it sends null, which the validator refuses when the field is required.
+    private static async Task<byte[]?> ReadFileAsync(IFormFile? file, CancellationToken cancellationToken)
+    {
+        if (file is null)
+            return null;
+        var content = new byte[Math.Min(file.Length, CommandNameValidator.MaxFileBytes + 1L)];
+        await using var stream = file.OpenReadStream();
+        await stream.ReadExactlyAsync(content, cancellationToken);
+        return content;
+    }
 #endif
 }
 #endif

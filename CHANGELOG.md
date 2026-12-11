@@ -31,6 +31,12 @@ Every version of the three packages, `HardSlice.Templates`, `HardSlice.Analyzers
 - `hardslice-command --response accepted` answers 202 whatever the command returns, for a response that must not tell what it found, such as a reset of password: the command returns a `bool` that only its tests read, and a second integration test sends a command that its handler answers with `false`. It is refused without endpoint.
 - `hardslice-command --response <Type>` takes a type of the contract of the module, `Features/<Module>/<Type>.cs`, such as a session that several slices return: the slice does not declare it again, and a `TODO(hardslice):` marker above the endpoint asks to turn it into the HTTP effect of the endpoint, such as a cookie of session.
 - `hardslice-aggregate --singleton` makes an aggregate of one row for the whole application: a constant identifier, `<Aggregate>.SingletonId` in `<Aggregate>.Singleton.cs`, a factory method that gives it, an identifier without `New()`, and a test of two first saves at the same time, which store one row. `hardslice-query --aggregate` reads it without identifier and answers its values by default until its first save, and `hardslice-command --aggregate` changes it without identifier, with `--parameters none` by default and `--response none` answered with 204.
+- `hardslice-query --result file` serves a file by the identifier of its aggregate, a DTO `(Tag, ContentType, Content)` written by `TypedResults.Stream` with its tag as `ETag`, `Cache-Control: no-cache`, 304 to a request whose `If-None-Match` holds the tag, and its content type in the OpenAPI document. Its integration tests read the file, its 304, its 404 and its content type in the document.
+- `hardslice-query --result stream` writes a large file as it reads it: the query returns `FileStreamDto(FileName, ContentType, WriteAsync)`, a new type of `Shared/Messaging`, whose function the endpoint runs after the pipeline with `TypedResults.Stream`. HS006 examines that function as the rest of the handler, and the sheet of HS006 shows it. Its integration tests read the bytes and the headers, and check that no row is read before the function runs.
+- `hardslice-query --result computed --not-found` answers its `null` DTO with 404, and `--method POST` binds the query of `--result computed` from the JSON body of the request, with its validator and outside any transaction.
+- `hardslice-query --can <policy>` adds `bool Can<Policy>` to the DTO, or to the page, set by the endpoint with `IAuthorizationService` for the client of the request, with an integration test that reads it true for the client of the policy and false for another one.
+- `hardslice-query --aggregate <Module>.<Aggregate>` reads the aggregate of another module, such as `--aggregate Team.TeamMember` from the module `Auth`.
+- The type `file` of `hardslice-command --parameters`, such as `Logo:file`, the only field of the command: a `byte[]?` that the endpoint reads from an `IFormFile?` in `multipart/form-data` up to one byte past `MaxFileBytes` of the validator, which refuses a larger file. Its integration tests send a `MultipartFormDataContent`: the valid command, a file beyond the limit and a form without the file.
 
 ### Upgrading from 0.3.0-preview.6
 
@@ -41,6 +47,8 @@ A slice generated before keeps its endpoints: `dotnet new hardslice-command` cha
 A validator written by hand for an optional field, with its rules under `When`, and a list read page by page rewritten from `--result filtered` stay as they are: the next ones can be generated with `?` and `--result page`.
 
 An endpoint rewritten by hand to answer 202 or 204 whatever its command returns, or to write the session that its command returns, stays as it is, `git grep -n "Task<Accepted>\|Task<NoContent>\|SignIn" -- src/*/Features`. An aggregate of one row written by hand keeps its identifier: `<Aggregate>.Singleton.cs`, with `public static readonly <Aggregate>Id SingletonId`, makes its next queries and commands find it.
+
+A file served or received by an endpoint written by hand stays as it is. A new slice of `--result stream` needs `Shared/Messaging/FileStreamDto.cs`, which `dotnet hardslice upgrade` adds to a solution generated before.
 
 ## [0.3.0-preview.6] - 2026-12-10
 

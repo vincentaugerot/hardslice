@@ -32,6 +32,14 @@
     "Dto": {
       "longName": "dto",
       "shortName": ""
+    },
+    "NotFound": {
+      "longName": "not-found",
+      "shortName": ""
+    },
+    "Can": {
+      "longName": "can",
+      "shortName": ""
     }
   }
 }

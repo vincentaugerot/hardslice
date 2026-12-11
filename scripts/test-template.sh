@@ -5169,6 +5169,185 @@ CODE
   mv "$work/Program-responses.cs.backup" "$app_src/Program.cs"
 }
 
+# PB-157: the shapes of a query and of a command that serve, write and receive files. In module <module>, with its aggregate
+# <aggregate>: GetPhotoFile (--result file), ExportPhotos (--result stream), ExportDayPhotos (--result stream, filtered by the route
+# and the query string), PreviewCaption (--result computed --method POST --not-found), GetPhoto and ListPhotoPage (--can
+# ProbeSessions.Admin, the policy of write_probe_session_scheme), UploadPhoto (--parameters Content:file), and, in module <reader>,
+# GetDeskPhoto, which reads <module>.<aggregate>. Before, the shapes they cannot take are refused with exit 105. The check fails on
+# their TODO(hardslice): tests only, the 304, the content type of the OpenAPI document, the 404 and the 400 of a file beyond its
+# limit or missing passing as generated, then passes after their reference completion. Program.cs, AppFactory and the migrations
+# are restored and the modules removed at the end.
+probe_query_shapes() {
+  local module="$1"
+  local reader="$2"
+  local aggregate="$3"
+  local project="src/$app_name/$app_name.csproj"
+  local migrations="$app_src/Shared/Persistence/Migrations"
+  local app_factory="$app/tests/$app_name.IntegrationTests/AppFactory.cs"
+  local features="$app_src/Features/$module"
+  local tests="$app/tests/$app_name.IntegrationTests/Features/$module"
+  local prefix="$app_name.IntegrationTests.Features.$module"
+  local refusal
+  local generated
+  local expected
+  local caption_dto
+  local -a fields
+
+  cp "$app_src/Program.cs" "$work/program-policy.backup"
+  cp "$app_factory" "$work/app-factory-shapes.backup"
+  [[ ! -d "$migrations" ]] || cp -r "$migrations" "$work/shapes-migrations.backup"
+
+  echo "==> Generating the modules $module, with its aggregate $aggregate, and $reader in $app_name, whose session scheme is in Shared/Http"
+  write_probe_session_scheme
+  generate_module "$module"
+  register_module "$module_output"
+  generate_aggregate "$module" "$aggregate"
+  # The aggregate keeps its generated state: the TODO(hardslice): of its unit test is not the subject of the probe.
+  sed '/^        Assert\.Fail("TODO(hardslice): /,/");$/d' "$app/tests/$app_name.Tests/Domain/$module/${aggregate}Tests.cs" > "$work/test.cs"
+  mv "$work/test.cs" "$app/tests/$app_name.Tests/Domain/$module/${aggregate}Tests.cs"
+  generate_module "$reader"
+  register_module "$module_output"
+  if ! { grep -Fxq "using $app_name.Shared.Http;" "$work/app-factory-shapes.backup" || printf 'using %s.Shared.Http;\n' "$app_name"; awk '
+      /^    internal static readonly Dictionary<string, Func<WebApplicationFactory<Program>, Task<HttpClient>>> AuthorizedClients =$/ { declared = 1 }
+      { print }
+      declared && /^        \{$/ && !added {
+        print "            [ProbeSessions.Admin] = async app =>"
+        print "            {"
+        print "                var client = app.CreateClient();"
+        print "                var session = await client.PostAsync(ProbeSessions.Route + \"?role=admin\", content: null, TestContext.Current.CancellationToken);"
+        print "                session.EnsureSuccessStatusCode();"
+        print "                return client;"
+        print "            },"
+        added = 1
+      }
+      END { if (!added) exit 1 }' "$work/app-factory-shapes.backup"; } > "$app_factory"; then
+    echo "error: the AppFactory of $app_name has no AuthorizedClients to hold the client of ProbeAdmin." >&2
+    exit 1
+  fi
+
+  echo "==> Checking that dotnet new hardslice-query and hardslice-command refuse the shapes of a file or of --can that they cannot take in $app_name"
+  for refusal in "hardslice-query|--not-found on a list|--not-found answers 404 to the null DTO of --result computed|--aggregate|$aggregate|--result|many|--not-found" \
+    "hardslice-query|POST without parameters|--method POST binds the parameters of the query from the JSON body of the request|--result|computed|--method|POST" \
+    "hardslice-query|POST with a route parameter|--method POST reads every parameter of the query from the JSON body of the request, while --route '/captions/{text}' holds a route parameter|--result|computed|--method|POST|--parameters|Text:string|--route|captions/{text}" \
+    "hardslice-query|a DTO of a stream|--result stream returns the FileStreamDto of Shared/Messaging|--aggregate|$aggregate|--result|stream|--dto|RowDto" \
+    "hardslice-query|--can on a stream|--can adds CanAdmin to the one DTO of the response|--aggregate|$aggregate|--result|stream|--can|ProbeSessions.Admin" \
+    "hardslice-query|a policy of --can with a space|--can 'probe admin' is not the name of a policy that the template can write|--aggregate|$aggregate|--can|probe admin" \
+    "hardslice-query|an aggregate of another module that is not PascalCase|--aggregate '$module.photo' is not PascalCase|--aggregate|$module.photo" \
+    "hardslice-command|a file beside another field|--parameters 'Content:file,Caption:string' gives a field the type file, which the command receives alone|--parameters|Content:file,Caption:string" \
+    "hardslice-command|a file beside a field of the route|gives a field the type file, which the command receives alone, in a body in multipart/form-data, while it has other fields, from --parameters or from --route '/photos/{id:guid}/content'|--parameters|Content:file|--route|photos/{id:guid}/content" \
+    "hardslice-command|a file without endpoint|--parameters 'Content:file' gives a field the type file, which an endpoint reads from its body in multipart/form-data, while the command has no endpoint|--parameters|Content:file|--endpoint|none"; do
+    IFS='|' read -r -a fields <<< "$refusal"
+    expect_item_refused "${fields[0]}" "${fields[1]}" "${fields[2]}" --project "$project" --module "$module" --name ProbeShape "${fields[@]:3}"
+    if [[ "$item_refused_status" != 105 ]]; then
+      echo "error: dotnet new ${fields[0]} refused ${fields[1]} with exit $item_refused_status instead of 105." >&2
+      exit 1
+    fi
+  done
+
+  echo "==> Generating the file, the streams, the computed query by POST, the queries of --can and the command that receives a file in $module, and $reader/GetDeskPhoto of $module.$aggregate, in $app_name"
+  generate_query "$module" GetPhotoFile --aggregate "$aggregate" --result file --route photo-files
+  register_slice hardslice-query "$query_output"
+  generate_query "$module" ExportPhotos --aggregate "$aggregate" --result stream --route photos/export
+  register_slice hardslice-query "$query_output"
+  generate_query "$module" ExportDayPhotos --aggregate "$aggregate" --result stream --route 'photos/export/{day}' --parameters Day:DateOnly,Label:string?
+  register_slice hardslice-query "$query_output"
+  generate_query "$module" PreviewCaption --result computed --method POST --not-found --parameters Text:string --route captions/preview
+  register_slice hardslice-query "$query_output"
+  generate_query "$module" GetPhoto --aggregate "$aggregate" --route photos --can ProbeSessions.Admin
+  if [[ "$query_output" != *"The endpoint fills CanAdmin of the DTO through IAuthorizationService with the authorization policy ProbeSessions.Admin"* ]]; then
+    printf '%s\n' "$query_output" >&2
+    echo "error: dotnet new hardslice-query --can did not say what its policy asks." >&2
+    exit 1
+  fi
+  register_slice hardslice-query "$query_output"
+  generate_query "$module" ListPhotoPage --aggregate "$aggregate" --result page --route photos/pages --can ProbeSessions.Admin
+  register_slice hardslice-query "$query_output"
+  generate_command "$module" UploadPhoto --parameters Content:file --response none --route uploads
+  register_slice hardslice-command "$command_output"
+  generate_query "$reader" GetDeskPhoto --aggregate "$module.$aggregate" --route photos
+  register_slice hardslice-query "$query_output"
+  caption_dto="$(query_dto PreviewCaption)"
+  for generated in "$features/GetPhotoFile/GetPhotoFile.cs|                return TypedResults.Stream(file.Content, file.ContentType, entityTag: new EntityTagHeaderValue(\$\"\\\"{file.Tag}\\\"\"));" \
+    "$features/GetPhotoFile/GetPhotoFile.cs|            .Produces(StatusCodes.Status304NotModified);" \
+    "$features/ExportPhotos/ExportPhotos.cs|        Task.FromResult(new FileStreamDto(\"export-photos.csv\", \"text/csv\", async (output, writeCancellation) =>" \
+    "$features/ExportDayPhotos/ExportDayPhotos.cs|        group.MapGet(\"/photos/export/{day}\", async ([AsParameters] ExportDayPhotosQuery query, IMediator mediator, CancellationToken cancellationToken) =>" \
+    "$features/PreviewCaption/PreviewCaption.cs|public sealed record PreviewCaptionQuery(string? Text) : IQuery<$caption_dto?>;" \
+    "$features/PreviewCaption/PreviewCaption.cs|        group.MapPost(\"/captions/preview\", async Task<Results<Ok<$caption_dto>, NotFound>> (PreviewCaptionQuery query, IMediator mediator, CancellationToken cancellationToken) =>" \
+    "$features/GetPhoto/GetPhoto.cs|    public bool CanAdmin { get; init; }" \
+    "$features/GetPhoto/GetPhoto.cs|            await mediator.Send(new GetPhotoQuery(id), cancellationToken) is { } dto ? TypedResults.Ok(dto with { CanAdmin = (await authorization.AuthorizeAsync(user, ProbeSessions.Admin)).Succeeded }) : TypedResults.NotFound());" \
+    "$features/UploadPhoto/UploadPhoto.cs|public sealed record UploadPhotoCommand(byte[]? Content) : ICommand<bool>;" \
+    "$features/UploadPhoto/UploadPhoto.cs|            .DisableAntiforgery();" \
+    "$app_src/Features/$reader/GetDeskPhoto/GetDeskPhoto.cs|using $app_name.Domain.$module;"; do
+    expected="${generated#*|}"
+    if ! grep -Fxq -- "$expected" "${generated%%|*}"; then
+      cat "${generated%%|*}" >&2
+      echo "error: ${generated%%|*} does not hold the line of its shape: $expected" >&2
+      exit 1
+    fi
+  done
+  if grep -n "AggregateName\|OwnerOfAggregate\|ResultDtoName\|CanPropertyName\|CanPolicyArgument\|CommandBodyParameter\|SentCommand\|FileEndpointChain\|file-form-name\|query-file-name\|query-route\|command-route" \
+    "$features"/*/*.cs "$tests"/*/*.cs "$app_src/Features/$reader"/*/*.cs "$app/tests/$app_name.IntegrationTests/Features/$reader"/*/*.cs; then
+    echo "error: a slice of a file, a stream, --can or another module keeps a placeholder of the template." >&2
+    exit 1
+  fi
+  echo "    GET /photo-files/{id} with its tag, GET /photos/export and /photos/export/{day} written as read, POST /captions/preview, CanAdmin, POST /uploads in multipart/form-data, $reader reads $module.$aggregate"
+
+  echo "==> Checking that $app_name migrates $aggregate and fails the check on the TODO(hardslice): tests of $module and $reader only"
+  (
+    cd "$app"
+    dotnet tool restore > /dev/null
+    dotnet ef migrations add "Add$aggregate" --project "src/$app_name" --output-dir Shared/Persistence/Migrations > /dev/null
+  )
+  expect_check_fails_on_todo_tests_only "the slices of files, streams and --can of $module and $reader" \
+    "$(printf '%s\n' "$prefix.GetPhotoFile.GetPhotoFileTests.Serves_the_file_of_a_stored_aggregate_under_its_tag" \
+      "$prefix.GetPhotoFile.GetPhotoFileTests.Answers_304_to_a_request_that_holds_its_tag" \
+      "$prefix.ExportPhotos.ExportPhotosTests.Writes_its_file_with_its_headers" \
+      "$prefix.ExportPhotos.ExportPhotosTests.Reads_no_row_before_the_endpoint_writes_the_file" \
+      "$prefix.ExportDayPhotos.ExportDayPhotosTests.Writes_its_file_with_its_headers" \
+      "$prefix.ExportDayPhotos.ExportDayPhotosTests.Reads_no_row_before_the_endpoint_writes_the_file" \
+      "$prefix.PreviewCaption.PreviewCaptionTests.Computes_its_dto_from_its_filters" \
+      "$prefix.PreviewCaption.PreviewCaptionTests.Returns_404_when_it_computes_no_dto" \
+      "$prefix.GetPhoto.GetPhotoTests.Reads_a_stored_aggregate_as_its_dto" \
+      "$prefix.GetPhoto.GetPhotoTests.Tells_each_client_whether_it_satisfies_the_policy_of_CanAdmin" \
+      "$prefix.ListPhotoPage.ListPhotoPageTests.Reads_the_selected_aggregates_page_by_page_with_their_total" \
+      "$prefix.UploadPhoto.UploadPhotoTests.Handles_a_valid_command" \
+      "$app_name.IntegrationTests.Features.$reader.GetDeskPhoto.GetDeskPhotoTests.Reads_a_stored_aggregate_as_its_dto" | LC_ALL=C sort)"
+
+  # The reference completion: the stored aggregate of each query, the markers of the handlers that read it as generated, a caption
+  # computed from the text, null for an empty one, and a command that receives three bytes.
+  echo "==> Checking that the reference completion of the slices of $module and $reader passes the check of $app_name"
+  complete_query_tests "$aggregate" "$aggregate.Create()" "$tests/GetPhotoFile/GetPhotoFileTests.cs" "$tests/ExportPhotos/ExportPhotosTests.cs" \
+    "$tests/ExportDayPhotos/ExportDayPhotosTests.cs" "$tests/GetPhoto/GetPhotoTests.cs" "$tests/ListPhotoPage/ListPhotoPageTests.cs" \
+    "$app/tests/$app_name.IntegrationTests/Features/$reader/GetDeskPhoto/GetDeskPhotoTests.cs"
+  sed -i '/^ *\/\/ TODO(hardslice): /d' "$features/GetPhotoFile/GetPhotoFile.cs" "$features/ExportPhotos/ExportPhotos.cs" \
+    "$features/ExportDayPhotos/ExportDayPhotos.cs" "$features/GetPhoto/GetPhoto.cs" "$features/ListPhotoPage/ListPhotoPage.cs" \
+    "$app_src/Features/$reader/GetDeskPhoto/GetDeskPhoto.cs"
+  sed '/throw new NotImplementedException(/,/when there is nothing to compute\.");/c\
+        Task.FromResult(query.Text == "value" ? new '"$caption_dto"'(5) : null);' "$features/PreviewCaption/PreviewCaption.cs" > "$work/slice.cs"
+  mv "$work/slice.cs" "$features/PreviewCaption/PreviewCaption.cs"
+  awk '
+    /^        Assert\.Fail\("TODO\(hardslice\): / { print "        dto.Value.ShouldBe(5);"; next }
+    /^        \/\/ TODO\(hardslice\): send parameters that match nothing/ { unknown = 1; next }
+    unknown && /new PreviewCaptionQuery\("value"\)/ { sub(/\("value"\)/, "(\"unknown\")"); unknown = 0 }
+    { print }' "$tests/PreviewCaption/PreviewCaptionTests.cs" > "$work/test.cs"
+  mv "$work/test.cs" "$tests/PreviewCaption/PreviewCaptionTests.cs"
+  complete_route_command "$module" UploadPhoto 'Task.FromResult(command.Content is { Length: 3 })' \
+    '(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).ShouldBeEmpty();'
+  if grep -rl 'TODO(hardslice):' "$app/src" "$app/tests" --include='*.cs'; then
+    echo "error: the reference completion of the slices of $module and $reader leaves TODO(hardslice): markers." >&2
+    exit 1
+  fi
+  bash "$app/scripts/check.sh"
+
+  remove_module "$reader"
+  remove_module "$module"
+  rm "$app_src/Shared/Http/ProbeSessions.cs"
+  rm -r "${migrations:?}"
+  [[ ! -d "$work/shapes-migrations.backup" ]] || mv "$work/shapes-migrations.backup" "$migrations"
+  mv "$work/app-factory-shapes.backup" "$app_factory"
+  mv "$work/program-policy.backup" "$app_src/Program.cs"
+}
+
 # PB-104: a filter of --result filtered that --route names between braces is bound from the route. In module <module>, the queries
 # of <aggregate> <date-name> (--route 'day-readings/{date}' --parameters Date:DateOnly), <constrained-name> (--route
 # 'dated-readings/{Date:datetime}', the same filter under a route constraint, written with its capital), <string-name> (--route
@@ -8334,6 +8513,7 @@ probe_event_template Bookings BookingExtended BookingArchived Housekeeping Booki
   "Booking.Confirm(Guid.NewGuid(), new BookingPeriod(new DateTimeOffset(2099, 11, 2, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2099, 11, 2, 10, 0, 0, TimeSpan.Zero)), [])"
 probe_effect_template Members
 probe_command_responses Settings CompanySettings GetCompanySettings RemoveCompanyLogo UpdateCompanySettings ForgotPassword OpenSession
+probe_query_shapes Gallery Desk Photo
 }
 
 
@@ -8687,6 +8867,7 @@ probe_event_template Rooms RoomRenamed RoomClosed Housekeeping Room 'Room.Create
 # PB-143: the effect slice of the invitation of a member, after the commit of its command.
 probe_effect_template Members
 probe_command_responses Settings CompanySettings GetCompanySettings RemoveCompanyLogo UpdateCompanySettings ForgotPassword OpenSession
+probe_query_shapes Gallery Desk Photo
 rm -r "$app_src/Shared/Persistence/Migrations"
 mv "$work/blank-items-migrations.backup" "$app_src/Shared/Persistence/Migrations"
 mv "$work/blank-items-hardslice.json.backup" "$app/hardslice.json"

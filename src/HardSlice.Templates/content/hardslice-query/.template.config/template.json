@@ -31,15 +31,13 @@
     "Aggregate": {
       "type": "parameter",
       "datatype": "text",
-      "description": "The aggregate that the query reads, in PascalCase, such as Booking: a type of namespace <App>.Domain.<Module>, whose Id property is a <Aggregate>Id that wraps a Guid Value. Required with every --result but computed and computed-many, refused with them. A singleton of hardslice-aggregate --singleton, one row for the whole application, is read with --result single alone, without --parameters: its route takes no identifier, and the query answers the values by default of its DTO until the first save of the row, never 404.",
-      "replaces": "AggregateName",
-      "fileRename": "AggregateName"
+      "description": "The aggregate that the query reads, in PascalCase, such as Booking: a type of namespace <App>.Domain.<Module>, whose Id property is a <Aggregate>Id that wraps a Guid Value. An aggregate of another module is named after its module, such as Team.TeamMember, a type of namespace <App>.Domain.Team. Required with every --result but computed and computed-many, refused with them. A singleton of hardslice-aggregate --singleton, one row for the whole application, is read with --result single alone, without --parameters: its route takes no identifier, and the query answers the values by default of its DTO until the first save of the row, never 404."
     },
     "Result": {
       "type": "parameter",
       "datatype": "choice",
       "defaultValue": "single",
-      "description": "What the query returns: single (one DTO read by its id, or by the keys of --parameters that --route names, such as --route {code} --parameters Code:string, null answered with 404, by default), many (the list of the DTOs), filtered (the list of the DTOs that the filters of --parameters select, each read from the query string, or from the route when --route names it, and checked by a validator), page (one page of the DTOs, in a stable order, that the filters of --parameters select, if any, read as for filtered: a DTO <Name>Page of Items, Total, Page and PageSize, PageSize a constant of the handler, and Page an optional filter of the query string, the first page by default), summary (one DTO that the handler computes, such as counts, on the aggregates that the same filters select, null answered with 404 when they select none), computed (one DTO that the handler computes from the services of its module and the domain, without stored aggregate nor --aggregate, from the filters of --parameters if any, always answered with 200) or computed-many (the list of the DTOs that the handler computes the same way, --dto naming each element). Not list: dotnet new would read it as its list command.",
+      "description": "What the query returns: single (one DTO read by its id, or by the keys of --parameters that --route names, such as --route {code} --parameters Code:string, null answered with 404, by default), many (the list of the DTOs), filtered (the list of the DTOs that the filters of --parameters select, each read from the query string, or from the route when --route names it, and checked by a validator), page (one page of the DTOs, in a stable order, that the filters of --parameters select, if any, read as for filtered: a DTO <Name>Page of Items, Total, Page and PageSize, PageSize a constant of the handler, and Page an optional filter of the query string, the first page by default), summary (one DTO that the handler computes, such as counts, on the aggregates that the same filters select, null answered with 404 when they select none), computed (one DTO that the handler computes from the services of its module and the domain, without stored aggregate nor --aggregate, from the filters of --parameters if any, answered with 200, or with 404 when it returns null under --not-found), computed-many (the list of the DTOs that the handler computes the same way, --dto naming each element), file (the file of one aggregate read by its id, a DTO of Tag, ContentType and Content, a Stream, served with its ETag, answered with 304 to a request whose If-None-Match holds it, and with 404 for an unknown id) or stream (a file that the endpoint writes as it reads the selected aggregates, once the response starts, through the FileStreamDto of Shared/Messaging that the handler returns, such as an export in CSV, from the filters of --parameters if any). Not list: dotnet new would read it as its list command.",
       "choices": [
         {
           "choice": "single",
@@ -63,11 +61,19 @@
         },
         {
           "choice": "computed",
-          "description": "One DTO computed from the services of the module, such as a store built when the application starts, without stored aggregate, from the filters of --parameters if any; always answered with 200."
+          "description": "One DTO computed from the services of the module, such as a store built when the application starts, without stored aggregate, from the filters of --parameters if any; answered with 200, or with 404 to a null DTO with --not-found."
         },
         {
           "choice": "computed-many",
           "description": "The list of the DTOs computed from the services of the module, as for computed, --dto naming each element; always answered with 200."
+        },
+        {
+          "choice": "file",
+          "description": "The file of one aggregate read by its id, with its ETag: 304 to a request that holds its tag, 404 for an unknown id."
+        },
+        {
+          "choice": "stream",
+          "description": "A file that the endpoint writes as it reads the selected aggregates, once the response starts, such as an export in CSV."
         }
       ]
     },
@@ -85,7 +91,7 @@
       "type": "parameter",
       "datatype": "text",
       "defaultValue": "GET",
-      "description": "The HTTP method of the endpoint: GET, the only method of a query, which only reads."
+      "description": "The HTTP method of the endpoint: GET, the method of a query, which only reads, by default, or POST for --result computed, whose parameters, read from the JSON body of the request, are too large for an address, such as a text to preview: the query still writes nothing and runs outside any transaction."
     },
     "Require": {
       "type": "parameter",
@@ -96,6 +102,17 @@
       "type": "parameter",
       "datatype": "text",
       "description": "The name of the DTO that the query returns, in PascalCase, such as SourceDto for each element of the list of GetSources. The name of the slice without its verb, followed by Dto, by default."
+    },
+    "NotFound": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "With --result computed: the handler returns a nullable DTO, null when there is nothing to compute, such as an unknown kind of document, answered with 404, and a test of the 404 is generated. --result single, summary and file answer 404 already."
+    },
+    "Can": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "Adds to the DTO of the response a boolean Can<Policy>, which says whether the client satisfies the authorization policy of that name, such as the right to change what it reads: the endpoint fills it with IAuthorizationService, the handler leaving it false, and an integration test reads it true for the client of the policy, which AppFactory.AuthorizedClients holds, and false for another one. The PascalCase name of a policy, written as a string, such as AdminKey, or a constant of the application, PascalCase names joined by dots, such as Policies.CustomersWrite, written as is, which gives CanCustomersWrite. With --result single, page, whose page holds it, summary and computed."
     },
     "AppName": {
       "type": "bind",
@@ -1767,6 +1784,28 @@
       },
       "replaces": "FilterComments"
     },
+    "BodyParameterComments": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FilterTags",
+        "steps": [
+          {
+            "regex": "(?<=^|\u001e)[QBCS]\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
+            "replacement": "// $1, from the body: nullable, so that the validator answers 400 to a request without it."
+          },
+          {
+            "regex": "(?<=^|\u001e)O\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^\u001e]*)",
+            "replacement": "// $1, from the body: optional, so that a request may leave it out, and read only when it is given."
+          },
+          {
+            "regex": "\u001e",
+            "replacement": "\n"
+          }
+        ]
+      },
+      "replaces": "BodyFilterComments"
+    },
     "RouteIsValid": {
       "type": "generated",
       "generator": "regexMatch",
@@ -1788,6 +1827,205 @@
     "MethodIsGet": {
       "type": "computed",
       "value": "(HttpMethod == \"GET\")"
+    },
+    "MethodIsPost": {
+      "type": "computed",
+      "value": "(HttpMethod == \"POST\")"
+    },
+    "ResultIsFile": {
+      "type": "computed",
+      "value": "(Result == \"file\")"
+    },
+    "ResultIsStream": {
+      "type": "computed",
+      "value": "(Result == \"stream\")"
+    },
+    "ReadsBody": {
+      "type": "computed",
+      "value": "(Result == \"computed\" && MethodIsPost)"
+    },
+    "ComputedNotFound": {
+      "type": "computed",
+      "value": "(Result == \"computed\" && NotFound)"
+    },
+    "NotFoundIsMisplaced": {
+      "type": "computed",
+      "value": "(NotFound && Result != \"computed\")"
+    },
+    "BodyWithoutParameters": {
+      "type": "computed",
+      "value": "(ReadsBody && !ParametersIsGiven)"
+    },
+    "BodyRouteParameter": {
+      "type": "computed",
+      "value": "(ReadsBody && RouteHasParameters)"
+    },
+    "DtoOfStream": {
+      "type": "computed",
+      "value": "(ResultIsStream && DtoIsGiven)"
+    },
+    "CanOrUnbound": {
+      "type": "generated",
+      "generator": "coalesce",
+      "parameters": {
+        "sourceVariableName": "Can",
+        "fallbackVariableName": "Unbound"
+      },
+      "fileRename": "CanPolicyName",
+      "replaces": "CanPolicyName"
+    },
+    "CanIsGiven": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "CanOrUnbound",
+        "pattern": "."
+      }
+    },
+    "CanIsValid": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "CanOrUnbound",
+        "pattern": "^(?:|[A-Z][A-Za-z0-9]*|[A-Z][A-Za-z0-9_]*(?:\\.[A-Z][A-Za-z0-9_]*)+)$"
+      }
+    },
+    "CanIsConstant": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "CanOrUnbound",
+        "pattern": "^[A-Z][A-Za-z0-9_]*(?:\\.[A-Z][A-Za-z0-9_]*)+$"
+      }
+    },
+    "CanIsMisplaced": {
+      "type": "computed",
+      "value": "(CanIsGiven && (ResultIsMany || ResultIsFiltered || ResultIsComputedMany || ResultIsFile || ResultIsStream))"
+    },
+    "CanProperty": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "CanOrUnbound",
+        "steps": [
+          {
+            "regex": "^(?:[A-Za-z0-9_]*\\.)*([A-Za-z0-9_]+)$",
+            "replacement": "Can$1"
+          }
+        ]
+      },
+      "replaces": "CanPropertyName",
+      "fileRename": "CanPropertyName"
+    },
+    "CanArgument": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "CanOrUnbound",
+        "steps": [
+          {
+            "regex": "^(?![A-Z][A-Za-z0-9_]*(?:\\.[A-Z][A-Za-z0-9_]*)+$)(.+)$",
+            "replacement": "\"$1\""
+          }
+        ]
+      },
+      "replaces": "CanPolicyArgument",
+      "fileRename": "CanPolicyArgument"
+    },
+    "CanWith": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "CanOrUnbound",
+        "steps": [
+          {
+            "regex": "^((?:[A-Z][A-Za-z0-9_]*\\.)+([A-Z][A-Za-z0-9_]*))$",
+            "replacement": " with { Can$2 = (await authorization.AuthorizeAsync(user, $1)).Succeeded }"
+          },
+          {
+            "regex": "^([A-Z][A-Za-z0-9]*)$",
+            "replacement": " with { Can$1 = (await authorization.AuthorizeAsync(user, \"$1\")).Succeeded }"
+          }
+        ]
+      },
+      "replaces": "CanWith"
+    },
+    "CanParameters": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "CanOrUnbound",
+        "steps": [
+          {
+            "regex": "^.+$",
+            "replacement": "ClaimsPrincipal user, [FromServices] IAuthorizationService authorization, "
+          }
+        ]
+      },
+      "replaces": "CanParameters"
+    },
+    "CanMembersProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "Result"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "CanOrUnbound"
+          }
+        ]
+      }
+    },
+    "CanDtoMembers": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "CanMembersProbe",
+        "steps": [
+          {
+            "regex": "^page\\|.*$",
+            "replacement": ";"
+          },
+          {
+            "regex": "^[^|]*\\|$",
+            "replacement": ";"
+          },
+          {
+            "regex": "^[^|]*\\|((?:[A-Za-z0-9_]*\\.)*([A-Za-z0-9_]+))$",
+            "replacement": "\n{\n    // Whether the client satisfies the policy $1: the endpoint asks IAuthorizationService, where the client is known, and the\n    // handler leaves it false.\n    public bool Can$2 { get; init; }\n}"
+          }
+        ]
+      },
+      "replaces": "CanDtoMembers"
+    },
+    "CanPageMembers": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "CanMembersProbe",
+        "steps": [
+          {
+            "regex": "^page\\|((?:[A-Za-z0-9_]*\\.)*([A-Za-z0-9_]+))$",
+            "replacement": "\n{\n    // Whether the client satisfies the policy $1: the endpoint asks IAuthorizationService, where the client is known, and the\n    // handler leaves it false.\n    public bool Can$2 { get; init; }\n}"
+          },
+          {
+            "regex": "^[^|]*\\|.*$",
+            "replacement": ";"
+          }
+        ]
+      },
+      "replaces": "CanPageMembers"
     },
     "ResultIsSingle": {
       "type": "computed",
@@ -1819,7 +2057,7 @@
     },
     "ResultTakesFilters": {
       "type": "computed",
-      "value": "(ResultIsFiltered || ResultIsPage || ResultIsSummary || ReadsByKey || (ResultIsComputed && ParametersIsGiven))"
+      "value": "(ResultIsFiltered || ResultIsPage || ResultIsSummary || ReadsByKey || ((ResultIsComputed || ResultIsStream) && ParametersIsGiven))"
     },
     "FiltersAreGenerated": {
       "type": "computed",
@@ -1938,12 +2176,12 @@
       "datatype": "bool",
       "parameters": {
         "source": "AggregateOrEmpty",
-        "pattern": "^[A-Z][A-Za-z0-9]*$"
+        "pattern": "^(?:[A-Z][A-Za-z0-9]*\\.)?[A-Z][A-Za-z0-9]*$"
       }
     },
     "RouteHidesId": {
       "type": "computed",
-      "value": "(ReadsById && RouteNamesId)"
+      "value": "((ReadsById || ResultIsFile) && RouteNamesId)"
     },
     "ParametersIsMissing": {
       "type": "computed",
@@ -1975,7 +2213,8 @@
       "parameters": {
         "sourceVariableName": "Aggregate",
         "fallbackVariableName": "Unbound"
-      }
+      },
+      "fileRename": "AggregateOrEmptyShown"
     },
     "AggregateIsGiven": {
       "type": "generated",
@@ -1985,6 +2224,60 @@
         "source": "AggregateOrEmpty",
         "pattern": "."
       }
+    },
+    "AggregateType": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "AggregateOrEmpty",
+        "steps": [
+          {
+            "regex": "^.*\\.",
+            "replacement": ""
+          }
+        ]
+      },
+      "replaces": "AggregateName",
+      "fileRename": "AggregateName"
+    },
+    "AggregateOwnerProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "Module"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "AggregateOrEmpty"
+          }
+        ]
+      }
+    },
+    "AggregateOwner": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "AggregateOwnerProbe",
+        "steps": [
+          {
+            "regex": "^[^|]*\\|([A-Za-z0-9]+)\\..*$",
+            "replacement": "$1"
+          },
+          {
+            "regex": "^([^|]*)\\|.*$",
+            "replacement": "$1"
+          }
+        ]
+      },
+      "replaces": "OwnerOfAggregate",
+      "fileRename": "OwnerOfAggregate"
     },
     "ResultIsComputed": {
       "type": "computed",
@@ -2001,7 +2294,7 @@
         "symbols": [
           {
             "type": "ref",
-            "value": "Module"
+            "value": "AggregateOwner"
           },
           {
             "type": "const",
@@ -2009,7 +2302,7 @@
           },
           {
             "type": "ref",
-            "value": "AggregateOrEmpty"
+            "value": "AggregateType"
           },
           {
             "type": "const",
@@ -2120,7 +2413,7 @@
     },
     "Accepted": {
       "type": "computed",
-      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && !AggregateIsMissing && !AggregateIsUnused && (!AggregateIsGiven || AggregateIsPascalCase) && RouteIsValid && !RouteIsEmpty && !RouteHidesId && MethodIsGet && !ParametersIsMissing && !SummaryWithoutParameters && !ParametersIsUnused && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !PageNamedByParameters && !RouteNamesNoFilter && !KeyOutsideRoute && !SingletonIsNotSingle && RequireIsValid && (!DtoIsGiven || DtoIsPascalCase))"
+      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && !AggregateIsMissing && !AggregateIsUnused && (!AggregateIsGiven || AggregateIsPascalCase) && RouteIsValid && !RouteIsEmpty && !RouteHidesId && (MethodIsGet || ReadsBody) && !BodyWithoutParameters && !BodyRouteParameter && !NotFoundIsMisplaced && (!CanIsGiven || (CanIsValid && !CanIsMisplaced)) && !DtoOfStream && !ParametersIsMissing && !SummaryWithoutParameters && !ParametersIsUnused && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !PageNamedByParameters && !RouteNamesNoFilter && !KeyOutsideRoute && !SingletonIsNotSingle && RequireIsValid && (!DtoIsGiven || DtoIsPascalCase))"
     },
     "KeyOutsideRoute": {
       "type": "computed",
@@ -2157,6 +2450,20 @@
     "HasOptionalParameters": {
       "type": "computed",
       "value": "(FiltersAreGenerated && ((ResultIsPage && KindsHoldOptionalBeforeLast) || (!ResultIsPage && KindsHoldOptional)))"
+    },
+    "StreamFileName": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "QueryRoute",
+        "steps": [
+          {
+            "regex": "$",
+            "replacement": ""
+          }
+        ]
+      },
+      "replaces": "query-file-name"
     }
   },
   "sources": [
@@ -2347,7 +2654,7 @@
       },
       "manualInstructions": [
         {
-          "text": "error: AggregateName is a singleton, one row for the whole application (src/MyApp.Domain/ModuleName/AggregateName.Singleton.cs): a query reads it with --result single, by default, without --parameters, and its route names no identifier. Nothing was created."
+          "text": "error: AggregateName is a singleton, one row for the whole application (src/MyApp.Domain/OwnerOfAggregate/AggregateName.Singleton.cs): a query reads it with --result single, by default, without --parameters, and its route names no identifier. Nothing was created."
         }
       ],
       "continueOnError": false
@@ -2366,7 +2673,7 @@
       },
       "manualInstructions": [
         {
-          "text": "error: --aggregate 'AggregateName' is not PascalCase: pass the aggregate root that the query reads, a type of src/MyApp.Domain/<Module>/, such as --aggregate Booking. Nothing was created."
+          "text": "error: --aggregate 'AggregateOrEmptyShown' is not PascalCase: pass the aggregate root that the query reads, a type of src/MyApp.Domain/<Module>/, such as --aggregate Booking, or of another module, after its name, such as --aggregate Team.TeamMember. Nothing was created."
         }
       ],
       "continueOnError": false
@@ -2430,7 +2737,7 @@
     },
     {
       "id": "refuseCommandMethod",
-      "condition": "(!MethodIsGet)",
+      "condition": "(!MethodIsGet && !ReadsBody)",
       "description": "Refuses a method other than GET.",
       "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
       "applyFileRenamesToManualInstructions": true,
@@ -2442,7 +2749,7 @@
       },
       "manualInstructions": [
         {
-          "text": "error: --method 'HttpMethodName' is not GET: a query only reads and answers GET. A use case that changes state is a command, generated with dotnet new hardslice-command, which takes --method POST, PUT, PATCH or DELETE. Nothing was created."
+          "text": "error: --method 'HttpMethodName' is not GET: a query only reads and answers GET, or POST with --result computed, whose parameters are too large for an address. A use case that changes state is a command, generated with dotnet new hardslice-command, which takes --method POST, PUT, PATCH or DELETE. Nothing was created."
         }
       ],
       "continueOnError": false
@@ -2657,6 +2964,120 @@
       "continueOnError": false
     },
     {
+      "id": "refuseBodyWithoutParameters",
+      "condition": "(BodyWithoutParameters)",
+      "description": "Refuses --method POST without --parameters.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-query.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --method POST binds the parameters of the query from the JSON body of the request: pass them with --parameters <Name>:<Type>[,<Name>:<Type>...], such as --parameters Subject:string,Body:string. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseBodyRouteParameter",
+      "condition": "(BodyRouteParameter)",
+      "description": "Refuses --method POST with a parameter in its route.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-query.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --method POST reads every parameter of the query from the JSON body of the request, while --route '/slice-route' holds a route parameter: remove it from --route. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseMisplacedNotFound",
+      "condition": "(NotFoundIsMisplaced)",
+      "description": "Refuses --not-found without --result computed.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-query.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --not-found answers 404 to the null DTO of --result computed: --result single, summary and file answer 404 already, and a list, a page or a stream is never null. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseInvalidCan",
+      "condition": "(CanIsGiven && !CanIsValid)",
+      "description": "Refuses a --can that is not the name of a policy.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-query.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --can 'CanPolicyName' is not the name of a policy that the template can write: the PascalCase name of a policy, such as --can AdminKey, or a constant of the application, PascalCase names joined by dots, such as --can Policies.CustomersWrite. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseMisplacedCan",
+      "condition": "(CanIsValid && CanIsMisplaced)",
+      "description": "Refuses --can with a result without one DTO.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-query.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --can adds CanPropertyName to the one DTO of the response, or to its page with --result page, while a list, a file and a stream have none: pass it with --result single, page, summary or computed. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseDtoOfStream",
+      "condition": "(DtoOfStream)",
+      "description": "Refuses --dto with --result stream.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-query.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --result stream returns the FileStreamDto of Shared/Messaging, whose function writes the file, and no DTO of the slice: leave --dto out. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
       "id": "registerSlice",
       "condition": "(Accepted)",
       "description": "Lines to add to the module of the slice.",
@@ -2664,7 +3085,7 @@
       "applyFileRenamesToManualInstructions": true,
       "manualInstructions": [
         {
-          "condition": "(ReadsById)",
+          "condition": "(ReadsById || ResultIsFile || (ComputedNotFound && !ResultTakesFilters))",
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract:\n            .AddScoped<IRequestHandler<QueryNameQuery, ResultDtoName?>, QueryNameHandler>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
@@ -2680,7 +3101,7 @@
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing FluentValidation;\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler and the validator by their contracts:\n            .AddScoped<IRequestHandler<QueryNameQuery, ResultPageName>, QueryNameHandler>()\n            .AddScoped<IValidator<QueryNameQuery>, QueryNameValidator>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
-          "condition": "(ResultIsSummary || ReadsByKey)",
+          "condition": "(ResultIsSummary || ReadsByKey || (ComputedNotFound && ResultTakesFilters))",
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing FluentValidation;\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler and the validator by their contracts:\n            .AddScoped<IRequestHandler<QueryNameQuery, ResultDtoName?>, QueryNameHandler>()\n            .AddScoped<IValidator<QueryNameQuery>, QueryNameValidator>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
@@ -2692,16 +3113,24 @@
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract:\n            .AddScoped<IRequestHandler<QueryNameQuery, IReadOnlyList<ResultDtoName>>, QueryNameHandler>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
-          "condition": "(ResultIsComputed && !ResultIsComputedMany && ResultTakesFilters)",
+          "condition": "(ResultIsComputed && !ResultIsComputedMany && ResultTakesFilters && !NotFound)",
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing FluentValidation;\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler and the validator by their contracts:\n            .AddScoped<IRequestHandler<QueryNameQuery, ResultDtoName>, QueryNameHandler>()\n            .AddScoped<IValidator<QueryNameQuery>, QueryNameValidator>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
-          "condition": "(ComputedWithoutFilters && !ResultIsComputedMany)",
+          "condition": "(ComputedWithoutFilters && !ResultIsComputedMany && !NotFound)",
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract:\n            .AddScoped<IRequestHandler<QueryNameQuery, ResultDtoName>, QueryNameHandler>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         },
         {
           "condition": "(ReadsSingleton)",
           "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract:\n            .AddScoped<IRequestHandler<QueryNameQuery, ResultDtoName>, QueryNameHandler>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
+        },
+        {
+          "condition": "(ResultIsStream && ResultTakesFilters)",
+          "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing FluentValidation;\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler and the validator by their contracts:\n            .AddScoped<IRequestHandler<QueryNameQuery, FileStreamDto>, QueryNameHandler>()\n            .AddScoped<IValidator<QueryNameQuery>, QueryNameValidator>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
+        },
+        {
+          "condition": "(ResultIsStream && !ResultTakesFilters)",
+          "text": "Register the slice in src/MyApp/Features/ModuleName/ModuleNameModule.cs:\n1. Add the usings that the file does not have yet:\nusing MyApp.Features.ModuleName.QueryName;\nusing MyApp.Shared.Messaging;\n2. In AddModuleNameModule, register the handler by its contract:\n            .AddScoped<IRequestHandler<QueryNameQuery, FileStreamDto>, QueryNameHandler>()\n3. In MapModuleNameModule, map the endpoint on the group of the module:\n        QueryNameEndpoint.Map(group);\nThen complete the slice and its tests: each TODO(hardslice): marker fails the check until it is replaced."
         }
       ],
       "continueOnError": true
@@ -2733,6 +3162,19 @@
       "manualInstructions": [
         {
           "text": "The endpoint requires the authorization policy AuthorizationPolicyName, which the application registers in src/MyApp/Shared/Http/ with its authentication scheme (docs/rules/HS015.md). Its integration tests send their requests through await app.CreateAuthorizedClientAsync(AuthorizationPolicyArgument), which fails until AuthorizedClients, in tests/MyApp.IntegrationTests/AppFactory.cs, holds the client of that policy, and assert its 401 without authentication."
+        }
+      ],
+      "continueOnError": true
+    },
+    {
+      "id": "canPolicy",
+      "condition": "(Accepted && CanIsGiven)",
+      "description": "What the policy of --can asks of the application and of its tests.",
+      "actionId": "AC1156F7-BB77-4DB8-B28F-24EEBCCA1E5C",
+      "applyFileRenamesToManualInstructions": true,
+      "manualInstructions": [
+        {
+          "text": "The endpoint fills CanPropertyName of the DTO through IAuthorizationService with the authorization policy CanPolicyName, which the application registers in src/MyApp/Shared/Http/ with its authentication scheme (docs/rules/HS015.md). Its integration test reads it true for the client of await app.CreateAuthorizedClientAsync(CanPolicyArgument), which fails until AuthorizedClients, in tests/MyApp.IntegrationTests/AppFactory.cs, holds the client of that policy, and false for another one."
         }
       ],
       "continueOnError": true

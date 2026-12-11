@@ -22,7 +22,7 @@ using System.Globalization;
 #endif
 using System.Net;
 using System.Net.Http.Json;
-#if (!ParametersIsNone && RejectsMissingFields)
+#if ((!ParametersIsNone && RejectsMissingFields) || ReceivesFile)
 using Microsoft.AspNetCore.Http;
 #endif
 using MyApp.Features.ModuleName;
@@ -363,6 +363,8 @@ public sealed class CommandNameTests(PostgresDatabase database)
         var response = await app.CreateClient().DeleteAsync(RouteOf(command), TestContext.Current.CancellationToken);
 #elif (ReadsRouteFields)
         var response = await app.CreateClient().PostAsync(RouteOf(command), content: null, TestContext.Current.CancellationToken);
+#elif (ReceivesFile)
+        var response = await app.CreateClient().PostAsync(Route, FormWith(command.FileFieldName), TestContext.Current.CancellationToken);
 #else
         var response = await app.CreateClient().PostAsJsonAsync(Route, command, TestContext.Current.CancellationToken);
 #endif
@@ -406,6 +408,8 @@ public sealed class CommandNameTests(PostgresDatabase database)
         var response = await app.CreateClient().DeleteAsync(RouteOf(command), TestContext.Current.CancellationToken);
 #elif (ReadsRouteFields)
         var response = await app.CreateClient().PostAsync(RouteOf(command), content: null, TestContext.Current.CancellationToken);
+#elif (ReceivesFile)
+        var response = await app.CreateClient().PostAsync(Route, FormWith(command.FileFieldName), TestContext.Current.CancellationToken);
 #else
         var response = await app.CreateClient().PostAsJsonAsync(Route, command, TestContext.Current.CancellationToken);
 #endif
@@ -445,6 +449,8 @@ public sealed class CommandNameTests(PostgresDatabase database)
         var response = await app.CreateClient().DeleteAsync($"{Route}/{Guid.Empty}", TestContext.Current.CancellationToken);
 #elif (ReadsRouteFields)
         var response = await app.CreateClient().PostAsJsonAsync(RouteOf(command), command, TestContext.Current.CancellationToken);
+#elif (ReceivesFile)
+        var response = await app.CreateClient().PostAsync(Route, FormWith(null), TestContext.Current.CancellationToken);
 #elif (FieldsIsList)
         var response = await app.CreateClient().PostAsJsonAsync(Route, new CommandNameCommand(ParameterNulls), TestContext.Current.CancellationToken);
 #else
@@ -461,6 +467,22 @@ public sealed class CommandNameTests(PostgresDatabase database)
 #endif
         // Each message names its field as the client writes it, such as 'id' must not be empty.
         problem.Errors.ShouldAllBe(error => error.Value.All(message => message.Contains($"'{error.Key}'")));
+    }
+#endif
+#if (ReceivesFile)
+
+    // The endpoint reads one byte past the limit of CommandNameValidator, which refuses the file before the handler.
+    [Fact]
+    public async Task Rejects_a_file_beyond_its_limit_with_a_validation_problem_before_its_handler()
+    {
+        await using var app = new AppFactory(database);
+
+        var response = await app.CreateClient().PostAsync(Route, FormWith(new byte[CommandNameValidator.MaxFileBytes + 1]), TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(TestContext.Current.CancellationToken);
+        problem.ShouldNotBeNull();
+        problem.Errors.Keys.ShouldBe(["file-form-name"]);
     }
 #endif
 #if (DtoOrNotFound)
@@ -491,6 +513,8 @@ public sealed class CommandNameTests(PostgresDatabase database)
         var response = await app.CreateClient().DeleteAsync(RouteOf(command), TestContext.Current.CancellationToken);
 #elif (ReadsRouteFields)
         var response = await app.CreateClient().PostAsync(RouteOf(command), content: null, TestContext.Current.CancellationToken);
+#elif (ReceivesFile)
+        var response = await app.CreateClient().PostAsync(Route, FormWith(command.FileFieldName), TestContext.Current.CancellationToken);
 #else
         var response = await app.CreateClient().PostAsJsonAsync(Route, command, TestContext.Current.CancellationToken);
 #endif
@@ -527,6 +551,8 @@ public sealed class CommandNameTests(PostgresDatabase database)
         var response = await anonymous.DeleteAsync(RouteOf(new CommandNameCommand(ParameterValues)), TestContext.Current.CancellationToken);
 #elif (ReadsRouteFields)
         var response = await anonymous.PostAsync(RouteOf(new CommandNameCommand(ParameterValues)), content: null, TestContext.Current.CancellationToken);
+#elif (ReceivesFile)
+        var response = await anonymous.PostAsync(Route, FormWith(new CommandNameCommand(ParameterValues).FileFieldName), TestContext.Current.CancellationToken);
 #elif (FieldsIsList)
         var response = await anonymous.PostAsJsonAsync(Route, new CommandNameCommand(ParameterValues), TestContext.Current.CancellationToken);
 #else
@@ -537,6 +563,20 @@ public sealed class CommandNameTests(PostgresDatabase database)
     }
 
     // TODO(hardslice): when the policy admits some authenticated clients and refuses others, such as members by their role, test the 403 of a client that it refuses; otherwise remove this marker.
+#endif
+#if (ReceivesFile)
+
+    // The body in multipart/form-data that sends <content> as the file file-form-name, or, when it is null, a form without the file:
+    // a body in multipart/form-data holds one part at least.
+    private static MultipartFormDataContent FormWith(byte[]? content)
+    {
+        var form = new MultipartFormDataContent();
+        if (content is null)
+            form.Add(new StringContent("without file"), "note");
+        else
+            form.Add(new ByteArrayContent(content), "file-form-name", "file-form-name.bin");
+        return form;
+    }
 #endif
 #endif
 #endif

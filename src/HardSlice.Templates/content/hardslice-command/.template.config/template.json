@@ -39,7 +39,7 @@
     "Parameters": {
       "type": "parameter",
       "datatype": "text",
-      "description": "What the command takes from the request: id (a Guid Id to replace with the fields of the use case, checked by a validator, by default), none (an empty record, without validator: what it needs comes from the database, the configuration or a service of its module), or the list of its fields as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, such as ServiceDate:DateOnly or From:DateOnly,To:DateOnly, followed by ? for an optional field, such as Address:string?. Each field is nullable. A required field has a rule of the validator and its unit test, and its key in the test of the 400. An optional field has no rule of presence, the command without it is valid, and an optional Guid refuses Guid.Empty when it is given. A field that --route names between braces, such as Key:string with --route templates/{key}, is read from the route, never missing, so that its ? is ignored, and ignored in the JSON of the body, and every other field is read from the body. A route parameter that the list does not name is a field too, typed by its constraint, such as Guid for {id:guid}, and with --parameters id the command takes the fields of its route alone. A DELETE has no body: each of its fields comes from its route. --every and --daily-at imply none."
+      "description": "What the command takes from the request: id (a Guid Id to replace with the fields of the use case, checked by a validator, by default), none (an empty record, without validator: what it needs comes from the database, the configuration or a service of its module), or the list of its fields as <Name>:<Type>[,<Name>:<Type>...]: PascalCase names, each with one of the types string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, such as ServiceDate:DateOnly or From:DateOnly,To:DateOnly, followed by ? for an optional field, such as Address:string?, or the type file for a file that the command receives as a byte[], such as Logo:file, its only field: the endpoint reads it from a body in multipart/form-data, up to the limit that the validator checks. Each field is nullable. A required field has a rule of the validator and its unit test, and its key in the test of the 400. An optional field has no rule of presence, the command without it is valid, and an optional Guid refuses Guid.Empty when it is given. A field that --route names between braces, such as Key:string with --route templates/{key}, is read from the route, never missing, so that its ? is ignored, and ignored in the JSON of the body, and every other field is read from the body. A route parameter that the list does not name is a field too, typed by its constraint, such as Guid for {id:guid}, and with --parameters id the command takes the fields of its route alone. A DELETE has no body: each of its fields comes from its route. --every and --daily-at imply none."
     },
     "Endpoint": {
       "type": "parameter",
@@ -659,7 +659,7 @@
       "datatype": "bool",
       "parameters": {
         "source": "ParametersList",
-        "pattern": "^[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??(?:,[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??)*$"
+        "pattern": "^[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset|file)\\??(?:,[^:,]*:(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset|file)\\??)*$"
       }
     },
     "UnknownParameterName": {
@@ -683,7 +683,7 @@
         "source": "ParametersList",
         "steps": [
           {
-            "regex": "^(?:[^,]*,)*?[^:,]*:(?!(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset)\\??(?:,|$))([^,]*)(?:,.*)?$",
+            "regex": "^(?:[^,]*,)*?[^:,]*:(?!(?:string|bool|int|long|decimal|double|Guid|DateOnly|TimeOnly|DateTimeOffset|file)\\??(?:,|$))([^,]*)(?:,.*)?$",
             "replacement": "$1"
           }
         ]
@@ -738,6 +738,10 @@
           {
             "regex": "\u001e",
             "replacement": ", "
+          },
+          {
+            "regex": "(?<=^|, )file\\? ",
+            "replacement": "byte[]? "
           }
         ]
       },
@@ -798,6 +802,10 @@
             "replacement": "new DateTimeOffset(2026, 11, 4, 8, 30, 0, TimeSpan.Zero)"
           },
           {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:file(?=\u001e|$)",
+            "replacement": "new byte[] { 1, 2, 3 }"
+          },
+          {
             "regex": "\u001e",
             "replacement": ", "
           }
@@ -832,6 +840,14 @@
           {
             "regex": ",",
             "replacement": "\u001e"
+          },
+          {
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):file\\?(?=\u001e|$)",
+            "replacement": "RuleFor(command => command.$1).Must(file => file is null || file.Length <= MaxFileBytes).WithMessage(\"'{PropertyName}' must hold at most \" + MaxFileBytes + \" bytes.\");"
+          },
+          {
+            "regex": "(?<=^|\u001e)([A-Za-z0-9]+):file(?=\u001e|$)",
+            "replacement": "RuleFor(command => command.$1).NotEmpty();\u001eRuleFor(command => command.$1).Must(file => file is null || file.Length <= MaxFileBytes).WithMessage(\"'{PropertyName}' must hold at most \" + MaxFileBytes + \" bytes.\");"
           },
           {
             "regex": "(?<=^|\u001e)([A-Za-z0-9]+):Guid\\?(?=\u001e|$)",
@@ -1137,6 +1153,10 @@
           {
             "regex": "(?<=^|\u001e)[A-Za-z0-9]+:DateTimeOffset(?=\u001e|$)",
             "replacement": "new DateTimeOffset(2026, 11, 4, 8, 30, 0, TimeSpan.Zero)"
+          },
+          {
+            "regex": "(?<=^|\u001e)[A-Za-z0-9]+:file(?=\u001e|$)",
+            "replacement": "new byte[] { 1, 2, 3 }"
           },
           {
             "regex": "\u001e",
@@ -1728,6 +1748,131 @@
         ]
       },
       "fileRename": "BodyFieldName"
+    },
+    "ParametersHoldFile": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "ParametersList",
+        "pattern": "(?:^|,)[^:,]*:file\\??(?=,|$)"
+      }
+    },
+    "ReceivesFile": {
+      "type": "generated",
+      "generator": "regexMatch",
+      "datatype": "bool",
+      "parameters": {
+        "source": "ParametersList",
+        "pattern": "^[A-Z][A-Za-z0-9]*:file\\??$"
+      }
+    },
+    "FileFieldName": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "BodyFieldList",
+        "steps": [
+          {
+            "regex": "^([A-Z][A-Za-z0-9]*):file\\??$",
+            "replacement": "$1"
+          },
+          {
+            "regex": "^.*:.*$",
+            "replacement": ""
+          }
+        ]
+      },
+      "replaces": "FileFieldName"
+    },
+    "FileFormName": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "ParametersCamel",
+        "steps": [
+          {
+            "regex": "^([a-z][A-Za-z0-9]*):file\\??$",
+            "replacement": "$1"
+          },
+          {
+            "regex": "^.*:.*$",
+            "replacement": ""
+          }
+        ]
+      },
+      "replaces": "file-form-name",
+      "fileRename": "file-form-name"
+    },
+    "FileProbe": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "FileFormName"
+          },
+          {
+            "type": "const",
+            "value": "|"
+          },
+          {
+            "type": "ref",
+            "value": "name"
+          }
+        ]
+      }
+    },
+    "CommandBodyParameter": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FileProbe",
+        "steps": [
+          {
+            "regex": "^\\|(.*)$",
+            "replacement": "$1Command command"
+          },
+          {
+            "regex": "^([^|]+)\\|.*$",
+            "replacement": "IFormFile? $1"
+          }
+        ]
+      },
+      "replaces": "CommandBodyParameter"
+    },
+    "SentCommand": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FileProbe",
+        "steps": [
+          {
+            "regex": "^\\|.*$",
+            "replacement": "command"
+          },
+          {
+            "regex": "^([^|]+)\\|(.*)$",
+            "replacement": "new $2Command(await ReadFileAsync($1, cancellationToken))"
+          }
+        ]
+      },
+      "replaces": "SentCommand"
+    },
+    "FileEndpointChain": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": {
+        "source": "FileFormName",
+        "steps": [
+          {
+            "regex": "^.+$",
+            "replacement": "\n            .DisableAntiforgery()"
+          }
+        ]
+      },
+      "replaces": "FileEndpointChain"
     },
     "RouteFieldParameters": {
       "type": "generated",
@@ -2422,13 +2567,21 @@
       "type": "computed",
       "value": "(MethodIsDelete && ParametersIsList && ParametersIsWellFormed && HasBodyFields)"
     },
+    "FileIsNotAlone": {
+      "type": "computed",
+      "value": "(ParametersIsList && ParametersIsWellFormed && ParameterTypesAreKnown && ParametersHoldFile && (!ReceivesFile || RouteHasParameters))"
+    },
+    "FileWithoutEndpoint": {
+      "type": "computed",
+      "value": "(ReceivesFile && EndpointIsNone)"
+    },
     "RouteIsEmpty": {
       "type": "computed",
       "value": "(Route == \"\")"
     },
     "Accepted": {
       "type": "computed",
-      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && ResponseIsAccepted && !ResponseNeedsParameters && RouteIsValid && !RouteIsEmpty && MethodIsAccepted && !EndpointOptionsWithoutEndpoint && !EveryContradictsOptions && EveryIsValid && RequireIsValid && !RequireWithoutEndpoint && DailyAtIsValid && TimeZoneIsValid && RetryIsValid && !EveryWithDailyAt && !DailyAtContradictsOptions && !TimeZoneWithoutDailyAt && !RetryWithoutSchedule && !AtStartWithoutSchedule && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !ParametersWithDelete && !NotFoundWithoutDto && !NotFoundWithoutEndpoint && !NotFoundWithoutIdentifier && !AggregateIsNotSingleton && !SingletonWithId && !AcceptedWithoutEndpoint)"
+      "value": "(AppIsKnown && NameIsGiven && NameIsPascalCase && !NameHasSuffix && ModuleIsPascalCase && ModuleExists && ResponseIsAccepted && !ResponseNeedsParameters && RouteIsValid && !RouteIsEmpty && MethodIsAccepted && !EndpointOptionsWithoutEndpoint && !EveryContradictsOptions && EveryIsValid && RequireIsValid && !RequireWithoutEndpoint && DailyAtIsValid && TimeZoneIsValid && RetryIsValid && !EveryWithDailyAt && !DailyAtContradictsOptions && !TimeZoneWithoutDailyAt && !RetryWithoutSchedule && !AtStartWithoutSchedule && !ParametersIsMalformed && !ParameterTypeIsUnknown && !ParameterIsDuplicated && !ParametersWithDelete && !FileIsNotAlone && !FileWithoutEndpoint && !NotFoundWithoutDto && !NotFoundWithoutEndpoint && !NotFoundWithoutIdentifier && !AggregateIsNotSingleton && !SingletonWithId && !AcceptedWithoutEndpoint)"
     },
     "FieldsIsList": {
       "type": "computed",
@@ -2440,7 +2593,7 @@
     },
     "HasFieldRules": {
       "type": "computed",
-      "value": "(HasRequiredFields || HasOptionalGuids)"
+      "value": "(HasRequiredFields || HasOptionalGuids || ReceivesFile)"
     },
     "RejectsMissingFields": {
       "type": "computed",
@@ -2854,7 +3007,7 @@
       },
       "manualInstructions": [
         {
-          "text": "error: --parameters 'ParametersText' gives UnknownParameterName the type 'UnknownParameterType', which is not one of string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, written as in C#. For another type, such as an enum of the domain, generate the command with the closest of them, then change the type of the command, of its validator and of its tests. Nothing was created."
+          "text": "error: --parameters 'ParametersText' gives UnknownParameterName the type 'UnknownParameterType', which is not one of string, bool, int, long, decimal, double, Guid, DateOnly, TimeOnly and DateTimeOffset, written as in C#, nor file. For another type, such as an enum of the domain, generate the command with the closest of them, then change the type of the command, of its validator and of its tests. Nothing was created."
         }
       ],
       "continueOnError": false
@@ -2893,6 +3046,44 @@
       "manualInstructions": [
         {
           "text": "error: --method DELETE has no body, so its command reads each of its fields from its route, while --route '/slice-route' does not name BodyFieldName of --parameters 'ParametersText'. Name each field of a DELETE in its route between braces, such as --route {id:guid}/contacts/{contactId:guid}, or pass another method, such as --method PUT, for a command with a body. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseFileWithOtherFields",
+      "condition": "(FileIsNotAlone)",
+      "description": "Refuses a file beside other fields.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-command.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --parameters 'ParametersText' gives a field the type file, which the command receives alone, in a body in multipart/form-data, while it has other fields, from --parameters or from --route '/slice-route'. Send the file alone, such as --parameters Logo:file, and the other values in a command of their own. Nothing was created."
+        }
+      ],
+      "continueOnError": false
+    },
+    {
+      "id": "refuseFileWithoutEndpoint",
+      "condition": "(FileWithoutEndpoint)",
+      "description": "Refuses a file on a command without endpoint.",
+      "actionId": "695A3659-EB40-4FF5-A6A6-C9C4E629FCB0",
+      "applyFileRenamesToManualInstructions": true,
+      "args": {
+        "jsonFileName": "hardslice-command.refused.json",
+        "parentPropertyPath": "refused",
+        "newJsonPropertyName": "refused",
+        "newJsonPropertyValue": "refused"
+      },
+      "manualInstructions": [
+        {
+          "text": "error: --parameters 'ParametersText' gives a field the type file, which an endpoint reads from its body in multipart/form-data, while the command has no endpoint. Nothing was created."
         }
       ],
       "continueOnError": false

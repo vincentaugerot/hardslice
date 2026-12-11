@@ -844,6 +844,48 @@ public sealed class QueryHandlerTrackingAnalyzerTests
             """);
     }
 
+    // hardslice-query --result stream returns a FileStreamDto whose function the endpoint runs after the pipeline: its reads are those
+    // of the handler, reported without AsNoTracking() and admitted with it.
+    [Fact]
+    public async Task Examines_the_function_that_writes_a_streamed_file()
+    {
+        await VerifyAsync(
+            """
+            namespace MyApp.Shared.Messaging
+            {
+                public sealed record FileStreamDto(string FileName, string ContentType, Func<Stream, CancellationToken, Task> WriteAsync);
+            }
+
+            namespace MyApp.Features.Bookings.ExportBookings
+            {
+                public sealed record ExportBookingsQuery : IQuery<FileStreamDto>;
+
+                internal sealed class ExportBookingsHandler(AppDbContext db) : IRequestHandler<ExportBookingsQuery, FileStreamDto>
+                {
+                    public Task<FileStreamDto> Handle(ExportBookingsQuery query, CancellationToken cancellationToken) =>
+                        Task.FromResult(new FileStreamDto("bookings.csv", "text/csv", async (output, writeCancellation) =>
+                        {
+                            await using var writer = new StreamWriter(output, leaveOpen: true);
+                            var rows = db.Set<Booking>().AsNoTracking().OrderBy(booking => booking.Id).Select(booking => booking.RoomId).AsAsyncEnumerable();
+                            await foreach (var row in rows.WithCancellation(writeCancellation))
+                                await writer.WriteLineAsync(row.ToString());
+                        }));
+                }
+
+                internal sealed class ExportTrackedHandler(AppDbContext db) : IRequestHandler<ExportBookingsQuery, FileStreamDto>
+                {
+                    public Task<FileStreamDto> Handle(ExportBookingsQuery query, CancellationToken cancellationToken) =>
+                        Task.FromResult(new FileStreamDto("bookings.csv", "text/csv", async (output, writeCancellation) =>
+                        {
+                            await using var writer = new StreamWriter(output, leaveOpen: true);
+                            foreach (var booking in await db.Set<Booking>().[|ToListAsync|](writeCancellation))
+                                await writer.WriteLineAsync(booking.RoomId.ToString());
+                        }));
+                }
+            }
+            """);
+    }
+
     [Fact]
     public async Task Reports_inherited_and_generic_handlers()
     {
