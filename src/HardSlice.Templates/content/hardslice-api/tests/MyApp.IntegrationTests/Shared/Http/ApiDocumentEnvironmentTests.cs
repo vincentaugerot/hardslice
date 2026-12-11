@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.Routing;
@@ -64,11 +65,12 @@ public sealed class ApiDocumentEnvironmentTests
         return [.. document.Paths.Keys];
     }
 
-    // The routes of the endpoints that the document describes: all but the document itself and the health check.
+    // The routes of the endpoints that the document describes: all but those that say ExcludeFromDescription(), such as the document
+    // itself, the health check, or the pages and the fallbacks that an application serves next to its API.
     private static List<string> Endpoints(WebApplicationFactory<Program> app) =>
         [.. app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.Metadata.GetMetadata<IExcludeFromDescriptionMetadata>() is not { ExcludeFromDescription: true })
             .Select(endpoint => endpoint.RoutePattern.RawText!)
-            .Where(route => route != ApiDocumentServiceCollectionExtensions.DocumentPath && !route.StartsWith(ApiHealthCheckServiceCollectionExtensions.HealthPath, StringComparison.Ordinal))
             .Distinct()];
 
     private static WebApplicationFactory<Program> Application(string environment, RecordedLogs logs, Action<IServiceCollection>? configure = null) =>
