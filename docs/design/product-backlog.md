@@ -6449,7 +6449,7 @@ CI verte sur le commit de version
 
 ### PB-166 : Mettre Brenier Demo Location à niveau vers `0.3.0-preview.7`
 
-Statut : à faire, par l'agent de Brenier dans son dépôt (`/root/Github/brenier-demo-location`), hors de la file de HardSlice. Les paquets sont publiés depuis le 12/12/2026.
+Statut : fait le 12/12/2026 par l'agent de Brenier dans son dépôt (`/root/Github/brenier-demo-location`), hors de la file de HardSlice, fusionné sur son `main` (`ff0f625`, puis `4e235aa`). Son journal tient les frictions fermées et deux nouvelles, la 72 et la 73, reprises par PB-168.
 
 1. Depuis un arbre git sans changement : `dotnet tool update hardslice.tool --version 0.3.0-preview.7`, `dotnet hardslice upgrade`, puis le `dotnet new install` de sa dernière ligne. `CHANGELOG.md` de HardSlice, « Upgrading from 0.3.0-preview.6 », dit chaque fichier fusionné et les `git grep` des lignes à revoir.
 2. Résoudre les conflits. PB-164 en a compté 10, et 2 fichiers sans génération enregistrée, sur un clone au commit `e6980d9`, avant PB-167 qui change aussi le limiteur. À prévoir :
@@ -6483,6 +6483,31 @@ Statut : fait le 11/12/2026, arbitrage 35, livré par `0.3.0-preview.7`, la CI d
 ```text
 dotnet build --no-restore && dotnet test --no-build
 CI de ci/pb-167, chaque groupe vert
+```
+
+### PB-168 : Dire l'ordre des cycles entre deux modules, et attendre plusieurs connexions sur un verrou
+
+Statut : à faire. Deux frictions de la mise à niveau de Brenier vers `0.3.0-preview.7`, à reprendre à la demande du mainteneur du 12/12/2026. Un seul ticket, les deux étant petites et indépendantes. Livré par la prochaine préversion, sans étiquette ni changement de version ici.
+
+**Contenu**
+
+1. Brenier 72, une consigne. `RecurringSchedule.After<TCommand>()` nomme le type d'une commande, que HS012 refuse quand elle est la slice d'un autre module, alors que l'ordre des cycles au démarrage sert surtout entre deux modules.
+    - `add-slice`, à côté d'`After` : entre deux modules, le module qui part en premier expose dans son contrat une extension de `RecurringSchedule`, que l'autre appelle. La forme de Brenier sert d'exemple (`src/Brenier/Features/DemoData/DemoDataSchedule.cs`, `AfterTheDemoDataReset()`), avec les noms du template. Le commentaire d'`After<TCommand>()` dans `RecurringCommand.cs` et `docs/item-templates.md` le disent en une phrase.
+    - HS012 et la signature d'`After` ne changent pas : la règle est la bonne, seule la consigne manquait.
+2. Brenier 73, un paramètre. `WaitUntilAdvisoryLockAwaitedAsync` de `AppFactory.cs` rend la main dès qu'une connexion attend le verrou, et un test qui lance deux commandes derrière la première ne prouve plus que les trois se sont croisées.
+    - Un paramètre facultatif, `waiting`, 1 par défaut : l'aide attend qu'au moins ce nombre de connexions attendent le verrou. De même pour `WaitUntilAdvisoryLockOfClassAwaitedAsync`. Un nombre non positif est refusé.
+    - Les appels existants compilent sans changement, ceux qui passent le jeton d'annulation par position compris.
+    - Le message du délai dépassé dit le nombre attendu et le dernier nombre vu.
+    - `HoldBeforeCommitTests` le prouve avec deux connexions en attente : l'aide ne rend pas la main à la première. `add-aggregate` nomme le paramètre.
+3. `CHANGELOG.md`, section `[Unreleased]`, avec la mise à niveau : `AppFactory.cs` et `RecurringCommand.cs` sont des fichiers de l'application, fusionnés en trois voies.
+
+Les critères communs à PB-149 à PB-165 valent ici, sauf la série en file : le ticket pousse sur `ci/pb-168`, attend sa CI, puis pousse `main`. Son statut dit ce que Brenier peut retirer : `waiting: 2` dans `CreateRentalTests` ferme la 73, et son `DemoDataSchedule.cs` reste, puisqu'il est la forme que la skill décrit.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+CI de ci/pb-168, chaque groupe vert
 ```
 
 ## 8. Incréments suivants
