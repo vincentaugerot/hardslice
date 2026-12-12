@@ -6519,7 +6519,14 @@ CI de ci/pb-168, chaque groupe vert
 
 ### PB-169 : Trouver pourquoi deux instances laissent parfois des messages de la boîte d'envoi
 
-Statut : à faire. Demandé par le mainteneur le 12/12/2026, après PB-168. Livré par la prochaine préversion, sans étiquette ni changement de version ici.
+Statut : fait le 12/12/2026, demandé par le mainteneur après PB-168. La CI de `ci/pb-169` (run 48994734270) verte sur chaque groupe, puis `main` poussé. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
+
+- **La cause est dans les tests, pas dans la publication.** `AppFactoryTests.Starts_a_host_of_its_own_for_a_factory_that_changes_it_and_for_each_instance_derived_from_a_factory` démarre le vrai `OutboxPublisher` sur la base partagée (`KeepHostedService<OutboxPublisher>()`), puis l'arrête aussitôt. Sans effet après commit dans l'application, ce service ne lit rien. Le groupe `blank-items` en génère (`Members/SendInvitation`) : le service réserve alors jusqu'à dix messages dus de toute la base, dont ceux du test des deux instances, et s'arrête avant de les publier. Ils restent réservés jusqu'à la fin de leur bail, 5 minutes, et les deux instances s'arrêtent sur une réservation vide.
+- **Les preuves.** Le journal du run 48976043344 montre, juste après la 24e commande du test, un hôte démarré sans la ligne `AppFactory removed the hosted service OutboxPublisher`, donc avec le service, et arrêté aussitôt. Rejoué en local, 11 tours sur 15 laissent 14 messages publiés sur 24, aucun repris ni échoué, 10 réservés par un autre bail, et 0 sur 15 sans effet dans l'application. Les 15 de la CI supposent que le dixième message du lot venait d'un autre test. Les essais locaux précédents portaient sur le template sans effet, où le défaut ne peut pas se produire. La course n'a pas été revue dans la suite d'origine entière, 12 exécutions avec un effet : la fenêtre y est étroite.
+- **Les deux pistes** ne sont pas la cause : ni l'horloge ni la réservation concurrente n'expliquent cet échec. Elles n'ont pas été étudiées plus loin, `EXPLAIN` compris.
+- **Correction.** `AppFactory` refuse au démarrage `OutboxPublisher` sur la base partagée dès que l'application a un effet après commit, avec un message qui nomme la base isolée et `PublishOutboxAsync`. `AppFactoryTests` retire les effets de l'application pour ce test. `Refuses_to_keep_the_publisher_of_the_outbox_on_the_shared_database_once_an_after_commit_handler_is_registered` était rouge avant la correction. Sans la correction d'`AppFactoryTests`, le refus rend le défaut certain au lieu d'occasionnel.
+- **Le sort de chaque message** accompagne chaque assertion du test des deux instances, prouvé par `Says_what_became_of_each_message_that_the_instances_of_a_test_did_not_publish`. Aucune assertion affaiblie, aucune reprise.
+- Aucune application n'a perdu de message : `OutboxProcessor` et `OutboxClaims` ne changent pas. Un test d'application qui garde `OutboxPublisher` sur la base partagée doit prendre une base isolée, ce que dit la mise à niveau de `CHANGELOG.md`.
 
 **Constat**
 
