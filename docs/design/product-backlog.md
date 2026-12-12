@@ -6494,7 +6494,7 @@ Statut : fait le 12/12/2026, à la demande du mainteneur, sur deux frictions de 
 
 Ce que Brenier peut retirer : `waiting: 2` dans `CreateRentalTests` ferme la 73. Son `DemoDataSchedule.cs` reste, puisqu'il est la forme que la skill décrit, ce qui ferme la 72.
 
-Hors de ce ticket, à arbitrer : la CI de `main` sur le commit précédent, `9934221`, qui ne change que ce fichier, est rouge (run 48976043344, groupe `blank-items`) sur `OutboxPublisherTests.Publishes_each_message_once_when_two_instances_publish_at_the_same_time`, 15 messages publiés sur 24 sans qu'aucun soit repris. Ce n'est pas la cause corrigée par PB-145, qui en laissait un à reprendre. Cause inconnue : ni 25 exécutions du test seul, ni 14 de toute la suite d'intégration du template ne l'ont reproduit en local.
+Hors de ce ticket, repris par PB-169 : la CI de `main` sur le commit précédent, `9934221`, qui ne change que ce fichier, est rouge (run 48976043344, groupe `blank-items`) sur `OutboxPublisherTests.Publishes_each_message_once_when_two_instances_publish_at_the_same_time`, 15 messages publiés sur 24 sans qu'aucun soit repris. Ce n'est pas la cause corrigée par PB-145, qui en laissait un à reprendre. Cause inconnue : ni 25 exécutions du test seul, ni 14 de toute la suite d'intégration du template ne l'ont reproduit en local.
 
 **Contenu**
 
@@ -6515,6 +6515,35 @@ Les critères communs à PB-149 à PB-165 valent ici, sauf la série en file : l
 ```text
 dotnet build --no-restore && dotnet test --no-build
 CI de ci/pb-168, chaque groupe vert
+```
+
+### PB-169 : Trouver pourquoi deux instances laissent parfois des messages de la boîte d'envoi
+
+Statut : à faire. Demandé par le mainteneur le 12/12/2026, après PB-168. Livré par la prochaine préversion, sans étiquette ni changement de version ici.
+
+**Constat**
+
+`OutboxPublisherTests.Publishes_each_message_once_when_two_instances_publish_at_the_same_time` a échoué une fois sur la CI de `main` (run 48976043344, groupe `blank-items`, commit `9934221`, qui ne change que ce fichier) : `published.Count` vaut 15 au lieu de 24. Le contrôle précédent, aucun message repris (`Retried`), est passé. Les 9 autres ont donc fini en échec, repris par l'autre instance, ou n'ont jamais été réservés : le test ne dit pas lequel. La suite est verte sur la CI de `ci/pb-168` (run 48982626938), et ni 25 exécutions du test seul ni 14 de toute la suite d'intégration du template ne l'ont reproduit en local. Ce n'est pas la cause corrigée par PB-145 (deux messages par sonde, un repris).
+
+Le test part dans chaque solution générée et porte sur la garantie de la boîte d'envoi : l'enjeu est de savoir si le défaut est dans le test ou dans `OutboxProcessor.PublishDueAsync` et `OutboxClaims.ClaimAsync`.
+
+**Contenu**
+
+1. Trouver la cause avant de corriger. Deux pistes, aucune vérifiée :
+    - L'horloge. `ClaimAsync` ne réserve que `next_attempt_at <= now`, lu sur l'horloge du système. Une horloge qui recule entre l'écriture et la publication, comme une machine de CI qui se resynchronise, laisse les derniers messages écrits hors de toute réservation. À provoquer avec un `FakeTimeProvider` reculé.
+    - La réservation concurrente. Une instance s'arrête à la première réservation vide, et `FOR UPDATE SKIP LOCKED` saute les lignes que l'autre verrouille. Chercher un cas où les deux s'arrêtent alors qu'il reste des messages dus, dont celui d'un `LIMIT` dans une sous-requête que PostgreSQL évalue plusieurs fois (lire le plan avec `EXPLAIN`). À provoquer par une boucle sous charge.
+2. Corriger là où est la cause, avec un test rouge avant la correction. Si elle est dans la publication, dire dans `CHANGELOG.md` ce qu'une application risquait : un message laissé de côté, que la passe suivante d'`OutboxPublisher` reprend, ou un message perdu.
+3. Dans tous les cas, le test dit le sort de chaque message quand il échoue : publiés, repris, échoués, pris par l'autre instance, et jamais réservés avec leur `next_attempt_at`.
+4. Si la cause reste introuvable, le dire dans le statut avec ce qui a été essayé, et livrer le point 3 seul. Ni reprise automatique du test, ni assertion affaiblie.
+5. `CHANGELOG.md`, section `[Unreleased]`, avec la mise à niveau des fichiers changés.
+
+Les critères communs à PB-149 à PB-165 valent ici, sauf la série en file : le ticket pousse sur `ci/pb-169`, attend sa CI, puis pousse `main`.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+CI de ci/pb-169, chaque groupe vert
 ```
 
 ## 8. Incréments suivants
