@@ -6487,7 +6487,14 @@ CI de ci/pb-167, chaque groupe vert
 
 ### PB-168 : Dire l'ordre des cycles entre deux modules, et attendre plusieurs connexions sur un verrou
 
-Statut : à faire. Deux frictions de la mise à niveau de Brenier vers `0.3.0-preview.7`, à reprendre à la demande du mainteneur du 12/12/2026. Un seul ticket, les deux étant petites et indépendantes. Livré par la prochaine préversion, sans étiquette ni changement de version ici.
+Statut : fait le 12/12/2026, à la demande du mainteneur, sur deux frictions de la mise à niveau de Brenier vers `0.3.0-preview.7`. La CI de `ci/pb-168` (run 48982626938) verte sur chaque groupe, puis `main` poussé. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
+- `add-slice` gagne la section « The order of the cycles at start of two modules », avec l'extension `AfterTheDemoDataReset()` du contrat de `DemoData` et son appel par `Reminders`, à laquelle l'étape des commandes récurrentes renvoie. Le commentaire d'`After<TCommand>()` et `docs/item-templates.md` le disent en une phrase. HS012 et la signature d'`After` sont inchangées.
+- `WaitUntilAdvisoryLockAwaitedAsync` et `WaitUntilAdvisoryLockOfClassAwaitedAsync` prennent `waiting`, 1 par défaut, après le jeton d'annulation pour que les appels existants compilent. `HoldBeforeCommitTests` le prouve pour les deux aides avec deux connexions en attente, rouge quand l'aide rend la main à la première, et vérifie le refus de 0 et de -1.
+- Le message du délai dépassé dit le nombre attendu, le dernier vu et le plus grand vu. Ce dernier s'ajoute au ticket : une connexion qui attend aussi longtemps que l'aide atteint le délai de sa propre commande, 30 secondes aussi, et le dernier compte, lu à la main sur une attente de deux, disait 0 alors qu'une connexion avait attendu.
+
+Ce que Brenier peut retirer : `waiting: 2` dans `CreateRentalTests` ferme la 73. Son `DemoDataSchedule.cs` reste, puisqu'il est la forme que la skill décrit, ce qui ferme la 72.
+
+Hors de ce ticket, à arbitrer : la CI de `main` sur le commit précédent, `9934221`, qui ne change que ce fichier, est rouge (run 48976043344, groupe `blank-items`) sur `OutboxPublisherTests.Publishes_each_message_once_when_two_instances_publish_at_the_same_time`, 15 messages publiés sur 24 sans qu'aucun soit repris. Ce n'est pas la cause corrigée par PB-145, qui en laissait un à reprendre. Cause inconnue : ni 25 exécutions du test seul, ni 14 de toute la suite d'intégration du template ne l'ont reproduit en local.
 
 **Contenu**
 
