@@ -2,6 +2,17 @@
 
 Every version of the three packages, `HardSlice.Templates`, `HardSlice.Analyzers` and `HardSlice.Tool`, which always share one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While HardSlice is in preview, a version may change its rules, its template and its commands, but a solution keeps the template and the versions it was generated with.
 
+## [Unreleased]
+
+### Added
+
+- `app.WaitUntilAdvisoryLockAwaitedAsync` and `app.WaitUntilAdvisoryLockOfClassAwaitedAsync` of `AppFactory` take the number of connections to wait for, `waiting`, 1 by default: a test that sends two commands behind the one that holds the lock passes `waiting: 2`, where the wait returned at the first of them and no longer proved that the three had met. A number that is not positive is refused, and the message of a wait that times out says the number expected, the last one seen and the most seen. The skill `add-aggregate` names the parameter.
+- The skill `add-slice` shows how to order the cycles at start of two modules: the module whose cycle goes first declares in its contract an extension of `RecurringSchedule` that calls `.After<TCommand>()`, and the other module calls that extension, since HS012 refuses the command of another module. The comment of `After<TCommand>()` and the page of the item templates say it too.
+
+### Upgrading from 0.3.0-preview.7
+
+`AppFactory.cs` and `Shared/Messaging/RecurringCommand.cs` are files of the application: `dotnet hardslice upgrade` brings the parameter `waiting` and the comment of `After<TCommand>()` by its three-way merge, with `HoldBeforeCommitTests.cs`, and rewrites the skills, protected files. `waiting` comes after the cancellation token, so that the calls written before compile without change, `git grep -n "WaitUntilAdvisoryLock" -- tests`: add `waiting: 2` to the test that sends two commands behind the first one.
+
 ## [0.3.0-preview.7] - 2026-12-11
 
 A faster check loop, and what a real application had to write by hand or find alone: integration tests that share their hosts, a check at the end of a turn that targets the modules it changed, a lighter build after each edit, and new forms of slices, aggregates, modules and recurring commands.

@@ -140,6 +140,8 @@ public sealed record RecurringSchedule
     // ended, its retries included, whether it succeeded, failed or was held back: such as reminders that read the data that a reset
     // at start writes. The application refuses to start when TCommand has no cycle at start or when two commands wait for each
     // other. When the service of TCommand does not run, as in a test that keeps only this one, the cycle at start goes at once.
+    // A module never names the command of another one here (HS012): it calls an extension of RecurringSchedule that the contract of
+    // the other module declares, as the skill add-slice shows.
     public RecurringSchedule After<TCommand>() => this with { RunsAfter = typeof(TCommand) };
 
     internal RecurringSchedule WithRunsAfter(Type? command) => this with { RunsAfter = command };

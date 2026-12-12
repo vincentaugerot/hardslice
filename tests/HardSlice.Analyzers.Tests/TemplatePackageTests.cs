@@ -1537,6 +1537,24 @@ public sealed class TemplatePackageTests
         tests.ShouldContain("public async Task Never_holds_a_command_of_another_type()");
     }
 
+    // PB-168 (Brenier 73): the wait of a transaction lock takes the number of connections to wait for, 1 by default and after the
+    // token, so that the calls written before compile, and its timeout says the number expected, the last one seen and the most seen.
+    [Fact]
+    public void AppFactory_waits_for_as_many_connections_on_a_lock_as_the_test_asks()
+    {
+        var template = TemplateRoot(FindRepositoryRoot());
+        var appFactory = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "AppFactory.cs"));
+        var tests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "HoldBeforeCommitTests.cs"));
+
+        appFactory.ShouldContain("long key, CancellationToken cancellationToken = default, int waiting = 1) =>");
+        appFactory.ShouldContain("int lockClass, CancellationToken cancellationToken = default, int waiting = 1) =>");
+        appFactory.ShouldContain("ArgumentOutOfRangeException.ThrowIfNegativeOrZero(waiting);");
+        appFactory.ShouldContain("expected at least {waiting} connection(s) waiting for {lockTaken}");
+        appFactory.ShouldContain("last saw {seen} and at most {most}.");
+        tests.ShouldContain("public async Task Waits_until_as_many_connections_as_asked_wait_for_the_advisory_lock()");
+        tests.ShouldContain("public async Task Refuses_to_wait_for_no_connection(int waiting)");
+    }
+
     // PB-149: a factory on the shared database that changes nothing of the application borrows a host that PostgresDatabase lends,
     // one factory at a time, and gives it back when it is disposed. A factory that changes its host, on an isolated database or
     // used after an instance derived from it, starts its own. The holds and the outbox messages are those of the instance that

@@ -107,6 +107,46 @@ public sealed class HoldBeforeCommitTests(PostgresDatabase database)
         await waiting.WaitAsync(Timeout, TestContext.Current.CancellationToken);
     }
 
+    // Two commands sent behind the one that holds the lock: the wait never returns at the first of them.
+    [Fact]
+    public async Task Waits_until_as_many_connections_as_asked_wait_for_the_advisory_lock()
+    {
+        var key = Random.Shared.NextInt64();
+        var lockClass = Random.Shared.Next();
+        await using var app = new AppFactory(database);
+        await using var holder = database.CreateDbContext();
+        await using var holding = await holder.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await holder.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock({key}), pg_advisory_xact_lock({lockClass}, 1)", TestContext.Current.CancellationToken);
+
+        var first = WaitForLockAsync($"SELECT pg_advisory_xact_lock({key})");
+        var firstOfClass = WaitForLockAsync($"SELECT pg_advisory_xact_lock({lockClass}, 1)");
+        await app.WaitUntilAdvisoryLockAwaitedAsync(key, TestContext.Current.CancellationToken);
+        await app.WaitUntilAdvisoryLockOfClassAwaitedAsync(lockClass, TestContext.Current.CancellationToken);
+        await NeverReturnsAsync(token => app.WaitUntilAdvisoryLockAwaitedAsync(key, token, waiting: 2));
+        await NeverReturnsAsync(token => app.WaitUntilAdvisoryLockOfClassAwaitedAsync(lockClass, token, waiting: 2));
+        var second = WaitForLockAsync($"SELECT pg_advisory_xact_lock({key})");
+        var secondOfClass = WaitForLockAsync($"SELECT pg_advisory_xact_lock({lockClass}, 1)");
+        await app.WaitUntilAdvisoryLockAwaitedAsync(key, TestContext.Current.CancellationToken, waiting: 2);
+        await app.WaitUntilAdvisoryLockOfClassAwaitedAsync(lockClass, TestContext.Current.CancellationToken, waiting: 2);
+
+        var waiting = Task.WhenAll(first, second, firstOfClass, secondOfClass);
+        waiting.IsCompleted.ShouldBeFalse();
+        await holding.CommitAsync(TestContext.Current.CancellationToken);
+        await waiting.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task Refuses_to_wait_for_no_connection(int waiting)
+    {
+        await using var app = new AppFactory(database);
+
+        (await Should.ThrowAsync<ArgumentOutOfRangeException>(() => app.WaitUntilAdvisoryLockAwaitedAsync(1, waiting: waiting))).ParamName.ShouldBe("waiting");
+        (await Should.ThrowAsync<ArgumentOutOfRangeException>(() => app.WaitUntilAdvisoryLockOfClassAwaitedAsync(1, waiting: waiting))).ParamName.ShouldBe("waiting");
+    }
+
     // Takes the lock in a transaction of its own, which it commits once it has it.
     private async Task WaitForLockAsync(FormattableString takeLock)
     {
@@ -116,7 +156,7 @@ public sealed class HoldBeforeCommitTests(PostgresDatabase database)
         await transaction.CommitAsync(TestContext.Current.CancellationToken);
     }
 
-    // No connection waits: the wait is still polling when the test gives up on it.
+    // Fewer connections wait than the wait expects: it is still polling when the test gives up on it.
     private static async Task NeverReturnsAsync(Func<CancellationToken, Task> wait)
     {
         using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -130,7 +170,7 @@ public sealed class HoldBeforeCommitTests(PostgresDatabase database)
             return;
         }
 
-        Assert.Fail("The wait returned while no connection waited for the lock.");
+        Assert.Fail("The wait returned while fewer connections than expected waited for the lock.");
     }
 
     // The instance of the tests of the counter: its model maps Counter, and its handlers change it.

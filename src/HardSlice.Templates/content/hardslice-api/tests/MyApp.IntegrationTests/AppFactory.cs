@@ -47,6 +47,7 @@ namespace MyApp.IntegrationTests;
 // ConflictException, answered with 409. The test of a command that takes a transaction lock, such as one that counts several
 // aggregates under a lock on a constant, holds the first one the same way, sends the second without awaiting it, then awaits
 // app.WaitUntilAdvisoryLockAwaitedAsync(key) until PostgreSQL shows the second waiting on that lock, before it releases the first.
+// With several commands behind the first one, its parameter waiting, such as waiting: 2, waits until they all are.
 // The outbox publishes nothing by itself, OutboxPublisher being a hosted service: await app.PublishOutboxAsync() runs one pass of its
 // publication in the flow of the test, by the same code, and returns the messages published, those to attempt again and those that
 // failed for good. It publishes only the messages that the commands of this instance, and of the instances derived from it with
@@ -594,9 +595,11 @@ public static class AppFactoryAdvisoryLocks
     // transaction lock that pg_advisory_xact_lock(<key>) takes, such as a second command sent while the test holds the first one
     // before its commit with HoldBeforeCommit: the test then releases the first one, knowing that the second reads after it. A lock
     // taken on two keys, pg_advisory_xact_lock(<class>, <value>), is awaited by its class with
-    // WaitUntilAdvisoryLockOfClassAwaitedAsync. Polls pg_locks, for 30 seconds at most.
-    public static Task WaitUntilAdvisoryLockAwaitedAsync(this WebApplicationFactory<Program> app, long key, CancellationToken cancellationToken = default) =>
-        WaitAsync(app, $"pg_advisory_xact_lock({key})", (db, token) => db.Database
+    // WaitUntilAdvisoryLockOfClassAwaitedAsync. Returns once at least <waiting> connections wait, such as waiting: 2 for two commands
+    // sent behind the first one. Polls pg_locks, for 30 seconds at most.
+    public static Task WaitUntilAdvisoryLockAwaitedAsync(
+        this WebApplicationFactory<Program> app, long key, CancellationToken cancellationToken = default, int waiting = 1) =>
+        WaitAsync(app, $"pg_advisory_xact_lock({key})", waiting, (db, token) => db.Database
             .SqlQuery<int>($"""
                 SELECT count(*)::int AS "Value" FROM pg_locks
                 WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
@@ -605,10 +608,12 @@ public static class AppFactoryAdvisoryLocks
                 """)
             .SingleAsync(token), cancellationToken);
 
-    // Waits until a connection to the database of <app> waits for a transaction lock of pg_advisory_xact_lock(<lockClass>, <value>),
-    // whatever its value, such as the lock that a creation takes on the hash of its unique value.
-    public static Task WaitUntilAdvisoryLockOfClassAwaitedAsync(this WebApplicationFactory<Program> app, int lockClass, CancellationToken cancellationToken = default) =>
-        WaitAsync(app, $"pg_advisory_xact_lock({lockClass}, <value>)", (db, token) => db.Database
+    // Waits until a connection to the database of <app>, or at least <waiting> of them, waits for a transaction lock of
+    // pg_advisory_xact_lock(<lockClass>, <value>), whatever its value, such as the lock that a creation takes on the hash of its
+    // unique value.
+    public static Task WaitUntilAdvisoryLockOfClassAwaitedAsync(
+        this WebApplicationFactory<Program> app, int lockClass, CancellationToken cancellationToken = default, int waiting = 1) =>
+        WaitAsync(app, $"pg_advisory_xact_lock({lockClass}, <value>)", waiting, (db, token) => db.Database
             .SqlQuery<int>($"""
                 SELECT count(*)::int AS "Value" FROM pg_locks
                 WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2
@@ -618,22 +623,34 @@ public static class AppFactoryAdvisoryLocks
             .SingleAsync(token), cancellationToken);
 
     private static async Task WaitAsync(
-        WebApplicationFactory<Program> app, string lockTaken, Func<AppDbContext, CancellationToken, Task<int>> waiting, CancellationToken cancellationToken)
+        WebApplicationFactory<Program> app,
+        string lockTaken,
+        int waiting,
+        Func<AppDbContext, CancellationToken, Task<int>> countWaitingAsync,
+        CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(waiting);
         await using var scope = app.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(Timeout);
+        // The most seen too: a connection that waits as long as this wait meets the timeout of its own command, and the last count
+        // misses it.
+        var (seen, most) = (0, 0);
         try
         {
-            while (await waiting(db, deadline.Token) == 0)
+            while ((seen = await countWaitingAsync(db, deadline.Token)) < waiting)
+            {
+                most = Math.Max(most, seen);
                 await Task.Delay(Poll, deadline.Token);
+            }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"WaitUntilAdvisoryLockAwaitedAsync: no connection waited for {lockTaken} within {Timeout.TotalSeconds} s. Send the second "
-                + "command without awaiting it, while the first one holds the lock, and check that its handler takes that lock before its read.");
+                $"WaitUntilAdvisoryLockAwaitedAsync: expected at least {waiting} connection(s) waiting for {lockTaken} within {Timeout.TotalSeconds} s, "
+                + $"last saw {seen} and at most {most}. Send each command behind the first one without awaiting it, while the first one holds the lock, and check that "
+                + "its handler takes that lock before its read.");
         }
     }
 }

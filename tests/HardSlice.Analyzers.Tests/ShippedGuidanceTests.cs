@@ -18,6 +18,8 @@ public sealed class ShippedGuidanceTests
     // An invariant over several aggregates: the count passed to the domain, the lock on a constant and the test that waits for it.
     [InlineData(".claude/skills/add-aggregate/SKILL.md", "## An invariant over several aggregates", "pg_advisory_xact_lock({ManagersLock})")]
     [InlineData(".claude/skills/add-aggregate/SKILL.md", "## An invariant over several aggregates", "app.WaitUntilAdvisoryLockAwaitedAsync(")]
+    // PB-168: a test that sends several commands behind the first one waits for all of them.
+    [InlineData(".claude/skills/add-aggregate/SKILL.md", "## An invariant over several aggregates", "`waiting: 2`")]
     // An index on the columns of a value object stored in the row, and its test from pg_indexes.
     [InlineData(".claude/skills/add-aggregate/SKILL.md", "### An index on the columns of a value object", "FROM pg_indexes")]
     // A save before the commit keeps the events of the aggregates that it deletes.
@@ -27,6 +29,9 @@ public sealed class ShippedGuidanceTests
     // A webhook signed by its provider: raw body, signature, 200 and the deliveries already received.
     [InlineData(".claude/skills/add-slice/SKILL.md", "## A webhook signed by its provider", "CryptographicOperations.FixedTimeEquals")]
     [InlineData(".claude/skills/add-slice/SKILL.md", "## A webhook signed by its provider", "200 to every signed one")]
+    // PB-168: the order of the cycles at start of two modules, declared in the contract of the one that goes first (HS012).
+    [InlineData(".claude/skills/add-slice/SKILL.md", "## Steps", "(#the-order-of-the-cycles-at-start-of-two-modules)")]
+    [InlineData(".claude/skills/add-slice/SKILL.md", "## The order of the cycles at start of two modules", "AfterTheDemoDataReset(this RecurringSchedule schedule) => schedule.After<ResetDemoDataCommand>();")]
     // A creation whose duplicate answers like a creation waits for the lock with the helper of AppFactory.
     [InlineData(".claude/skills/add-slice/SKILL.md", "## A creation whose duplicate answers like a creation", "app.WaitUntilAdvisoryLockOfClassAwaitedAsync(")]
     // HS015: the FallbackPolicy lets a request without endpoint through, which answers 404.
