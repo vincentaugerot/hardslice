@@ -53,7 +53,9 @@ namespace MyApp.IntegrationTests;
 // failed for good. It publishes only the messages that the commands of this instance, and of the instances derived from it with
 // WithWebHostBuilder, wrote: a test on the shared database never triggers the effect of another. The test of an after-commit
 // handler replaces the port of its effect with a fake that records its calls, sends the command, checks that nothing went out
-// before the publication, publishes, then checks the effect.
+// before the publication, publishes, then checks the effect. OutboxPublisher itself reserves the messages of every test of its
+// database: a test that keeps it, with KeepHostedService<OutboxPublisher>(), starts it on an isolated database, and AppFactory
+// refuses to start it on the shared one once the application has an after-commit handler.
 // A store outside the database that the application registers in Shared/Persistence, such as a file or object store, gets a copy of
 // its own for each host, given in ConfigureWebHost, such as a temporary folder created there, given by builder.UseSetting and
 // deleted when the host stops, by a service registered in ConfigureTestServices: no test writes to the store of the developer, and
@@ -189,6 +191,8 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         {
             services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
             RemoveHostedServicesOfTheApplication(services);
+            if (_hosts is not null && _keptHostedServices.Contains(typeof(OutboxPublisher)))
+                services.AddHostedService<NoOutboxPublisherOnTheSharedDatabase>();
             if (!_keptRateLimits)
                 services.PostConfigure<RateLimitingOptions>(options => options.PermitLimit = options.UserPermitLimit = int.MaxValue);
             services.AddSingleton<IStartupFilter, RemoteAddressStartupFilter>();
@@ -285,6 +289,30 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         foreach (var service in removed)
             services.Remove(service.Descriptor);
         services.AddSingleton(new RemovedHostedServices([.. removed.Select(service => service.Type).Where(type => type.FullName != AspNetCoreHostedService)]));
+    }
+
+    // Stops the start of an instance that keeps OutboxPublisher on the shared database, unless it has no after-commit handler: the
+    // publisher then reads nothing. It would reserve the messages that the other tests wrote, and these tests would not publish them.
+    // StartingAsync runs before the start of any hosted service, once the handlers of every derived instance are registered.
+    private sealed class NoOutboxPublisherOnTheSharedDatabase(AfterCommitHandlers handlers) : IHostedLifecycleService
+    {
+        public Task StartingAsync(CancellationToken cancellationToken) =>
+            handlers.IsEmpty
+                ? Task.CompletedTask
+                : throw new InvalidOperationException(
+                    "KeepHostedService<OutboxPublisher>: the application has after-commit handlers, and its publisher would reserve the outbox messages that "
+                    + "the other tests wrote on the shared database. Start it on a database of its own, with new AppFactory(isolated) and "
+                    + "database.CreateIsolatedAsync(), or publish the messages of this instance alone with app.PublishOutboxAsync().");
+
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private static string Describe(Type type) =>

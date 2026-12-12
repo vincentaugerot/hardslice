@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using MyApp.IntegrationTests.Shared.Messaging;
 using MyApp.Shared.Messaging;
@@ -38,10 +39,11 @@ public sealed class AppFactoryTests(PostgresDatabase database)
         hosts.Count.ShouldBe(2);
     }
 
+    // Without the after-commit handlers of the application, so that the OutboxPublisher kept reads nothing of the shared database.
     [Fact]
     public async Task Starts_a_host_of_its_own_for_a_factory_that_changes_it_and_for_each_instance_derived_from_a_factory()
     {
-        await using var hosts = new AppFactoryHosts();
+        await using var hosts = new AppFactoryHosts(builder => builder.ConfigureTestServices(services => services.RemoveAll<AfterCommitRegistration>()));
         IServiceProvider lent;
         await using (var first = new AppFactory(database, hosts))
             lent = first.Services;
@@ -65,6 +67,27 @@ public sealed class AppFactoryTests(PostgresDatabase database)
         }
 
         hosts.Count.ShouldBe(1);
+    }
+
+    // PB-169: an OutboxPublisher on the shared database reserves the due messages of every test, ten at once for the length of a lease,
+    // and the tests that wrote them no longer publish them. It starts on a database of its own, or without an after-commit handler.
+    [Fact]
+    public async Task Refuses_to_keep_the_publisher_of_the_outbox_on_the_shared_database_once_an_after_commit_handler_is_registered()
+    {
+        await using var isolated = await database.CreateIsolatedAsync();
+        await using var shared = new AppFactory(database).KeepHostedService<OutboxPublisher>();
+        await using var alone = new AppFactory(isolated).KeepHostedService<OutboxPublisher>();
+
+        shared.WithWebHostBuilder(AddHandler).StartFailure<InvalidOperationException>().Message.ShouldBe(
+            "KeepHostedService<OutboxPublisher>: the application has after-commit handlers, and its publisher would reserve the outbox messages that the other "
+            + "tests wrote on the shared database. Start it on a database of its own, with new AppFactory(isolated) and database.CreateIsolatedAsync(), or "
+            + "publish the messages of this instance alone with app.PublishOutboxAsync().");
+        alone.WithWebHostBuilder(AddHandler).Services.GetServices<IHostedService>().OfType<OutboxPublisher>().ShouldHaveSingleItem()
+            .ExecuteTask!.IsCompleted.ShouldBeFalse();
+
+        void AddHandler(IWebHostBuilder builder) => builder.ConfigureTestServices(services => services
+            .AddSingleton(new OutboxScript(database.ConnectionString))
+            .AddAfterCommitHandler<OutboxProbeTouched, OtherOutboxHandler>(OtherOutboxHandler.Name));
     }
 
     // The test of what the application does in another environment alone, such as a module mapped in Development alone, runs in it on

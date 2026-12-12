@@ -260,7 +260,7 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
     }
 
     // One message per probe: the handler writes its probe, and two instances that handled two messages of the same probe at once
-    // would meet its concurrency token, one of them attempted again after its delay.
+    // would meet its concurrency token, one of them attempted again after its delay. A failure says what became of each message.
     [Fact]
     public async Task Publishes_each_message_once_when_two_instances_publish_at_the_same_time()
     {
@@ -277,11 +277,44 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
         var publications = await Task.WhenAll(first.PublishOutboxAsync(Token), second.PublishOutboxAsync(Token));
 
         var published = publications.SelectMany(publication => publication.Published).Select(message => message.Id).ToList();
-        publications.SelectMany(publication => publication.Retried).ShouldBeEmpty();
-        published.Count.ShouldBe(24);
-        published.Distinct().Count().ShouldBe(24);
-        script.Calls.Select(call => call.Delivery.Key).Distinct().Count().ShouldBe(24);
-        script.Calls.Count.ShouldBe(24);
+        var fates = await FatesAsync(app, publications);
+        publications.SelectMany(publication => publication.Retried).ShouldBeEmpty(fates);
+        published.Count.ShouldBe(24, fates);
+        published.Distinct().Count().ShouldBe(24, fates);
+        script.Calls.Select(call => call.Delivery.Key).Distinct().Count().ShouldBe(24, fates);
+        script.Calls.Count.ShouldBe(24, fates);
+    }
+
+    // PB-169: a publisher that is none of the two instances reserves messages of the test and stops without publishing them. Their
+    // fate names its lease, and tells them from a message that no instance reserved, not due yet on a clock set back.
+    [Fact]
+    public async Task Says_what_became_of_each_message_that_the_instances_of_a_test_did_not_publish()
+    {
+        var clock = new FakeTimeProvider(TestInstants.Start);
+        await using var test = await AppAsync(services => services.AddAfterCommitHandler<OutboxProbeTouched, RecordingOutboxHandler>(RecordingOutboxHandler.Name),
+            clock: clock);
+        var app = test.App;
+        foreach (var _ in Enumerable.Range(0, 2))
+            await SendAsync(app, new TouchOutboxProbe(Guid.NewGuid()));
+        var ids = app.Services.GetRequiredService<ServedInstance>().Instance!.OutboxMessages.Ids;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await SendAsync(app, new TouchOutboxProbe(Guid.NewGuid()));
+        var late = app.Services.GetRequiredService<ServedInstance>().Instance!.OutboxMessages.Ids.Except(ids).ShouldHaveSingleItem();
+        clock.AdjustTime(TestInstants.Start);
+        var lease = Guid.NewGuid();
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            (await scope.ServiceProvider.GetRequiredService<OutboxClaims>()
+                .ClaimAsync(lease, TestInstants.Start, TestInstants.Start.AddMinutes(5), 1, [ids[0]], Token)).ShouldHaveSingleItem();
+        }
+
+        var publication = await app.PublishOutboxAsync(Token);
+
+        publication.Published.ShouldHaveSingleItem().Id.ShouldBe(ids[1]);
+        var fates = await FatesAsync(app, publication);
+        fates.ShouldContain($"{ids[0]}: reserved by another publisher, under the lease {lease} until {TestInstants.Start.AddMinutes(5):O}");
+        fates.ShouldContain($"{ids[1]}: Published at attempt 1 by the instance 1");
+        fates.ShouldContain($"{late}: never reserved, due at {TestInstants.Start.AddSeconds(1):O}");
     }
 
     // A cycle that fails after it raised the event writes nothing: its retry, committed, writes the only message, published after it.
@@ -515,6 +548,40 @@ public sealed class OutboxPublisherTests(PostgresDatabase database)
     {
         await using var db = database.CreateDbContext();
         return await db.Set<OutboxMessage>().AsNoTracking().SingleAsync(message => message.Id == id, Token);
+    }
+
+    // What became of each outbox message that the commands of <app> wrote, one line each: its outcome in a pass of <publications>, or
+    // else its row, taken by a publisher that is none of these instances, or left without any reservation.
+    private async Task<string> FatesAsync(WebApplicationFactory<Program> app, params OutboxPublication[] publications)
+    {
+        var ids = app.Services.GetRequiredService<ServedInstance>().Instance!.OutboxMessages.Ids;
+        var now = app.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await using var db = database.CreateDbContext();
+        var rows = await db.Set<OutboxMessage>().AsNoTracking().Where(message => ids.Contains(message.Id)).OrderBy(message => message.Id).ToListAsync(Token);
+        var outcomes = publications
+            .SelectMany((publication, index) => new[]
+                {
+                    (Kind: OutboxOutcomeKind.Published, Messages: publication.Published),
+                    (Kind: OutboxOutcomeKind.Retried, Messages: publication.Retried),
+                    (Kind: OutboxOutcomeKind.Failed, Messages: publication.Failed),
+                    (Kind: OutboxOutcomeKind.TakenOver, Messages: publication.TakenOver),
+                }
+                .SelectMany(outcome => outcome.Messages.Select(message => (message.Id, Text:
+                    $"{outcome.Kind} at attempt {message.Attempt} by the instance {index + 1}{(message.Exception is { } exception ? $", {exception.GetType().Name}: {exception.Message}" : "")}"))))
+            .ToLookup(outcome => outcome.Id, outcome => outcome.Text);
+
+        return string.Join(Environment.NewLine, rows
+            .Select(row => $"{row.Id}: {(outcomes.Contains(row.Id) ? string.Join("; ", outcomes[row.Id]) : FateOf(row))}")
+            .Prepend($"The {rows.Count} outbox messages of the test, read at {now:O}:"));
+
+        static string FateOf(OutboxMessage row) => row switch
+        {
+            { PublishedAt: { } published } => $"published by another publisher at {published:O}",
+            { FailedAt: { } failed } => $"failed for good under another publisher at {failed:O}, {row.LastError}",
+            { LeaseId: { } lease } => $"reserved by another publisher, under the lease {lease} until {row.LeaseUntil:O}",
+            { Attempts: > 0 } => $"attempted {row.Attempts} times by another publisher, due again at {row.NextAttemptAt:O}, {row.LastError}",
+            _ => $"never reserved, due at {row.NextAttemptAt:O}",
+        };
     }
 
     private async Task<string> NoteOfAsync(Guid probeId)

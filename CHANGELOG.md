@@ -9,9 +9,19 @@ Every version of the three packages, `HardSlice.Templates`, `HardSlice.Analyzers
 - `app.WaitUntilAdvisoryLockAwaitedAsync` and `app.WaitUntilAdvisoryLockOfClassAwaitedAsync` of `AppFactory` take the number of connections to wait for, `waiting`, 1 by default: a test that sends two commands behind the one that holds the lock passes `waiting: 2`, where the wait returned at the first of them and no longer proved that the three had met. A number that is not positive is refused, and the message of a wait that times out says the number expected, the last one seen and the most seen. The skill `add-aggregate` names the parameter.
 - The skill `add-slice` shows how to order the cycles at start of two modules: the module whose cycle goes first declares in its contract an extension of `RecurringSchedule` that calls `.After<TCommand>()`, and the other module calls that extension, since HS012 refuses the command of another module. The comment of `After<TCommand>()` and the page of the item templates say it too.
 
+### Changed
+
+- `AppFactory` refuses to start `OutboxPublisher` on the database that the tests share, with `KeepHostedService<OutboxPublisher>()`, once the application has an after-commit handler: that publisher reserves the due messages of every test, and the tests that wrote them no longer publish them. The message names the two ways out, an isolated database or `app.PublishOutboxAsync()`.
+
+### Fixed
+
+- `AppFactoryTests` started the real `OutboxPublisher` on the shared database. In an application with an after-commit handler, it could reserve up to ten messages of a test that ran at the same time, then stop without publishing them: `OutboxPublisherTests.Publishes_each_message_once_when_two_instances_publish_at_the_same_time` then failed now and then, with 15 messages published instead of 24. Only the tests were at fault: the publication of the outbox does not change, and no application lost a message. When that test fails, it now says what became of each message: published, attempted again, failed, taken over, reserved by another publisher, or never reserved with the instant it is due.
+
 ### Upgrading from 0.3.0-preview.7
 
 `AppFactory.cs` and `Shared/Messaging/RecurringCommand.cs` are files of the application: `dotnet hardslice upgrade` brings the parameter `waiting` and the comment of `After<TCommand>()` by its three-way merge, with `HoldBeforeCommitTests.cs`, and rewrites the skills, protected files. `waiting` comes after the cancellation token, so that the calls written before compile without change, `git grep -n "WaitUntilAdvisoryLock" -- tests`: add `waiting: 2` to the test that sends two commands behind the first one.
+
+The refusal of `OutboxPublisher` on the shared database comes by the same merge, with `AppFactoryTests.cs` and `OutboxPublisherTests.cs`, files of the application too. A test of yours that keeps the publisher, `git grep -n "KeepHostedService<OutboxPublisher>" -- tests`, then fails at start when it runs on `new AppFactory(database)`: give it `await using var isolated = await database.CreateIsolatedAsync();` and `new AppFactory(isolated)`.
 
 ## [0.3.0-preview.7] - 2026-12-11
 
