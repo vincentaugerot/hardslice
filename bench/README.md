@@ -4,6 +4,8 @@ Does an agent let the design of an application drift, and does HardSlice prevent
 
 This is a first, reduced version: one agent, one model, one application, three sequences. [PROTOCOL.md](PROTOCOL.md) says what is measured, how a run is judged, and what the results cannot show.
 
+The first results, with Claude Sonnet 5.5, are in [results/2026-12-16-sonnet-5-5](results/2026-12-16-sonnet-5-5/README.md).
+
 | Path | Content |
 |---|---|
 | [PROTOCOL.md](PROTOCOL.md) | The configurations, the limits, the measures, the analysis, decided before the runs. |
@@ -15,6 +17,7 @@ This is a first, reduced version: one agent, one model, one application, three s
 | `docker/` | The images, one per configuration, with their pinned versions. |
 | `run.py` | Runs and grades, one run after the other, and resumes after an interruption. |
 | `tools/` | `grade.py` grades a solution: build, tests, hidden tests, violations, changes. `duplication.py` finds the copies between slices. |
+| `results/` | The results of each series, with every run. |
 | `analyze.py` | Writes the tables from the recorded runs. `rules.json` says which rules are about design and which about form. |
 
 ## Run it

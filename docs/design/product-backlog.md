@@ -6555,7 +6555,7 @@ CI de ci/pb-169, chaque groupe vert
 
 ### PB-170 : Mesurer ce que changent les consignes et les contrôles pour un agent, première version réduite (v0.4)
 
-Statut : en cours, demandé par le mainteneur le 16/12/2026 pour un article prévu vers le 5 janvier 2027. Le protocole, les cinq tâches, le lanceur et l'outil de mesure sont dans `bench/`. Après un pilote sans aucune violation, le mainteneur a demandé d'enchaîner les tâches, puis donné son accord pour les 45 runs. Rien n'est poussé avant son accord.
+Statut : fait le 16/12/2026, commité en local sur `bench-v0.4`, rien n'est poussé ni publié. Les 45 runs ont réussi sans régression ni relance, pour 35,99 $ au prix catalogue. Violations de conception après la cinquième tâche : A 12, 9 et 10, B et C 0. Aucun écart net entre B et C, ni entre les trois sur le coût et la durée. Résultats, cas défavorables et limites dans `bench/results/2026-12-16-sonnet-5-5/`. Demandé par le mainteneur le 16/12/2026 pour un article prévu vers le 5 janvier 2027. Le protocole, les cinq tâches, le lanceur et l'outil de mesure sont dans `bench/`. Après un pilote sans aucune violation, le mainteneur a demandé d'enchaîner les tâches, puis donné son accord pour les 45 runs. Rien n'est poussé avant son accord.
 
 **Constat**
 
@@ -6581,7 +6581,7 @@ python3 bench/analyze.py <dossier>/runs   les tableaux de résultats
 
 ### PB-171 : Les hooks d'édition ne voient plus les modifications de Claude Code
 
-Statut : à étudier, trouvé le 16/12/2026 par l'essai pilote de PB-170. Rien ne change avant la fin des 45 runs, qui portent sur les paquets publiés `0.3.0-preview.7`.
+Statut : à étudier, trouvé le 16/12/2026 par l'essai pilote de PB-170. Le point 1 est mesuré sur les 45 runs : 125 modifications sur 127 sont passées par le shell, dont les 34 de la configuration C, où les hooks d'édition n'ont jamais tourné. Le hook de fin a contrôlé 15 fins de tâche et n'en a refusé aucune.
 
 **Constat**
 
@@ -6600,7 +6600,7 @@ Le mainteneur, le 16/12/2026, pendant les runs de PB-170 : les tests lancés à 
 36. **Des contrôles qui ne refont rien et qui tiennent leur budget (PB-172 à PB-175).**
     1. Mesuré le 16/12/2026 dans les transcripts de Claude Code de Brenier Demo Location, d'Ottawa vs Gatineau et de Ghostline, toutes versions confondues, sur ce VPS partagé : 609 fins de tour, 15,3 h passées dans le hook de fin, dont 478 fins de plus de 30 s. 20 ont refusé la fin, soit 3 %. Le budget écrit dans `docs/agent-loop.md` est de 60 s.
     2. Ce que les 20 refus ont attrapé : 10 par une étape rapide (4 marqueurs `TODO(hardslice):`, 3 erreurs de compilation, 3 tests unitaires), 8 par un test d'intégration, 1 par la limite inotify de la machine, 1 sans cause lisible dans le message tronqué. Plusieurs sont des relances du même échec.
-    3. Le travail refait : dans les 9 premiers runs terminés de la configuration C de PB-170, l'agent a lancé lui-même `scripts/check.sh`, puis n'a plus rien changé dans l'application. Le hook de fin a tout relancé, 23 à 33 s par run. Seul le hook enregistre une vérification passée, ce que PB-150 laissait ouvert.
+    3. Le travail refait : dans les 15 runs de la configuration C de PB-170, l'agent a lancé lui-même `scripts/check.sh`, puis n'a plus rien changé dans l'application. Le hook de fin a tout relancé, 22 à 44 s par run. Seul le hook enregistre une vérification passée, ce que PB-150 laissait ouvert.
     4. Depuis la mise à niveau de Brenier vers `0.3.0-preview.7`, sur 28 fins de tour, la médiane est de 0,9 s, grâce au saut de PB-147. Les 7 fins qui ont lancé une vérification ont chacune dépassé 120 s.
     5. Les options.
        - Option A : garder la boucle de `0.3.0-preview.7`.
