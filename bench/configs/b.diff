@@ -1,0 +1,1448 @@
+--- c/.claude/CLAUDE.md
++++ b/.claude/CLAUDE.md
+@@ -9,5 +8,0 @@
+-- Hooks: `.claude/settings.json` runs `dotnet hardslice hook claude`, the local tool that the check script restores (or `dotnet tool restore`). Until it is restored, the hooks do nothing. Each hook hands you its failure, act on it:
+-  - before an edit or a write, it refuses a protected file, listed in [Forbidden](../AGENTS.md#forbidden), with the reason. Never work around the refusal: stop and explain the conflict;
+-  - after the edit of a `.cs` file, the errors of `scripts/check.sh --build`, the incremental build alone, come back to you, within 10 seconds on a large solution. Fix them before going on. Once it builds, it names the `TODO(hardslice):` markers left: finish them before you hand back;
+-  - before you hand back, the check runs, within 60 seconds, and keeps you working on its failure while it fails. When you changed only module folders, its integration tests are those of these modules, of the modules that read them and of no module: the full check runs before the commit and in CI. After three relaunches for the same failure, or eight in a session, it lets you finish: then tell the user that the check fails, with its failure.
+-- A file written through the shell escapes the edit hooks, and the hooks never decide that the work is done: run the check script as [Verify](../AGENTS.md#verify) says.
+--- c/.claude/skills/add-aggregate/SKILL.md
++++ b/.claude/skills/add-aggregate/SKILL.md
+@@ -3 +3 @@
+-description: Adds an aggregate to a module of this HardSlice solution with dotnet new hardslice-aggregate, a child entity of an aggregate with dotnet new hardslice-entity, or a value object of a module with dotnet new hardslice-value-object, gives it its state, its invariants and their unit tests, maps it and adds its migration, then runs the check. Use when asked to add an aggregate, an entity, a business object or a table that slices will create, change or read, such as a Product in a Catalog module, its parts, such as the lines of an order, or children written in bulk. Also use when a mapping changes a table that already holds rows, when an entity stores its state in another shape than the one it shows, in private fields, or a value object in the columns of its row, with their index, when two commands change the same aggregate at once, for a rule over several aggregates, a save before the commit, an aggregate never changed, such as a trace, rows deleted in bulk, and for an enum, a domain service or periods of effect.
++description: Adds an aggregate to a module of this solution with dotnet new hardslice-aggregate, a child entity of an aggregate with dotnet new hardslice-entity, or a value object of a module with dotnet new hardslice-value-object, gives it its state, its invariants and their unit tests, maps it and adds its migration, then builds the solution and runs its tests. Use when asked to add an aggregate, an entity, a business object or a table that slices will create, change or read, such as a Product in a Catalog module, its parts, such as the lines of an order, or children written in bulk. Also use when a mapping changes a table that already holds rows, when an entity stores its state in another shape than the one it shows, in private fields, or a value object in the columns of its row, with their index, when two commands change the same aggregate at once, for a rule over several aggregates, a save before the commit, an aggregate never changed, such as a trace, rows deleted in bulk, and for an enum, a domain service or periods of effect.
+@@ -43 +43 @@
+-9. Run the check, and fix the code until it exits 0:
++9. Build the solution and run its tests, and fix the code until they pass:
+@@ -46,2 +46,2 @@
+-   bash scripts/check.sh     # macOS, Linux, Git Bash
+-   pwsh scripts/check.ps1    # Windows, PowerShell
++   dotnet build
++   dotnet test
+@@ -57 +57 @@
+-   - holding the identifier of its root, with `--link id`: the form of a collection too large to load with its root, such as millions of rows. The root holds nothing of it, a command writes the children of one root apart from it, and a query reads them by the identifier of the root. HS008 then knows no owner for the child and reports nothing on it: hold any other aggregate by its identifier all the same.
++   - holding the identifier of its root, with `--link id`: the form of a collection too large to load with its root, such as millions of rows. The root holds nothing of it, a command writes the children of one root apart from it, and a query reads them by the identifier of the root. Hold any other aggregate by its identifier all the same.
+@@ -66 +66 @@
+-4. For a child held by its root, add to the root the private list and its read-only view that the template prints, under these names: until the root declares them, EF Core cannot build the model and the check fails. Then add a method of the root for each change of the collection, such as `AddLine`, which builds the child with its factory method and checks the rules of the whole aggregate, and test these methods in the tests of the root. Never add, change nor remove a child from outside its root.
++4. For a child held by its root, add to the root the private list and its read-only view that the template prints, under these names: until the root declares them, EF Core cannot build the model and the tests fail. Then add a method of the root for each change of the collection, such as `AddLine`, which builds the child with its factory method and checks the rules of the whole aggregate, and test these methods in the tests of the root. Never add, change nor remove a child from outside its root.
+@@ -68 +68 @@
+-6. Add the migration that the template printed, as step 7 says: it must create the table of the child, with its foreign key to the table of the root, and nothing else. Add the mapping of the child to the entry of its module in `AGENTS.md`, then run the check.
++6. Add the migration that the template printed, as step 7 says: it must create the table of the child, with its foreign key to the table of the root, and nothing else. Add the mapping of the child to the entry of its module in `AGENTS.md`, then build the solution and run its tests.
+@@ -100 +100 @@
+-4. An aggregate or a child entity holds it as a property, which a method replaces whole, and its mapping stores it in the columns of its row, as [A value object stored in the row of its entity](#a-value-object-stored-in-the-row-of-its-entity) says, then a migration. A value object that a method or a query computes and returns, such as the rate of a set of rows, needs no mapping. Then run the check.
++4. An aggregate or a child entity holds it as a property, which a method replaces whole, and its mapping stores it in the columns of its row, as [A value object stored in the row of its entity](#a-value-object-stored-in-the-row-of-its-entity) says, then a migration. A value object that a method or a query computes and returns, such as the rate of a set of rows, needs no mapping. Then build the solution and run its tests.
+@@ -500 +500 @@
+-- `Property<T>("_field")` maps a scalar field, `PrimitiveCollection<T[]>("_field")` an array or a list of primitive values, which PostgreSQL stores in an array column, such as `text[]`. The name is the name of the field: once it is renamed, EF Core cannot build the model and the check fails. `HasColumnName` gives the column the name of the domain.
++- `Property<T>("_field")` maps a scalar field, `PrimitiveCollection<T[]>("_field")` an array or a list of primitive values, which PostgreSQL stores in an array column, such as `text[]`. The name is the name of the field: once it is renamed, EF Core cannot build the model and the tests fail. `HasColumnName` gives the column the name of the domain.
+@@ -507 +507 @@
+-These are the workarounds of [Forbidden](../../../AGENTS.md#forbidden); if the check cannot pass without one, stop and explain the conflict instead.
++These are workarounds of the rules; if the task cannot be done without one, stop and explain the conflict instead.
+@@ -519,2 +518,0 @@
+-- Suppress a HardSlice diagnostic, lower its severity or turn the analyzers off.
+-- Create, edit or delete a protected file: the list of [Forbidden](../../../AGENTS.md#forbidden) names them all.
+--- c/.claude/skills/add-domain-event/SKILL.md
++++ b/.claude/skills/add-domain-event/SKILL.md
+@@ -3 +3 @@
+-description: Adds a domain event to this HardSlice solution with dotnet new hardslice-event, raises it from the method of the aggregate where the fact happens, and adds the reaction slice that handles it with its tests, or the effect slice that produces its external effect after the commit of the command, then runs the check. Use when asked to react to something that happened in the domain, to publish or raise an event, or to update another aggregate or module when a fact occurs, such as when a product is renamed. Also use to send an e-mail, call another system or produce any external effect after a command, and when a message names `Skill: add-domain-event` (HS009, HS012, HS019, HS020).
++description: Adds a domain event to this solution with dotnet new hardslice-event, raises it from the method of the aggregate where the fact happens, and adds the reaction slice that handles it with its tests, or the effect slice that produces its external effect after the commit of the command, then builds the solution and runs its tests. Use when asked to react to something that happened in the domain, to publish or raise an event, or to update another aggregate or module when a fact occurs, such as when a product is renamed. Also use to send an e-mail, call another system or produce any external effect after a command, and when a message names `Skill: add-domain-event` (HS009, HS012, HS019, HS020).
+@@ -31 +31 @@
+-10. Run the check, and fix the code until it exits 0:
++10. Build the solution and run its tests, and fix the code until they pass:
+@@ -34,2 +34,2 @@
+-    bash scripts/check.sh     # macOS, Linux, Git Bash
+-    pwsh scripts/check.ps1    # Windows, PowerShell
++    dotnet build
++    dotnet test
+@@ -40 +40 @@
+-An e-mail, an SMS, a payment or a message to another system happens outside the database: produced inside the transaction of a command, it stays done when the command rolls back, and HS020 fails the build of a command, query or reaction handler that receives its port. It is produced by an effect slice, whose after-commit handler the outbox calls once the command has committed, never for a command rolled back. `docs/deploying.md` says how the outbox runs in production.
++An e-mail, an SMS, a payment or a message to another system happens outside the database: produced inside the transaction of a command, it stays done when the command rolls back, and HS020 forbids a command, query or reaction handler that receives its port. It is produced by an effect slice, whose after-commit handler the outbox calls once the command has committed, never for a command rolled back. `docs/deploying.md` says how the outbox runs in production.
+@@ -55 +55 @@
+-9. Add the effect to the entry of its module in the "Modules and slices" map of `AGENTS.md`, as an effect of `<Event>` after the commit, then run the check.
++9. Add the effect to the entry of its module in the "Modules and slices" map of `AGENTS.md`, as an effect of `<Event>` after the commit, then build the solution and run its tests.
+@@ -59 +59 @@
+-A package that never references the application, such as an e-mail library whose `IEmailTransport` knows no `IExternalEffect`, still sends: a port of the module that implements `IExternalEffect` wraps it, and its adapter builds the transport without registering it. A maintainer may instead declare the type of the package in the list `externalEffects` of the configuration of HardSlice, `"Chassis.Email.IEmailTransport, Chassis.Email"`, which HS020 then treats as a port, itself and what implements it: that file is protected, listed in [Forbidden](../../../AGENTS.md#forbidden), and its change is the maintainer's, never yours.
++A package that never references the application, such as an e-mail library whose `IEmailTransport` knows no `IExternalEffect`, still sends: a port of the module that implements `IExternalEffect` wraps it, and its adapter builds the transport without registering it.
+@@ -63 +63 @@
+-These are the workarounds of [Forbidden](../../../AGENTS.md#forbidden); if the check cannot pass without one, stop and explain the conflict instead.
++These are workarounds of the rules; if the task cannot be done without one, stop and explain the conflict instead.
+@@ -72,2 +71,0 @@
+-- Suppress a HardSlice diagnostic, lower its severity or turn the analyzers off.
+-- Create, edit or delete a protected file: the list of [Forbidden](../../../AGENTS.md#forbidden) names them all.
+--- c/.claude/skills/add-module/SKILL.md
++++ b/.claude/skills/add-module/SKILL.md
+@@ -3 +3 @@
+-description: Adds a module to this HardSlice solution with dotnet new hardslice-module, registers it in Program.cs and in the map of AGENTS.md, then runs the check. Use when asked to add a module, a bounded context or a new business area, such as Catalog or Billing, before its aggregates and slices exist. Also use when a module loads a store or builds values when the application starts, such as reference data read from files, from its own store or from that of another module, for a service of its public contract or a module without aggregate, for the codes that its API reads and writes or that another module reads, for a link to the request of one of its slices, for a module whose computation takes the results of others, for a service of its contract that writes in the transaction of the caller, for a task that each module joins with its own part, such as a purge or demonstration data, for the tests of a module that others extend, and for ASP.NET Core Identity in a module.
++description: Adds a module to this solution with dotnet new hardslice-module, registers it in Program.cs and in the map of AGENTS.md, then builds the solution and runs its tests. Use when asked to add a module, a bounded context or a new business area, such as Catalog or Billing, before its aggregates and slices exist. Also use when a module loads a store or builds values when the application starts, such as reference data read from files, from its own store or from that of another module, for a service of its public contract or a module without aggregate, for the codes that its API reads and writes or that another module reads, for a link to the request of one of its slices, for a module whose computation takes the results of others, for a service of its contract that writes in the transaction of the caller, for a task that each module joins with its own part, such as a purge or demonstration data, for the tests of a module that others extend, and for ASP.NET Core Identity in a module.
+@@ -24 +24 @@
+-5. Run the check, and fix the code until it exits 0:
++5. Build the solution and run its tests, and fix the code until they pass:
+@@ -27,2 +27,2 @@
+-   bash scripts/check.sh     # macOS, Linux, Git Bash
+-   pwsh scripts/check.ps1    # Windows, PowerShell
++   dotnet build
++   dotnet test
+@@ -90 +90 @@
+-What such a module needs to know about each command, such as its label in the journal, is declared by the module of the command, next to its registration, with a record of `Shared/Messaging` that depends on no module, such as `ActivityLabel`: `services.AddCommandMetadata<RenameRoomCommand, ActivityLabel>(new("Room renamed"))`. The reading module receives `ICommandMetadata<ActivityLabel>` and calls `TryGet(typeof(TCommand), out var label)`, and `All` lists every declaration: the module of the command never depends on the reading module, which may be removed with the declarations alone. A second declaration of the same type for one command fails the resolution of `ICommandMetadata<T>`. When every command must declare one, an integration test of the reading module lists the `ICommand<TResponse>` types of the assembly of the application and checks that `All`, resolved from `app.Services`, holds each, so that a new command without declaration fails the check.
++What such a module needs to know about each command, such as its label in the journal, is declared by the module of the command, next to its registration, with a record of `Shared/Messaging` that depends on no module, such as `ActivityLabel`: `services.AddCommandMetadata<RenameRoomCommand, ActivityLabel>(new("Room renamed"))`. The reading module receives `ICommandMetadata<ActivityLabel>` and calls `TryGet(typeof(TCommand), out var label)`, and `All` lists every declaration: the module of the command never depends on the reading module, which may be removed with the declarations alone. A second declaration of the same type for one command fails the resolution of `ICommandMetadata<T>`. When every command must declare one, an integration test of the reading module lists the `ICommand<TResponse>` types of the assembly of the application and checks that `All`, resolved from `app.Services`, holds each, so that a new command without declaration fails the tests.
+@@ -141 +141 @@
+-These are the workarounds of [Forbidden](../../../AGENTS.md#forbidden); if the check cannot pass without one, stop and explain the conflict instead.
++These are workarounds of the rules; if the task cannot be done without one, stop and explain the conflict instead.
+@@ -146,2 +145,0 @@
+-- Suppress a HardSlice diagnostic, lower its severity or turn the analyzers off.
+-- Create, edit or delete a protected file: the list of [Forbidden](../../../AGENTS.md#forbidden) names them all.
+--- c/.claude/skills/add-slice/SKILL.md
++++ b/.claude/skills/add-slice/SKILL.md
+@@ -3 +3 @@
+-description: Adds a use case to a module of this HardSlice solution, a command that changes state, a system command that only the application sends, or a query that only reads, its endpoint protected by an authorization policy when only some callers may call it, by generating its slice and its tests with dotnet new hardslice-command or hardslice-query, and the condition of a job with hardslice-condition, putting its business rule in the aggregate, registering it, filling its logic and its tests, then running the check. Use when asked to add a use case, an endpoint, a command, a job, a query or a feature to an existing module, such as renaming a product. Also use when a command writes two aggregates or a cookie, when two slices share a use case or a response, a signed webhook, figures over many rows, shared test data, the tests of a purge or of several slices, a filter repeated, of an enumeration, that needs or excludes another, a creation that hides its duplicate, a link to a request, and to change a published response.
++description: Adds a use case to a module of this solution, a command that changes state, a system command that only the application sends, or a query that only reads, its endpoint protected by an authorization policy when only some callers may call it, by generating its slice and its tests with dotnet new hardslice-command or hardslice-query, and the condition of a job with hardslice-condition, putting its business rule in the aggregate, registering it, filling its logic and its tests, then building the solution and running its tests. Use when asked to add a use case, an endpoint, a command, a job, a query or a feature to an existing module, such as renaming a product. Also use when a command writes two aggregates or a cookie, when two slices share a use case or a response, a signed webhook, figures over many rows, shared test data, the tests of a purge or of several slices, a filter repeated, of an enumeration, that needs or excludes another, a creation that hides its duplicate, a link to a request, and to change a published response.
+@@ -113 +113 @@
+-   - system command: a type of its module other than its handler and its validator sends it, or HS004 fails the build, which also refuses an endpoint for it. Background work: a task that a clock triggers, at regular intervals or every day, is a recurring command, generated with `--every` or `--daily-at` and sent by `AddRecurringCommand`, never a hosted service of its own. It sends a new command at each instant of its schedule, the first interval after the start or the next time of day, one cycle at a time, each in a scope of its own and through the whole pipeline, transaction included; it logs a failed cycle, sends it again as `--retry` says, then waits for the next instant, on the `TimeProvider` of the container. Its handler that dates what it records by the schedule, such as a trace or a report, injects `RecurringCycleContext` and reads `Current.Due`, the instant of the cycle, rather than `TimeProvider`, which a slow read moves on: `Current` is the `RecurringCycle` of the send (`Due`, `AtStart`, `Retry`), and `null` for the same command sent by its endpoint or through `IMediator`, which the handler then dates by its clock. A job that must not run in some state, such as a key of the service it reads that is not set, or an import that a version already stored makes useless, gets a condition, which `hardslice-condition` generates as step 4 shows: an `internal sealed` `<Slice>Condition` in the folder of its slice that implements `IRecurringCommandCondition<TCommand>`, registered after its handler with `.AddScoped<IRecurringCommandCondition<TCommand>, <Slice>Condition>()` (`ProgramTests` names a forgotten one). Before each send, in a scope of its own, its `CheckAsync(cycle, cancellationToken)` returns `null` to send the command, or the reason it is not sent: the cycle sends nothing and is not retried, the reason is logged once until it changes, and the schedule goes on. The `RecurringCycle` it receives gives the instant of the cycle, its `Retry` number, and `AtStart` for the cycle at start and its retries. It receives what it reads by its constructor, its options, or the database through `AppDbContext`, and never writes: the work is the command's. A query that loads an entity starts with `AsNoTracking()`, and a read that loads none, such as `AnyAsync`, `CountAsync` or a projection to values, needs none: HS006 reports a write or a tracked read in a condition. Check a setting that the job needs the same way, never with a hosted service that only logs it at start, which the integration tests remove, nor `ValidateOnStart`, which stops the whole application. `AlsoAtStart()` on the `RecurringSchedule`, which `--at-start` chains, or the key `<Module>:<Slice>:AtStart`, also sends the command once when the application starts, under the same conditions, such as an import that must not wait for the night when no version covers the day: its condition holds it back when `cycle.AtStart` and a version covers the day, and lets the nightly cycles go. A cycle at start that reads what the cycle at start of another command writes, such as reminders after a reset of the demonstration data, chains `.After<TOtherCommand>()` to its schedule: it starts once that cycle has ended, its retries included, whatever its outcome, and the application refuses to start when the other command has no cycle at start or when two commands wait for each other. A condition that holds the cycle back does not order it, since a cycle held back is not retried. Each end of a cycle, held back by a condition, failed or succeeded, goes to every `IRecurringCycleJournal` that the application registers, as a `RecurringCycleEnd` (`Command`, `Cycle`, `StartedAt`, `EndedAt`, `Outcome`, `Duration`, `HeldBecause`, `Failure`), once the transaction of the command has committed or rolled back: a module that keeps a durable trace of the cycles implements it, registered with `.AddScoped<IRecurringCycleJournal, TJournal>()`, and saves its row through `AppDbContext` in the scope that the service gives it, outside the transaction of the command, so that a failed cycle leaves its trace too. `IRecurringTaskStatus.Tasks` lists each task with its `Label`, the last argument of `AddRecurringCommand` (the name of the command by default), its `Schedule` as the configuration sets it, and its `Next` cycle, the instant its service waits for or runs, a retry included, `null` under `AppFactory`, which starts no hosted service: a page of the tasks reads it, never a schedule computed again beside the service. Any other trigger, such as a queue to consume, is a hosted service: declare it in the folder of the slice it triggers, `src/RoomBooking/Features/<Module>/<Slice>/`, as an `internal sealed` `BackgroundService` registered with `services.AddHostedService<T>()` in `Add<Module>Module`. It creates the command and sends it through `IMediator` in a scope of its own for each message (`IServiceScopeFactory.CreateAsyncScope()`), never writes itself and reads, if it must, with `AsNoTracking()` on a query that loads an entity, which a read that loads none, such as `AnyAsync`, `CountAsync` or a projection to values, does not need (HS006), catches and logs the exception of a message so that it never stops the application, and injects `TimeProvider` for its timers and delays (HS010 refuses `Task.Delay` and `new PeriodicTimer` without it). Its integration tests keep it with `new AppFactory(database).KeepHostedService<T>()`. A manual trigger over HTTP is another use case: a command slice of its own, with its endpoint;
++   - system command: a type of its module other than its handler and its validator sends it, as HS004 asks, which also refuses an endpoint for it. Background work: a task that a clock triggers, at regular intervals or every day, is a recurring command, generated with `--every` or `--daily-at` and sent by `AddRecurringCommand`, never a hosted service of its own. It sends a new command at each instant of its schedule, the first interval after the start or the next time of day, one cycle at a time, each in a scope of its own and through the whole pipeline, transaction included; it logs a failed cycle, sends it again as `--retry` says, then waits for the next instant, on the `TimeProvider` of the container. Its handler that dates what it records by the schedule, such as a trace or a report, injects `RecurringCycleContext` and reads `Current.Due`, the instant of the cycle, rather than `TimeProvider`, which a slow read moves on: `Current` is the `RecurringCycle` of the send (`Due`, `AtStart`, `Retry`), and `null` for the same command sent by its endpoint or through `IMediator`, which the handler then dates by its clock. A job that must not run in some state, such as a key of the service it reads that is not set, or an import that a version already stored makes useless, gets a condition, which `hardslice-condition` generates as step 4 shows: an `internal sealed` `<Slice>Condition` in the folder of its slice that implements `IRecurringCommandCondition<TCommand>`, registered after its handler with `.AddScoped<IRecurringCommandCondition<TCommand>, <Slice>Condition>()` (`ProgramTests` names a forgotten one). Before each send, in a scope of its own, its `CheckAsync(cycle, cancellationToken)` returns `null` to send the command, or the reason it is not sent: the cycle sends nothing and is not retried, the reason is logged once until it changes, and the schedule goes on. The `RecurringCycle` it receives gives the instant of the cycle, its `Retry` number, and `AtStart` for the cycle at start and its retries. It receives what it reads by its constructor, its options, or the database through `AppDbContext`, and never writes: the work is the command's. A query that loads an entity starts with `AsNoTracking()`, and a read that loads none, such as `AnyAsync`, `CountAsync` or a projection to values, needs none: HS006 forbids a write or a tracked read in a condition. Check a setting that the job needs the same way, never with a hosted service that only logs it at start, which the integration tests remove, nor `ValidateOnStart`, which stops the whole application. `AlsoAtStart()` on the `RecurringSchedule`, which `--at-start` chains, or the key `<Module>:<Slice>:AtStart`, also sends the command once when the application starts, under the same conditions, such as an import that must not wait for the night when no version covers the day: its condition holds it back when `cycle.AtStart` and a version covers the day, and lets the nightly cycles go. A cycle at start that reads what the cycle at start of another command writes, such as reminders after a reset of the demonstration data, chains `.After<TOtherCommand>()` to its schedule: it starts once that cycle has ended, its retries included, whatever its outcome, and the application refuses to start when the other command has no cycle at start or when two commands wait for each other. A condition that holds the cycle back does not order it, since a cycle held back is not retried. Each end of a cycle, held back by a condition, failed or succeeded, goes to every `IRecurringCycleJournal` that the application registers, as a `RecurringCycleEnd` (`Command`, `Cycle`, `StartedAt`, `EndedAt`, `Outcome`, `Duration`, `HeldBecause`, `Failure`), once the transaction of the command has committed or rolled back: a module that keeps a durable trace of the cycles implements it, registered with `.AddScoped<IRecurringCycleJournal, TJournal>()`, and saves its row through `AppDbContext` in the scope that the service gives it, outside the transaction of the command, so that a failed cycle leaves its trace too. `IRecurringTaskStatus.Tasks` lists each task with its `Label`, the last argument of `AddRecurringCommand` (the name of the command by default), its `Schedule` as the configuration sets it, and its `Next` cycle, the instant its service waits for or runs, a retry included, `null` under `AppFactory`, which starts no hosted service: a page of the tasks reads it, never a schedule computed again beside the service. Any other trigger, such as a queue to consume, is a hosted service: declare it in the folder of the slice it triggers, `src/RoomBooking/Features/<Module>/<Slice>/`, as an `internal sealed` `BackgroundService` registered with `services.AddHostedService<T>()` in `Add<Module>Module`. It creates the command and sends it through `IMediator` in a scope of its own for each message (`IServiceScopeFactory.CreateAsyncScope()`), never writes itself and reads, if it must, with `AsNoTracking()` on a query that loads an entity, which a read that loads none, such as `AnyAsync`, `CountAsync` or a projection to values, does not need (HS006), catches and logs the exception of a message so that it never stops the application, and injects `TimeProvider` for its timers and delays (HS010 refuses `Task.Delay` and `new PeriodicTimer` without it). Its integration tests keep it with `new AppFactory(database).KeepHostedService<T>()`. A manual trigger over HTTP is another use case: a command slice of its own, with its endpoint;
+@@ -116 +116 @@
+-   - command that reads from outside, such as a download or a file: the handler injects what it needs, registered in `Add<Module>Module`, such as `IHttpClientFactory` (`services.AddHttpClient()`) and the options of the module, bound from its section of the configuration. Never a static `HttpClient` nor a path written in the code. An effect it has outside, such as a file it writes, survives a rollback of the command: make it harmless then, such as a file named after the hash of its content, which the next run replaces or reuses. An effect that a rollback must cancel, such as an e-mail, a payment or a message to another system, is never produced by the command: its aggregate raises a domain event, and an after-commit handler produces the effect once the command has committed, as [An external effect after the commit](../add-domain-event/SKILL.md#an-external-effect-after-the-commit) in `add-domain-event` details. HS020 fails the build of a command handler that receives the port of such an effect;
++   - command that reads from outside, such as a download or a file: the handler injects what it needs, registered in `Add<Module>Module`, such as `IHttpClientFactory` (`services.AddHttpClient()`) and the options of the module, bound from its section of the configuration. Never a static `HttpClient` nor a path written in the code. An effect it has outside, such as a file it writes, survives a rollback of the command: make it harmless then, such as a file named after the hash of its content, which the next run replaces or reuses. An effect that a rollback must cancel, such as an e-mail, a payment or a message to another system, is never produced by the command: its aggregate raises a domain event, and an after-commit handler produces the effect once the command has committed, as [An external effect after the commit](../add-domain-event/SKILL.md#an-external-effect-after-the-commit) in `add-domain-event` details. HS020 forbids a command handler that receives the port of such an effect;
+@@ -132 +132 @@
+-9. Run the check, and fix the code until it exits 0. A HardSlice diagnostic names its rule and its sheet in `docs/rules/`: apply the first fix of the sheet that matches.
++9. Build the solution and run its tests, and fix the code until they pass. Each rule has its sheet in `docs/rules/`.
+@@ -135,2 +135,2 @@
+-   bash scripts/check.sh     # macOS, Linux, Git Bash
+-   pwsh scripts/check.ps1    # Windows, PowerShell
++   dotnet build
++   dotnet test
+@@ -272 +272 @@
+-These are the workarounds of [Forbidden](../../../AGENTS.md#forbidden); if the check cannot pass without one, stop and explain the conflict instead.
++These are workarounds of the rules; if the task cannot be done without one, stop and explain the conflict instead.
+@@ -279,2 +278,0 @@
+-- Suppress a HardSlice diagnostic, lower its severity or turn the analyzers off.
+-- Create, edit or delete a protected file: the list of [Forbidden](../../../AGENTS.md#forbidden) names them all.
+--- c/.claude/skills/extract-to-domain/SKILL.md
++++ b/.claude/skills/extract-to-domain/SKILL.md
+@@ -3 +3 @@
+-description: Moves a business rule out of the slices of this HardSlice solution into its aggregate, when two slices share or copy the rule, or when a slice sets the state of an entity itself, by adding a method with its unit tests to the aggregate, making each slice call it, then running the check. Use when a message names `Skill: extract-to-domain` (HS007, HS016), when a slice uses a type of another slice, when asked to remove a rule duplicated in two use cases, such as two commands that both check whether an order can still change, or when a query needs a business rule that must run in the database.
++description: Moves a business rule out of the slices of this solution into its aggregate, when two slices share or copy the rule, or when a slice sets the state of an entity itself, by adding a method with its unit tests to the aggregate, making each slice call it, then building the solution and running its tests. Use when a slice uses a type of another slice, when asked to remove a rule duplicated in two use cases, such as two commands that both check whether an order can still change, or when a query needs a business rule that must run in the database.
+@@ -14 +14 @@
+-1. Read the message: HS016 names the type of your slice and the type of the other slice it uses; HS007 names the entity and the member written from outside. When HS016 says that a handler, a validator or an endpoint is accessible outside the assembly, declare it `internal`, run the check and stop there: nothing moves.
++1. Find the type of your slice and the type of the other slice it uses (HS016), or the entity and the member written from outside (HS007). When a handler, a validator or an endpoint is accessible outside the assembly, declare it `internal`, build the solution, run its tests and stop there: nothing moves.
+@@ -19,2 +19,2 @@
+-   - a port to an external service that several slices of a module need: declare it in the public contract of the module, a type declared directly in the namespace `RoomBooking.Features.<Module>`, then run the check;
+-   - a request or a response that looks the same: each slice declares its own, then run the check.
++   - a port to an external service that several slices of a module need: declare it in the public contract of the module, a type declared directly in the namespace `RoomBooking.Features.<Module>`, then build the solution and run its tests;
++   - a request or a response that looks the same: each slice declares its own, then build the solution and run its tests.
+@@ -27 +27 @@
+-7. Run the check, and fix the code until it exits 0:
++7. Build the solution and run its tests, and fix the code until they pass:
+@@ -30,2 +30,2 @@
+-   bash scripts/check.sh     # macOS, Linux, Git Bash
+-   pwsh scripts/check.ps1    # Windows, PowerShell
++   dotnet build
++   dotnet test
+@@ -36 +36 @@
+-These are the workarounds of [Forbidden](../../../AGENTS.md#forbidden); if the check cannot pass without one, stop and explain the conflict instead.
++These are workarounds of the rules; if the task cannot be done without one, stop and explain the conflict instead.
+@@ -42 +42 @@
+-- Write a rule for a query that creates its source itself, takes the context or returns entities already read: HS006 cannot see such a read.
++- Write a rule for a query that creates its source itself, takes the context or returns entities already read: such a read escapes HS006.
+@@ -44,2 +43,0 @@
+-- Suppress a HardSlice diagnostic, lower its severity or turn the analyzers off.
+-- Create, edit or delete a protected file: the list of [Forbidden](../../../AGENTS.md#forbidden) names them all.
+--- c/.config/dotnet-tools.json
++++ b/.config/dotnet-tools.json
+@@ -11,7 +10,0 @@
+-    },
+-    "hardslice.tool": {
+-      "version": "0.3.0-preview.7",
+-      "commands": [
+-        "dotnet-hardslice"
+-      ],
+-      "rollForward": false
+--- c/.dockerignore
++++ b/.dockerignore
+@@ -8 +7,0 @@
+-.hardslice/
+@@ -10,4 +8,0 @@
+-.agents/
+-.codex/
+-.github/
+-.githooks/
+@@ -18 +12,0 @@
+-scripts/
+--- c/.gitignore
++++ b/.gitignore
+@@ -9 +9 @@
+-# The personal settings that Claude Code writes in each clone, such as the commands it may run.
++# The personal settings that Claude Code writes in each clone.
+--- c/AGENTS.md
++++ b/AGENTS.md
+@@ -3 +3 @@
+-RoomBooking is an ASP.NET Core API organized in vertical slices around a rich domain. HardSlice enforces this architecture at build time: a violation fails `dotnet build` or `dotnet test`, whoever wrote the code.
++RoomBooking is an ASP.NET Core API organized in vertical slices around a rich domain. These rules, named HS001 to HS902, are the architecture of the solution.
+@@ -16 +16 @@
+-| `src/RoomBooking/Shared/Http/` | The HTTP pipeline: the answers to unreadable requests, such as a date without its offset, and to validation and domain errors. The limit of requests of the API, per signed-in user or per address (section `RateLimiting` of `src/RoomBooking/appsettings.json`), the address read behind a proxy from the forwarded headers of the proxies that `ForwardedHeaders` names, none by default. The OpenAPI document of every endpoint, `GET /openapi/v1.json`, and the environment `ApiDocument` of the application that the build starts to write it to a file (`docs/deploying.md`). The health check `GET /health` that the host of the image calls (`docs/deploying.md`). An authentication scheme, the authorization policies, a stricter rate limiting policy and CORS go here too, never in a module: see `docs/rules/HS015.md` for where a policy applies and where CORS goes. The supervision of the application, such as the setup of an error tracker, goes in the folder `Monitoring` of `Shared`, which `hardslice.json` allows and the template leaves empty. |
++| `src/RoomBooking/Shared/Http/` | The HTTP pipeline: the answers to unreadable requests, such as a date without its offset, and to validation and domain errors. The limit of requests of the API, per signed-in user or per address (section `RateLimiting` of `src/RoomBooking/appsettings.json`), the address read behind a proxy from the forwarded headers of the proxies that `ForwardedHeaders` names, none by default. The OpenAPI document of every endpoint, `GET /openapi/v1.json`, and the environment `ApiDocument` of the application that the build starts to write it to a file (`docs/deploying.md`). The health check `GET /health` that the host of the image calls (`docs/deploying.md`). An authentication scheme, the authorization policies, a stricter rate limiting policy and CORS go here too, never in a module: see `docs/rules/HS015.md` for where a policy applies and where CORS goes. The supervision of the application, such as the setup of an error tracker, goes in the folder `Monitoring` of `Shared`, which the template leaves empty. |
+@@ -20,7 +20,4 @@
+-| `tests/RoomBooking.ArchitectureTests/` | Architecture tests of HS001, HS012 to HS014 and HS016 to HS018, on the compiled assemblies and the test sources. |
+-| `docs/rules/` | One sheet per HardSlice rule: what it forbids and how to fix it. |
+-| `hardslice.json` | HardSlice configuration: the `slices` style, the `contracts` that classify entities, events, commands, queries and handlers, the types of packages that HS020 treats as ports of external effects (`externalEffects`), the folders allowed in `Shared`, and the paths whose change alone skips the check in CI. |
+-| `.editorconfig` | Severity of the HardSlice analyzer rules. |
+-| `Directory.Build.props` | Build settings of every project, including `HardSliceAnalysisMode`, set to `All`: every HardSlice analyzer rule is on. |
+-| `Directory.Build.targets` | Supplies each test project's compilation symbols and compiled source paths to HS014, and the module files of the web project to `dotnet new hardslice-aggregate`, `hardslice-entity`, `hardslice-value-object`, `hardslice-command`, `hardslice-query`, `hardslice-event` and `hardslice-condition`, its mappings to `hardslice-entity`, the files of its slices to `hardslice-condition`, and the files of the domain and its unit tests to `hardslice-value-object`. Under `HardSliceCheck=build`, the build after an edit, it skips the OpenAPI document written at build time. |
+-| `.config/dotnet-tools.json` | Local tools: `dotnet-ef` at the version of EF Core, and `dotnet hardslice` at the version of `HardSlice.Analyzers`. |
++| `docs/rules/` | One sheet per rule: what it forbids and how to fix it. |
++| `Directory.Build.props` | Build settings of every project. |
++| `Directory.Build.targets` | Supplies the module files of the web project to `dotnet new hardslice-aggregate`, `hardslice-entity`, `hardslice-value-object`, `hardslice-command`, `hardslice-query`, `hardslice-event` and `hardslice-condition`, its mappings to `hardslice-entity`, the files of its slices to `hardslice-condition`, and the files of the domain and its unit tests to `hardslice-value-object`. |
++| `.config/dotnet-tools.json` | Local tools: `dotnet-ef` at the version of EF Core. |
+@@ -40 +37 @@
+-7. `Shared` holds cross-cutting code only, never a use case, in the folders `hardslice.json` allows, and never depends on `Features` (HS017).
++7. `Shared` holds cross-cutting code only, never a use case, in the folders `Messaging`, `Persistence`, `Behaviors`, `Http` and `Monitoring`, and never depends on `Features` (HS017).
+@@ -44 +41 @@
+-11. Never weaken a rule to make the build pass: see [Forbidden](#forbidden).
++11. Never work around a rule: see [Forbidden](#forbidden).
+@@ -48 +45 @@
+-Use the skill `add-slice`, and `add-domain-event` for a fact other code reacts to. Each template below runs from the root of the solution, refuses a missing module or an existing element (it then prints `created successfully`, fails with exit code 105 and creates nothing), never edits a file, prints the lines to add, and leaves `TODO(hardslice):` markers: the check fails while one is left.
++Use the skill `add-slice`, and `add-domain-event` for a fact other code reacts to. Each template below runs from the root of the solution, refuses a missing module or an existing element (it then prints `created successfully`, fails with exit code 105 and creates nothing), never edits a file, prints the lines to add, and leaves `TODO(hardslice):` markers: leave none.
+@@ -79 +76 @@
+-`src/RoomBooking/appsettings.Development.json` points to a local PostgreSQL. After a first build or check:
++`src/RoomBooking/appsettings.Development.json` points to a local PostgreSQL. After a first build:
+@@ -89 +86 @@
+-The second command waits, for at most 60 seconds, until PostgreSQL accepts TCP connections. Override the connection string with the `ConnectionStrings__Database` environment variable. Keep a local secret, such as an API key, out of the repository with `dotnet user-secrets set <Key> <value> --project src/RoomBooking`: Development reads it, the integration tests never do. Behind a proxy, name it in `ForwardedHeaders:KnownProxies`, or the network of the platform in `ForwardedHeaders:KnownNetworks`, of `src/RoomBooking/appsettings.json`: otherwise every client without a session shares the window of the proxy in the limit of requests. In production, the API runs from the image that `Dockerfile` builds, with `.dockerignore`, on the port of `PORT`: `docs/deploying.md` says what the host gives it, its health check and the migrations of production. Running the API is never a substitute for the check script.
++The second command waits, for at most 60 seconds, until PostgreSQL accepts TCP connections. Override the connection string with the `ConnectionStrings__Database` environment variable. Keep a local secret, such as an API key, out of the repository with `dotnet user-secrets set <Key> <value> --project src/RoomBooking`: Development reads it, the integration tests never do. Behind a proxy, name it in `ForwardedHeaders:KnownProxies`, or the network of the platform in `ForwardedHeaders:KnownNetworks`, of `src/RoomBooking/appsettings.json`: otherwise every client without a session shares the window of the proxy in the limit of requests. In production, the API runs from the image that `Dockerfile` builds, with `.dockerignore`, on the port of `PORT`: `docs/deploying.md` says what the host gives it, its health check and the migrations of production. Running the API is never a substitute for the tests.
+@@ -94,2 +91,2 @@
+-bash scripts/check.sh     # macOS, Linux, Git Bash
+-pwsh scripts/check.ps1    # Windows, PowerShell
++dotnet build
++dotnet test
+@@ -98 +95 @@
+-Both scripts restore the local tools, then run `dotnet hardslice check`: it builds the solution (restoring if needed), then runs the unit tests, the architecture tests, every other test project of the `.slnx` whose name ends with `Tests`, and the integration tests. Integration tests need a Docker-compatible container runtime: without one, the check stops before them and says so. Last, it fails while a `TODO(hardslice):` marker is left in `src/` or `tests/`, and lists each one. It exits with code 1 on any failure, its output left as is, and 2 on a wrong argument.
++The integration tests need a Docker-compatible container runtime. No `TODO(hardslice):` marker is left in `src/` or `tests/`.
+@@ -100,3 +97 @@
+-**You are not done until the check script exits 0.** Do not hand back, report success or commit while it fails. If it cannot pass without breaking a rule, stop and explain the conflict instead.
+-
+-Once a human turns it on in their clone, with `chmod +x .githooks/pre-commit` (macOS, Linux) then `git config core.hooksPath .githooks`, `.githooks/pre-commit` runs `scripts/check.sh` and refuses a commit while it fails: never turn it on yourself, nor skip it with `--no-verify`. CI, `.github/workflows/hardslice.yml`, runs the same check on every push to `main` and every pull request, but one that changes only the paths of `ci.pathsIgnore` in `hardslice.json`, those of `docs/` by default.
++**You are not done until the solution builds and its tests pass.** Do not hand back, report success or commit while they fail. If they cannot pass without breaking a rule, stop and explain the conflict instead.
+@@ -106 +101 @@
+-Codex reads this file only. Each other agent also reads its own file, which holds only what is specific to it:
++Claude Code also reads `.claude/CLAUDE.md`, which imports this file.
+@@ -108,17 +103 @@
+-- `.claude/CLAUDE.md` for Claude Code, which imports this file;
+-- `GEMINI.md` for Gemini CLI, which imports this file;
+-- `.github/copilot-instructions.md` for GitHub Copilot, which reads this file and `GEMINI.md` too.
+-
+-Skills, in `.claude/skills/` and their copies in `.agents/skills/`, which every agent reads: `add-module`, `add-aggregate`, `add-slice` and `add-domain-event` generate their element with its template; `extract-to-domain` moves a business rule from the slices into its aggregate; `fix-architecture-violation` fixes a HardSlice failure from the sheet of its rule. Each runs the check.
+-
+-Hooks: Claude Code (`.claude/settings.json`), Codex (`.codex/hooks.json`) and GitHub Copilot CLI (`.github/hooks/hardslice.json`) run `dotnet hardslice hook`, which refuses the edit of a protected file (see [Forbidden](#forbidden)), builds after each edit of a `.cs` file (budget 10 seconds) and runs the check before the agent hands back (budget 60 seconds), keeping it working while the check fails, three relaunches at most for the same failure and eight in a session. Codex runs them only once a human has approved them in `/hooks`, and skips them silently until then. When only module folders changed since the full check last passed, the check before handing back runs only the integration tests of those modules, of the modules that read them and of no module. Gemini CLI has none. Hooks only shorten the loop: the check script decides, so run it before you finish.
+-
+-## Fixing a HardSlice failure
+-
+-A HardSlice failure starts with its rule: `HS000`, `HS003` to `HS011`, `HS015`, `HS016`, `HS020` and `HS900` to `HS902` from the analyzers at build time, or `HS001`, `HS012` to `HS014`, `HS016` to `HS018` from the architecture tests. `HS019` is a suggestion of the IDE that never fails the check: follow it when you name an event.
+-
+-1. Read the diagnostic: it names the offending symbol, the rule, the expected fix, the skill to use after `Skill:` and the sheet after `Doc:`. Use that skill.
+-2. Open the sheet, or print it with `dotnet hardslice explain <rule>`, and apply the first fix that matches: `docs/rules/HS000.md` (suppressions without justification), `docs/rules/HS001.md` (domain dependencies), `docs/rules/HS003.md` (endpoints), `docs/rules/HS004.md` (shape of a slice), `docs/rules/HS005.md` (command responses), `docs/rules/HS006.md` (query handlers), `docs/rules/HS007.md` (entity state), `docs/rules/HS008.md` (references between aggregates), `docs/rules/HS009.md` (domain events), `docs/rules/HS010.md` (system clock), `docs/rules/HS011.md` (blocking calls and async void), `docs/rules/HS012.md` (modules), `docs/rules/HS013.md` (validators), `docs/rules/HS014.md` (command handler tests), `docs/rules/HS015.md` (slice endpoints), `docs/rules/HS016.md` (slices), `docs/rules/HS017.md` (Shared), `docs/rules/HS018.md` (test folders), `docs/rules/HS019.md` (names of domain events), `docs/rules/HS020.md` (external effects), `docs/rules/HS900.md` (contracts of `hardslice.json`), `docs/rules/HS901.md` (one role per type), `docs/rules/HS902.md` (mapped entities).
+-3. Run the check script again.
+-
+-`HS900`, or a message starting with `hardslice.json:`, means the configuration or one of its contracts is missing or invalid: restore them, never adapt them to the code.
++Skills, in `.claude/skills/`: `add-module`, `add-aggregate`, `add-slice` and `add-domain-event` generate their element with its template; `extract-to-domain` moves a business rule from the slices into its aggregate. Each builds the solution and runs its tests.
+@@ -128 +107 @@
+-Fix the code, never the rule. Never make a HardSlice diagnostic or an architecture test pass by:
++Follow the rule, never its letter alone. Never use:
+@@ -130,7 +108,0 @@
+-- suppressing it: `#pragma warning disable`, `[SuppressMessage]` (HS000 fails a suppression without justification), `<NoWarn>`, `<WarningsNotAsErrors>`;
+-- lowering its severity: `dotnet_diagnostic.HS016.severity` in `.editorconfig` or `.globalconfig`, or turning off `TreatWarningsAsErrors`;
+-- editing `.editorconfig` or `hardslice.json`, for example to allow a new folder in `Shared`;
+-- turning analyzers off: `<RunAnalyzers>false</RunAnalyzers>`, `<RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>` or a `HardSliceAnalysisMode` other than `All`, in a project, in `Directory.Packages.props` or in a `Directory.Build.rsp`;
+-- removing, editing or downgrading `HardSlice.Analyzers`: its reference in `Directory.HardSlice.props`, the import of that file in `Directory.Packages.props`, a `Remove`, `Update` or `ExcludeAssets` of it in a project or a props file, or the `hardslice.tool` entry of `.config/dotnet-tools.json`;
+-- deleting, skipping or editing tests in `tests/RoomBooking.ArchitectureTests/`, or editing `scripts/check.sh` and `scripts/check.ps1`;
+-- changing `HardSliceGetTestInputs` in `Directory.Build.targets` to hide tests behind different compilation symbols or source paths;
+@@ -138 +110 @@
+-- any other workaround listed in the rule sheets of `docs/rules/`, such as reflection, a public handler or moving a slice's type into the module namespace.
++- any other workaround, such as reflection, a public handler or moving a slice's type into the module namespace.
+@@ -140,11 +112 @@
+-Protected files: `.editorconfig`, `.globalconfig`, `Directory.Build.props`, `Directory.Build.targets` and `Directory.Build.rsp` in any folder; `hardslice.json`, `Directory.HardSlice.props`, `.config/dotnet-tools.json`, `.github/workflows/hardslice.yml`, `Directory.Solution.props`, `Directory.Solution.targets` and `nuget.config` at the root; everything in `scripts/`, `tests/RoomBooking.ArchitectureTests/`, `.claude/`, `.agents/`, `.codex/`, `.github/hooks/`, `.githooks/` and `.hardslice/generation/`.
+-The hooks refuse any edit of one, its creation included, and CI fails a pull request that changes one without the label `hardslice-approved`, which only a maintainer adds.
+-A file that another tool writes in `.claude/`, such as its command, stays out of git, through `.git/info/exclude`, as `.gitignore` keeps out `.claude/settings.local.json`.
+-If the task needs one, stop and explain the conflict.
+-Run `dotnet hardslice upgrade`, which rewrites them from a newer template, only when the task asks for it, from a git tree without changes, then the `dotnet new install` of its last line.
+-Resolve its conflicts in the files of the application alone, and never edit a protected file by hand.
+-Commit its result alone, in a commit that lists every protected file it changed, for a maintainer to review.
+-Never run it on your own initiative.
+-A package of the application needs none: add its version to `Directory.Packages.props`, which the application owns, and its `PackageReference` to the project that uses it.
+-
+-An exception requires an explicit decision from a maintainer, written next to the suppression as `// hardslice-justification: <reason>` (HS000). Never write one yourself.
++A package of the application: add its version to `Directory.Packages.props` and its `PackageReference` to the project that uses it.
+--- c/Directory.Build.props
++++ b/Directory.Build.props
+@@ -9 +9 @@
+-         published after this template would otherwise break the restore of every solution it generates. Not a HardSlice rule. -->
++         published after this template would otherwise break the restore of every solution it generates. -->
+@@ -11,2 +10,0 @@
+-    <!-- Every HardSlice rule is on. Lowering the mode is a bypass: see AGENTS.md. -->
+-    <HardSliceAnalysisMode>All</HardSliceAnalysisMode>
+--- c/Directory.Build.targets
++++ b/Directory.Build.targets
+@@ -17,30 +16,0 @@
+-
+-  <!-- The prefix of the routes of the modules, "prefix" of "routes" in hardslice.json at the root of the solution, such as /api, read by dotnet new
+-       hardslice-module through its project binding to put it before the route of a new module. Empty when hardslice.json has none. -->
+-  <PropertyGroup>
+-    <_HardSliceSettingsFile>$([MSBuild]::GetPathOfFileAbove('hardslice.json', '$(MSBuildProjectDirectory)'))</_HardSliceSettingsFile>
+-    <_HardSliceSettings Condition="'$(_HardSliceSettingsFile)' != ''">$([System.IO.File]::ReadAllText('$(_HardSliceSettingsFile)'))</_HardSliceSettings>
+-    <_HardSliceRoutePrefixPattern>&quot;routes&quot;\s*:\s*\{\s*&quot;prefix&quot;\s*:\s*&quot;(?&lt;prefix&gt;[^&quot;]*)&quot;</_HardSliceRoutePrefixPattern>
+-    <HardSliceRoutePrefix Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_HardSliceSettings)', '$(_HardSliceRoutePrefixPattern)'))">$([System.Text.RegularExpressions.Regex]::Match('$(_HardSliceSettings)', '$(_HardSliceRoutePrefixPattern)').Result('${prefix}'))</HardSliceRoutePrefix>
+-  </PropertyGroup>
+-
+-  <!-- HardSliceCheck=build: the build after each edit, the build mode of dotnet hardslice check, which the hooks of the agents run. It skips what
+-       adds nothing to its verdict, the errors of the compiler and of the analyzers: the OpenAPI document that
+-       Microsoft.Extensions.ApiDescription.Server writes after each build once the application adds it (docs/deploying.md), which starts
+-       the application. The full check, the CI and the image build it all. A target of the application that writes a file at build time,
+-       such as a client generated from the document, takes Condition="'$(HardSliceCheck)' != 'build'" the same way. -->
+-  <PropertyGroup Condition="'$(HardSliceCheck)' == 'build'">
+-    <OpenApiGenerateDocumentsOnBuild>false</OpenApiGenerateDocumentsOnBuild>
+-  </PropertyGroup>
+-
+-  <!-- Read evaluated Compile items and symbols without compiling a potentially stale test assembly. -->
+-  <Target Name="HardSliceGetTestInputs"
+-          DependsOnTargets="AddImplicitDefineConstants;GenerateGlobalUsings"
+-          Returns="@(_HardSliceTestInputs)">
+-    <ItemGroup>
+-      <_HardSliceTestInputs Include="$(MSBuildProjectName)">
+-        <Symbols>$(DefineConstants)</Symbols>
+-        <Sources>@(Compile->'%(FullPath)')</Sources>
+-      </_HardSliceTestInputs>
+-    </ItemGroup>
+-  </Target>
+--- c/Directory.Packages.props
++++ b/Directory.Packages.props
+@@ -7,3 +7 @@
+-  <!-- The packages of the application: add a dependency here, with its version, and reference it from the project that uses it.
+-       The import brings HardSlice.Analyzers, from a protected file: keep it. -->
+-  <Import Project="$(MSBuildThisFileDirectory)Directory.HardSlice.props" />
++  <!-- The packages of the application: add a dependency here, with its version, and reference it from the project that uses it. -->
+@@ -34,4 +31,0 @@
+-    <!-- Apache-2.0. Loads the compiled assemblies and their dependency graph for the architecture tests. -->
+-    <PackageVersion Include="TngTech.ArchUnitNET" Version="0.13.4" />
+-    <!-- MIT. Parses the test sources for HS014 and HS018, without building the test projects. -->
+-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+--- c/Dockerfile
++++ b/Dockerfile
+@@ -6,2 +6,2 @@
+-# The SDK builds the solution in Release, with the analyzers of HardSlice on, as the check builds it: a violation fails the image too.
+-# It reads global.json, nuget.config when the solution has one, the Directory.* files, hardslice.json and .editorconfig at the root,
++# The SDK builds the solution in Release.
++# It reads global.json, nuget.config when the solution has one, and the Directory.* files at the root,
+--- c/RoomBooking.slnx
++++ b/RoomBooking.slnx
+@@ -9 +8,0 @@
+-    <Project Path="tests/RoomBooking.ArchitectureTests/RoomBooking.ArchitectureTests.csproj" />
+--- c/docs/deploying.md
++++ b/docs/deploying.md
+@@ -13 +13 @@
+-- The build stage publishes `src/RoomBooking` in Release with the SDK of .NET 10, from the files at the root that its build reads: `global.json`, `nuget.config` when the solution has one, `Directory.Build.props`, `Directory.Build.targets`, `Directory.HardSlice.props`, `Directory.Packages.props`, `hardslice.json` and `.editorconfig`. The analyzers of HardSlice run as in the check: a violation fails the image too. From the same build, the `dotnet-ef` of `.config/dotnet-tools.json` writes `/app/migrate`, the bundle of the migrations: see [The migrations of production](#the-migrations-of-production).
++- The build stage publishes `src/RoomBooking` in Release with the SDK of .NET 10, from the files at the root that its build reads: `global.json`, `nuget.config` when the solution has one, `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`. From the same build, the `dotnet-ef` of `.config/dotnet-tools.json` writes `/app/migrate`, the bundle of the migrations: see [The migrations of production](#the-migrations-of-production).
+@@ -58 +58 @@
+-A host that deploys each push of `main`, such as Railway, deploys only a commit whose check passed once it waits for the CI of the commit, `.github/workflows/hardslice.yml`: on Railway, the option `Wait for CI` of the service. Check that gate when the host is set up, and after a change of its settings, without a commit that fails on `main`:
++A host that deploys each push of `main`, such as Railway, deploys only a commit whose CI passed once it waits for the CI of the commit: on Railway, the option `Wait for CI` of the service. Check that gate when the host is set up, and after a change of its settings, without a commit that fails on `main`:
+@@ -60,5 +60,3 @@
+-1. Give the host an environment of its own for the check, with the settings of production, the wait for the CI included, its own database and its own variables, that deploys a branch of its own, such as `deploy-gate-check`: on Railway, an environment of the project whose service deploys that branch.
+-2. Push to that branch a commit that fails a test, such as an assertion inverted in a unit test, and open a draft pull request of the branch, never merged, so that the CI runs on its commits. The check fails, and the host must not deploy the commit: its deployment waits or is skipped, and the version that runs in that environment keeps running.
+-3. Push a commit that reverts it: the check passes, and the host deploys it. Then close the pull request, and remove the branch and the environment.
+-
+-The commit that fails is written and pushed by a human, never by an agent, which never commits while the check fails: `AGENTS.md` forbids it, and the pre-commit hook refuses it until it is skipped by hand for that branch alone.
++1. Give the host an environment of its own for the CI, with the settings of production, the wait for the CI included, its own database and its own variables, that deploys a branch of its own, such as `deploy-gate-check`: on Railway, an environment of the project whose service deploys that branch.
++2. Push to that branch a commit that fails a test, such as an assertion inverted in a unit test, and open a draft pull request of the branch, never merged, so that the CI runs on its commits. The CI fails, and the host must not deploy the commit: its deployment waits or is skipped, and the version that runs in that environment keeps running.
++3. Push a commit that reverts it: the CI passes, and the host deploys it. Then close the pull request, and remove the branch and the environment.
+@@ -123 +121 @@
+-Each build then starts the application, `Program.cs` up to `app.Run()` with a server that listens to nothing, to write `openapi/RoomBooking.json`. Two protections of the template keep that start out of the way:
++Each build then starts the application, `Program.cs` up to `app.Run()` with a server that listens to nothing, to write `openapi/RoomBooking.json`. One protection keeps that start out of the way:
+@@ -125 +122,0 @@
+-- The build after each edit, `dotnet hardslice check --build`, which the hooks of the agents run, passes the MSBuild property `HardSliceCheck=build`, under which `Directory.Build.targets` turns `OpenApiGenerateDocumentsOnBuild` off: the agent reads the errors of its edit without waiting for the start of the application. The check without argument, the CI and the image write the document. A target of the application that generates a client from the document takes `Condition="'$(HardSliceCheck)' != 'build'"` the same way.
+--- c/docs/rules/HS001.md
++++ b/docs/rules/HS001.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported by the architecture tests (`tests/RoomBooking.ArchitectureTests/DomainTests.cs`), which fail `dotnet test` and the check scripts.
+@@ -9,7 +6,0 @@
+-## How the domain is identified
+-
+-| Checked | Where |
+-|---|---|
+-| Project file | `src/RoomBooking.Domain/RoomBooking.Domain.csproj` declares no `FrameworkReference`, `PackageReference`, `ProjectReference` or `Reference`. |
+-| Compiled assembly | Its assembly references must belong to the base class library, including dependencies introduced by assembly/module attributes or inherited MSBuild references. Every domain type, method bodies and catch clauses included, uses only its own types and those of the base class library (`System.*` assemblies). |
+-
+@@ -20,10 +10,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS001: 'Booking' in the domain uses 'IServiceCollection' from 'Microsoft.Extensions.DependencyInjection.Abstractions'. The domain depends on the base class library only: no other project, EF Core, ASP.NET Core or dependency injection. Fix: keep the business rule in the domain and move the code that needs 'IServiceCollection' to 'src/RoomBooking', in the module or slice that uses it. Skill: fix-architecture-violation. Doc: 'docs/rules/HS001.md'.
+-HS001: 'src/RoomBooking.Domain/RoomBooking.Domain.csproj' declares PackageReference 'Microsoft.EntityFrameworkCore'. The domain depends on the base class library only: no other project, EF Core, ASP.NET Core or dependency injection. Fix: remove the reference and move the code that needs it to 'src/RoomBooking', in the module or slice that uses it. Skill: fix-architecture-violation. Doc: 'docs/rules/HS001.md'.
+-HS001: assembly 'RoomBooking.Domain' references 'Microsoft.Extensions.Configuration.UserSecrets'. The domain depends on the base class library only: no other project, EF Core, ASP.NET Core or dependency injection. Fix: remove the reference and move the code or assembly attribute that needs it to 'src/RoomBooking'. Skill: fix-architecture-violation. Doc: 'docs/rules/HS001.md'.
+-```
+-
+-The first symbol is the domain type, project or assembly at fault, the second is what it must stop using.
+@@ -54,15 +34,0 @@
+-
+-Then run the check script: it must pass with no HS001.
+-
+-## Skill
+-
+-The message names the `fix-architecture-violation` skill, in `.claude/skills/` and `.agents/skills/`: it reads the diagnostic and this sheet, applies the first fix above that matches, runs the check script again, and stops to explain the conflict when only a workaround would make it pass.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS001. An exception requires an explicit maintainer decision:
+-
+-- Adding a reference to `RoomBooking.Domain.csproj`, `Directory.Build.props` or `Directory.Packages.props` that only the domain needs.
+-- Moving a domain type into `src/RoomBooking` only to give it access to the infrastructure, while the business rule stays in a handler.
+-- Reaching the infrastructure indirectly from the domain: reflection, `dynamic`, `Type.GetType`, a static service locator.
+-- Deleting, skipping or editing `DomainTests` or any other test in `tests/RoomBooking.ArchitectureTests/`.
+--- c/docs/rules/HS003.md
++++ b/docs/rules/HS003.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in every analysis mode, on the endpoint. Not reported in test projects.
+@@ -11 +9 @@
+-In the body of the endpoint, its lambdas and local functions included, HS003 reports any parameter, local, field, property, call result, object creation or cast whose type is or derives from:
++In the body of the endpoint, its lambdas and local functions included, HS003 forbids any parameter, local, field, property, call result, object creation or cast whose type is or derives from:
+@@ -21,8 +18,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS003: endpoint 'GET /' in slice 'Bookings/ListBookings' uses 'AppDbContext' (parameter 'db'). Endpoints never reach the database. Fix: move the data access into the handler of a query and send the query with IMediator. Skill: fix-architecture-violation. Doc: 'docs/rules/HS003.md'.
+-```
+-
+-The endpoint is named by its HTTP method and its route as written at the mapping, with the prefixes of the groups mapped in the same method; a group received as a parameter adds nothing. The symbol in parentheses is where the database enters the endpoint. The diagnostic is reported once per endpoint and per symbol: the members reached through it, such as `db.Bookings` or `db.SaveChangesAsync()`, are part of the same access.
+@@ -42 +32 @@
+-Obtaining the context does not hide it: `context.RequestServices.GetRequiredService<AppDbContext>()`, an `IDbContextFactory<AppDbContext>`, a field of the class whose method is mapped, or an injected `NpgsqlDataSource` are reported the same way.
++Obtaining the context does not hide it: `context.RequestServices.GetRequiredService<AppDbContext>()`, an `IDbContextFactory<AppDbContext>`, a field of the class whose method is mapped, or an injected `NpgsqlDataSource` are forbidden the same way.
+@@ -70,23 +59,0 @@
+-5. Run the check script again.
+-
+-## Skill
+-
+-The message names the `fix-architecture-violation` skill, in `.claude/skills/` and `.agents/skills/`: it reads the diagnostic and this sheet, applies the first fix above that matches, runs the check script again, and stops to explain the conflict when only a workaround would make it pass.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS003. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS003`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, or `dotnet_diagnostic.HS003.severity` in `.editorconfig` or `.globalconfig`.
+-- Moving the data access into a static helper, an extension method or a service that the endpoint calls, only because HS003 does not follow calls. The access then still bypasses validation and the transaction.
+-- Storing the endpoint delegate in a variable or a field, or resolving the context as `object` and using it through `dynamic` or reflection, only to hide it from the rule.
+-- Injecting `IServiceProvider` and resolving a handler, a repository or the context directly instead of sending the request through `IMediator`.
+-- Moving the endpoint into a controller only to escape the rule.
+-
+-## What the rule does not detect
+-
+-- Data access in a method, a service or a repository that the endpoint calls: the methods it calls are not followed.
+-- An endpoint whose delegate comes from a variable, a field, a call, or a method of another assembly: it cannot be read where it is mapped.
+-- A parameter whose type only wraps a database type, such as `Lazy<AppDbContext>` or `Func<AppDbContext>`, as long as the endpoint never obtains the context from it (`lazy.Value`, `factory()`).
+-- MVC controllers.
+-- In the IDE, a method group declared in another file is reported on the mapping, where the endpoint is analyzed.
+--- c/docs/rules/HS004.md
++++ b/docs/rules/HS004.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in the `Recommended` and `All` analysis modes. Not reported in test projects.
+@@ -14 +12 @@
+-A system command, such as `CollectFeedsCommand`, is a command that only the application sends, never an HTTP request: a job, or a hosted service that reacts to an outside event. It implements `ISystemCommand<TResponse>`, which derives from `ICommand<TResponse>`, and its slice holds the command, its handler and its validator, if any, but no endpoint. No HTTP mapping sends it, wherever the mapping is declared. A type of its module other than its handler and its validator sends it: that type creates the command, or names it as a generic argument of a method it calls or of a type it derives from, such as `AddRecurringCommand<TCommand, TResponse>` in the module for a periodic or daily task, or a hosted service in the folder of the slice. The contract is the optional key `systemCommand` of `hardslice.json`: without it, every command has an endpoint.
++A system command, such as `CollectFeedsCommand`, is a command that only the application sends, never an HTTP request: a job, or a hosted service that reacts to an outside event. It implements `ISystemCommand<TResponse>`, which derives from `ICommand<TResponse>`, and its slice holds the command, its handler and its validator, if any, but no endpoint. No HTTP mapping sends it, wherever the mapping is declared. A type of its module other than its handler and its validator sends it: that type creates the command, or names it as a generic argument of a method it calls or of a type it derives from, such as `AddRecurringCommand<TCommand, TResponse>` in the module for a periodic or daily task, or a hosted service in the folder of the slice.
+@@ -18 +16 @@
+-An effect slice, such as `Features/Bookings/SendConfirmation/`, produces the external effect of a domain event, such as an e-mail, once the command that raised it has committed. It holds exactly one after-commit handler, `<Slice>Handler`, which implements `IAfterCommitHandler<TEvent>` for one event, and neither request, endpoint nor domain event handler: the outbox calls it after the commit. The contract is the optional key `afterCommitHandler` of `hardslice.json`.
++An effect slice, such as `Features/Bookings/SendConfirmation/`, produces the external effect of a domain event, such as an e-mail, once the command that raised it has committed. It holds exactly one after-commit handler, `<Slice>Handler`, which implements `IAfterCommitHandler<TEvent>` for one event, and neither request, endpoint nor domain event handler: the outbox calls it after the commit.
+@@ -24 +22 @@
+-Requests and handlers are recognized by the contracts of `hardslice.json` (`command`, `systemCommand`, `query`, `requestHandler`, `domainEventHandler`, `afterCommitHandler`), directly or through a base class; validators by `IValidator<T>` of FluentValidation, for a request `T`. A generic request is named without its arity: `ArchiveBookingCommand<TReason>` is named `ArchiveBookingCommand`. Other types of the slice, such as its DTOs, are free.
++A generic request is named without its arity: `ArchiveBookingCommand<TReason>` is named `ArchiveBookingCommand`. Other types of the slice, such as its DTOs, are free.
+@@ -31,37 +28,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS004: slice 'Bookings/ArchiveBooking' declares 'ArchiveCommand'. A slice holds one request named after it, its handler and its endpoint. Fix: rename the command to 'ArchiveBookingCommand'. Skill: add-slice. Doc: 'docs/rules/HS004.md'.
+-```
+-
+-The other diagnostics of HS004 follow the same shape:
+-
+-```text
+-HS004: slice 'Bookings/ArchiveBooking' declares no request nor domain event handler. ...
+-HS004: slice 'Bookings/ArchiveBooking' declares a second request, 'RestoreBookingCommand', besides 'ArchiveBookingCommand'. ...
+-HS004: slice 'Bookings/ArchiveBooking' declares no handler for 'ArchiveBookingCommand'. ...
+-HS004: slice 'Bookings/ArchiveBooking' declares 'ArchiveHandler'. ... Fix: rename the handler to 'ArchiveBookingHandler'. ...
+-HS004: slice 'Bookings/ArchiveBooking' declares no endpoint 'ArchiveBookingEndpoint'. ...
+-HS004: endpoint 'ArchiveBookingEndpoint' of slice 'Bookings/ArchiveBooking' is not static. ...
+-HS004: slice 'Bookings/ArchiveBooking' declares 'ArchiveRules'. ... Fix: rename the validator to 'ArchiveBookingValidator'. ...
+-HS004: validator 'ArchiveBookingValidator' of 'ArchiveBookingCommand' is declared in module 'Bookings', outside any slice. A request, its handler and its validator belong to the slice of their use case. ...
+-HS004: slice 'Bookings/NotifyOnBookingConfirmed' declares 'NotifyHandler'. A reaction slice holds one domain event handler named after it, and no request nor endpoint. Fix: rename the domain event handler to 'NotifyOnBookingConfirmedHandler'. ...
+-HS004: slice 'Bookings/NotifyOnBookingConfirmed' declares a second domain event handler, 'AuditBookingConfirmedHandler', besides 'NotifyOnBookingConfirmedHandler'. ...
+-HS004: domain event handler 'NotifyOnBookingConfirmedHandler' of slice 'Bookings/NotifyOnBookingConfirmed' handles 2 events, 'BookingConfirmed' and 'BookingCancelled'. ...
+-HS004: reaction slice 'Bookings/NotifyOnBookingConfirmed' declares endpoint 'NotifyOnBookingConfirmedEndpoint'. ...
+-HS004: slice 'Bookings/ConfirmBooking' declares domain event handler 'NotifyOnBookingConfirmedHandler' besides request 'ConfirmBookingCommand'. ...
+-HS004: domain event handler 'NotifyOnBookingConfirmedHandler' of 'BookingConfirmed' is declared in module 'Bookings', outside any slice. A domain event handler belongs to a reaction slice of its own. ...
+-HS004: slice 'Bookings/SendConfirmation' declares 'SendHandler'. An effect slice holds one after-commit handler named after it, and no request nor endpoint. Fix: rename the after-commit handler to 'SendConfirmationHandler'. ...
+-HS004: slice 'Bookings/SendConfirmation' declares domain event handler 'NotifyOnBookingConfirmedHandler' besides after-commit handler 'SendConfirmationHandler'. ...
+-HS004: 'SendConfirmationHandler' of slice 'Bookings/SendConfirmation' is both a domain event handler and an after-commit handler. ...
+-HS004: effect slice 'Bookings/SendConfirmation' declares endpoint 'SendConfirmationEndpoint'. ...
+-HS004: after-commit handler 'SendConfirmationHandler' of 'BookingConfirmed' is declared in module 'Bookings', outside any slice. An after-commit handler belongs to an effect slice of its own. ...
+-HS004: 'ConfirmBookingCommand' of slice 'Bookings/ConfirmBooking' is declared in 'Features/Bookings/ConfirmBooking.cs', outside the folder of its slice. The folder and the namespace of a slice hold the same types. ...
+-HS004: 'ArchivePolicy' is declared in 'Features/Bookings/ArchiveBooking/ArchivePolicy.cs', in the folder of slice 'Bookings/ArchiveBooking', but in namespace 'RoomBooking.Features.Bookings'. ...
+-HS004: slice 'Feeds/CollectFeeds' of system command 'CollectFeedsCommand' declares endpoint 'CollectFeedsEndpoint'. A system command is sent by the application only: its slice has no endpoint, and a type of its module sends it. ...
+-HS004: endpoint 'POST /feeds/collect' in 'FeedsModule' sends system command 'CollectFeedsCommand'. ...
+-HS004: system command 'CollectFeedsCommand' of slice 'Feeds/CollectFeeds' is sent by no type of module 'Feeds'. ...
+-```
+-
+-A missing request is reported on the namespace of the slice; a missing handler or endpoint on its request; a misnamed, misplaced or extra type, an endpoint of a reaction slice or of a system command included, on its declaration; an HTTP mapping that sends a system command on its mapping method. A system command that no type of its module sends is reported on its declaration, at the end of the compilation: in the IDE, by full solution analysis. File paths are relative to the project.
+@@ -164,27 +124,0 @@
+-10. Run the check script again.
+-
+-## Skill
+-
+-The message names the `add-slice` skill, in `.claude/skills/` and `.agents/skills/`: it generates a slice and its tests with `dotnet new hardslice-command` or `hardslice-query`, registers the slice and fills it, which gives it the shape this rule expects. For a slice that already exists, apply the fix above as its steps do, then run the check script.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS004. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS004`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, `dotnet_diagnostic.HS004.severity` in `.editorconfig` or `.globalconfig`, or a lower `HardSliceAnalysisMode`.
+-- Implementing `IRequest<T>` directly, or dropping `ICommand<T>`, `IQuery<T>`, `IDomainEventHandler<TEvent>` or `IAfterCommitHandler<TEvent>` from a type, so that the rule no longer recognizes it.
+-- An empty handler, endpoint or request declared only to complete the slice, or an endpoint its module never calls.
+-- Implementing `ICommand<T>` instead of `ISystemCommand<T>` for a command that only the application sends, which then needs an endpoint and exposes the use case, or a type declared only to create a system command that nothing runs.
+-- Marking a file `<auto-generated>`, naming it `.g.cs` or setting `generated_code = true` so that the rule skips it.
+-- Changing the contracts of `hardslice.json`.
+-
+-## What the rule does not detect
+-
+-- The name and the number of the files of a slice: one file or several, any names, as long as they are under its folder.
+-- A request, a handler or an endpoint declared in generated code only: it is not checked, but it counts for its slice.
+-- A handler or a validator of a slice declared in another slice: HS016 reports it, HS004 does not report it again.
+-- A request named after its slice but that does not match its use case.
+-- Whether the type that sends a system command runs: a hosted service that the module never registers, or a method that nothing calls, counts as a sender. A type of another module, or `Program`, does not.
+-- A slice without endpoint while the messaging contracts of `hardslice.json` are unusable: it cannot be told from a reaction slice, and HS900 reports the configuration.
+-- Whether a reaction slice is named after what it does: `NotifyOnBookingConfirmed` is a convention, the rule checks only that its handler is named after it.
+-- Whether a domain event handler stays in the transaction: HS020 reports the port of an external effect that it receives, and an effect that goes through no port, such as an HTTP call, is a review matter. A request sent through `IMediator` fails at runtime.
+--- c/docs/rules/HS005.md
++++ b/docs/rules/HS005.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in the `Recommended` and `All` analysis modes. Not reported in test projects.
+@@ -9 +7 @@
+-HS005 reports the handler when it reaches an entity from `TResponse` by following:
++HS005 forbids the handler when it reaches an entity from `TResponse` by following:
+@@ -26,14 +23,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS005: handler 'ConfirmBookingHandler' of command 'ConfirmBookingCommand' returns 'ConfirmationDto', whose property 'Booking' holds the entity 'Booking'. Command handlers return an identifier, a DTO of values or nothing. Fix: return 'BookingId', or a DTO built from the entity's values. Skill: fix-architecture-violation. Doc: 'docs/rules/HS005.md'.
+-```
+-
+-The diagnostic is reported on the declaration of the handler. It names the command, the response, the path to the entity and the entity; the fix names the type of the entity's `Id` property when it has one. The other forms read:
+-
+-```text
+-HS005: handler 'ConfirmBookingHandler' of command 'ConfirmBookingCommand' returns the entity 'Booking'. ...
+-HS005: handler 'ConfirmBookingHandler' of command 'ConfirmBookingCommand' returns 'Result<Booking>', which holds the entity 'Booking'. ...
+-HS005: handler 'AddLinesHandler' of command 'AddLinesCommand' returns 'IReadOnlyList<LinesDto>', whose property 'LinesDto.Lines' holds the entity 'BookingLine'. ...
+-```
+@@ -84,25 +67,0 @@
+-5. Run the check script again.
+-
+-## Skill
+-
+-The message names the `fix-architecture-violation` skill, in `.claude/skills/` and `.agents/skills/`: it reads the diagnostic and this sheet, applies the first fix above that matches, runs the check script again, and stops to explain the conflict when only a workaround would make it pass.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS005. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS005`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, `dotnet_diagnostic.HS005.severity` in `.editorconfig` or `.globalconfig`, or a lower `HardSliceAnalysisMode`.
+-- Typing the entity as `object`, `dynamic`, an interface the entity implements other than its contracts, or a non-generic collection, only because HS005 follows declared types.
+-- Hiding the entity in a non-public member of the DTO, in a subtype known only at runtime, or in a type of a library that the rule does not follow.
+-- Turning the command into a query, or dropping `ICommand<T>` from it, so that the rule no longer recognizes its handler.
+-- Removing `IEntity` or `IAggregateRoot` from the entity, or changing the contracts of `hardslice.json`.
+-
+-## What the rule does not detect
+-
+-- An entity typed `object` or `dynamic`, stored in a non-generic collection such as `ArrayList`, held by a non-public member, or a subtype known only at runtime.
+-- An entity reached through a type of the framework or of a library that does not reference the domain, other than through its type arguments.
+-- A generic handler whose `TResponse` is an unconstrained type parameter: it cannot be analyzed. Constrained to `IEntity`, it is reported.
+-- An abstract base handler: it is reported through the concrete handlers derived from it.
+-- A child entity that does not implement `IEntity`, such as an owned type: HardSlice classifies types only by their contracts.
+-- Handlers when `hardslice.json` or its `entity`, `command` or `requestHandler` contract is unusable: HS900 reports the configuration instead.
+-- Test projects.
+--- c/docs/rules/HS006.md
++++ b/docs/rules/HS006.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in the `Recommended` and `All` analysis modes. Not reported in test projects.
+@@ -16 +14 @@
+-A query handler, a hosted service or a condition of a slice never writes, never turns tracking back on, and gives a **local guarantee** that what it reads is not tracked. HS006 reports:
++A query handler, a hosted service or a condition of a slice never writes, never turns tracking back on, and gives a **local guarantee** that what it reads is not tracked. HS006 forbids:
+@@ -27 +25 @@
+-- it goes through a composition: a method that is not an operator, returns an `IQueryable<T>` and receives the queries it composes as arguments, such as a rule of the domain (see [A rule of the domain in a query](#a-rule-of-the-domain-in-a-query)). Its body is not read. Each query it receives must be recognized, and the composed query is guaranteed when each of them is: otherwise the first one without a guarantee is reported as its root;
++- it goes through a composition: a method that is not an operator, returns an `IQueryable<T>` and receives the queries it composes as arguments, such as a rule of the domain (see [A rule of the domain in a query](#a-rule-of-the-domain-in-a-query)). Its body is not read. Each query it receives must be recognized, and the composed query is guaranteed when each of them is: otherwise the first one without a guarantee is forbidden as its root;
+@@ -30 +28 @@
+-The **guaranteed chain** is the expression that runs the query and, for a local, its initializer. A reassignment may not run: the rule does not follow the control flow. An `AsNoTracking()` added by a reassignment therefore guarantees nothing, while an `AsTracking()` added by a reassignment is still reported.
++The **guaranteed chain** is the expression that runs the query and, for a local, its initializer. A reassignment may not run: the rule does not follow the control flow. An `AsNoTracking()` added by a reassignment therefore guarantees nothing, while an `AsTracking()` added by a reassignment is forbidden.
+@@ -45,19 +42,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS006: query handler 'GetBookingHandler' reads 'Booking' from 'Set<Booking>()' without a local guarantee that it is not tracked. Query handlers read without tracking and never write. Fix: add AsNoTracking() where the query starts, and project to a DTO. Skill: fix-architecture-violation. Doc: 'docs/rules/HS006.md'.
+-```
+-
+-The diagnostic is reported on the call that runs the query, the write, `AsTracking`, `Find` or the assignment, or on the collection of a `foreach`. It names the handler, the hosted service or the condition, with its slice, and what it does; for a read, the entity and the root of the query. The other forms read:
+-
+-```text
+-HS006: query handler 'ListBookingsHandler' writes through 'ExecuteDeleteAsync'. Query handlers read without tracking and never write. Fix: move the write into a command slice. Skill: fix-architecture-violation. Doc: 'docs/rules/HS006.md'.
+-HS006: query handler 'ListBookingsHandler' turns tracking back on with 'AsTracking'. ... Fix: remove AsTracking(): the query starts with AsNoTracking(). ...
+-HS006: query handler 'ListBookingsHandler' reconfigures tracking through 'ChangeTracker.QueryTrackingBehavior'. ... Fix: remove the assignment, which changes the context for every component of the scope, and start each query with AsNoTracking(). ...
+-HS006: query handler 'GetBookingHandler' reads with 'FindAsync', which always tracks the entity it returns. ... Fix: query the entity with AsNoTracking() and Where(), and project to a DTO. ...
+-HS006: hosted service 'FeedListener' of slice 'Feeds/ImportFeed' writes through 'SaveChangesAsync'. The hosted services of a slice read without tracking and never write. Fix: send a command through IMediator in a scope of its own, and move the write into its handler. Skill: fix-architecture-violation. Doc: 'docs/rules/HS006.md'.
+-HS006: hosted service 'FeedListener' of slice 'Feeds/ImportFeed' reads 'Feed' from 'Set<Feed>()' without a local guarantee that it is not tracked. ... Fix: add AsNoTracking() where the query starts, and project to the values it needs. ...
+-HS006: condition 'ImportScheduleCondition' of slice 'Schedule/ImportSchedule' reads 'ScheduleVersion' from 'Set<ScheduleVersion>()' without a local guarantee that it is not tracked. The conditions of a recurring command read without tracking and never write. Fix: add AsNoTracking() where the query starts, and project to the values it needs. ...
+-HS006: condition 'ImportScheduleCondition' of slice 'Schedule/ImportSchedule' writes through 'Add'. ... Fix: move the write into the handler of 'ImportScheduleCommand', the command that the condition lets go. ...
+-```
+@@ -234,35 +212,0 @@
+-6. Run the check script again.
+-
+-## Skill
+-
+-The message names the `fix-architecture-violation` skill, in `.claude/skills/` and `.agents/skills/`: it reads the diagnostic and this sheet, applies the first fix above that matches, runs the check script again, and stops to explain the conflict when only a workaround would make it pass.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS006. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS006`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, `dotnet_diagnostic.HS006.severity` in `.editorconfig` or `.globalconfig`, or a lower `HardSliceAnalysisMode`.
+-- Moving a write, or a read without a local guarantee, into a helper method, a base class, an extension method, a repository or a service outside the handler, only because HS006 does not follow the methods it calls.
+-- Getting the query from a field, a property, a parameter or a helper, or reassigning its local another way, only because HS006 cannot analyze those forms.
+-- A helper, in the domain or elsewhere, that creates the source of its query itself or returns entities, presented as a rule of the domain: a rule receives its queries from the handler and returns a query (see [A rule of the domain in a query](#a-rule-of-the-domain-in-a-query)).
+-- Writing through ADO.NET, Dapper, a stored procedure called through another library, or any API other than EF Core, from a query handler.
+-- Relying on `UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)` in `Program.cs` instead of `AsNoTracking()` in the handler.
+-- Turning the query into a command, or dropping `IQuery<T>` from it, so that the rule no longer recognizes its handler.
+-- Moving a hosted service or a condition out of the namespace of its slice, into `Shared` or the root of its module, or replacing `BackgroundService` or `IRecurringCommandCondition<TCommand>` with a hand-written loop or check, only because HS006 examines them in a slice.
+-- Removing `IEntity` or `IAggregateRoot` from the entity, or changing the contracts of `hardslice.json`.
+-
+-## What the rule does not detect
+-
+-Forms HS006 cannot analyze. They are allowed when they respect the rule, but HS006 neither reports them nor declares them compliant:
+-
+-- A query obtained from a field, a property other than a `DbSet<T>`, a parameter, or a method that is not a LINQ or EF Core operator and receives no query, such as a helper that takes the context and creates its own source; a query passed to a method whose result is not a query, which is not followed.
+-- The body of a composition: a composition that creates a source of its own, ignores the queries it receives or turns tracking back on is not detected. A composition that receives a query HS006 cannot analyze, such as a parameter of the handler, is not analyzed.
+-- A local reassigned other than as `query = query.<operators>`, declared without an initializer, or passed by `ref` or `out`.
+-- A compiled query (`EF.CompileQuery`, `EF.CompileAsyncQuery`).
+-- A write made in a helper, through ADO.NET or another library, or through `Entry(entity).State`.
+-- A query whose root is not an entity, such as a keyless read model, or an entity that does not implement `IEntity` or `IAggregateRoot`.
+-- An entity that reaches the result through a conditional expression, a string interpolation or a type known only at runtime.
+-- The global `UseQueryTrackingBehavior`, whatever its value: only the local guarantee counts.
+-- A hosted service or a condition declared outside the namespace of a slice, such as the services of `Shared` or of the root of a module, a service registered with a factory lambda instead of a type, and the code a hosted service or a condition calls in another type. A condition whose interface is not declared beside the `requestHandler` contract, in `Shared/Messaging`, is not recognized.
+-- Handlers, hosted services and conditions when `hardslice.json` or its `entity`, `query` or `requestHandler` contract is unusable: HS900 reports the configuration instead.
+-- Projects that do not reference EF Core, and test projects.
+--- c/docs/rules/HS007.md
++++ b/docs/rules/HS007.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in every analysis mode. Not reported in test projects.
+@@ -7 +5 @@
+-An entity implements `IEntity`, directly or through a base class: aggregate roots (`IAggregateRoot`) and child entities alike. Code outside its assembly reads its state, and changes it only by calling its methods. HS007 reports, in the project that declares the entity:
++An entity implements `IEntity`, directly or through a base class: aggregate roots (`IAggregateRoot`) and child entities alike. Code outside its assembly reads its state, and changes it only by calling its methods. HS007 forbids, in the project that declares the entity:
+@@ -13 +11 @@
+-- the public setters and fields inherited from a base class that is not an entity, or that is declared in another project: they are reported on the declaration of the entity. A base class that is itself an entity of the same project reports them once, on its own declaration.
++- the public setters and fields inherited from a base class that is not an entity, or that is declared in another project: they are forbidden on the declaration of the entity. A base class that is itself an entity of the same project reports them once, on its own declaration.
+@@ -24,16 +21,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS007: entity 'Booking' exposes 'Status' with a public setter. The state of an entity changes only through its methods, which protect its invariants. Fix: make the setter private and change the state in a domain method, such as 'Booking.Cancel()'. Skill: extract-to-domain. Doc: 'docs/rules/HS007.md'.
+-```
+-
+-The diagnostic is reported on the `set` or `init` keyword of the accessor, on the field or on the positional parameter. A member inherited from a base class, or an interface setter implemented by it, is reported on the declaration of the entity. The fix names the first public method of the entity, when it declares one. The other forms read:
+-
+-```text
+-HS007: entity 'Booking' exposes 'RoomId' with a public init accessor. ...
+-HS007: entity 'Booking' exposes 'CancelledAt' as a public field that is not readonly. ...
+-HS007: entity 'Room' exposes 'Name', declared by a positional parameter, with a public init accessor. ...
+-HS007: entity 'Booking' exposes 'UpdatedAt', inherited from 'AuditedEntity', with a public setter. ...
+-HS007: entity 'Booking' lets 'IEditableBooking.Status' be set from outside. The state of an entity changes only through its methods, which protect its invariants. Fix: remove the setter from the public interface and change the state in a domain method, such as 'Booking.Cancel()'. Skill: extract-to-domain. Doc: 'docs/rules/HS007.md'.
+-```
+@@ -90,24 +71,0 @@
+-8. Run the check script again.
+-
+-## Skill
+-
+-The message names the `extract-to-domain` skill, in `.claude/skills/` and `.agents/skills/`: it moves the business rule that a slice holds, or that slices share, into the aggregate with its unit test, makes each slice call the method of the domain, then runs the check script.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS007. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS007`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, `dotnet_diagnostic.HS007.severity` in `.editorconfig` or `.globalconfig`, or a lower `HardSliceAnalysisMode`.
+-- A public method that only assigns its parameter, such as `SetStatus(BookingStatus status)`: it is a setter under another name. A domain method names a business operation and checks its invariants.
+-- Writing the state by reflection, or exposing it through a public mutable object, such as a `List<T>` a caller can change.
+-- `[InternalsVisibleTo]` towards the web project or the slices, to let them use an `internal` setter.
+-- Removing `IEntity` or `IAggregateRoot` from the entity, turning it into a DTO, or changing the contracts of `hardslice.json`.
+-
+-## What the rule does not detect
+-
+-- A write by reflection, by `Unsafe`, or through a public mutable collection or object that the entity exposes.
+-- A public method that only assigns its parameter: the rule reads accessors, not the content of methods.
+-- An internal setter reached by another project through `[InternalsVisibleTo]`.
+-- A child entity that does not implement `IEntity`, such as an owned type: HardSlice classifies types only by their contracts, and HS902 asks for them on the entities EF Core maps.
+-- Entities when `hardslice.json` or its `entity` contract is unusable: HS900 reports the configuration instead.
+-- Test projects.
+--- c/docs/rules/HS008.md
++++ b/docs/rules/HS008.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in the `Recommended` and `All` analysis modes. Not reported in test projects.
+@@ -9 +7 @@
+-- A root never contains another root: `Booking.Room` of type `Room : IAggregateRoot`, `List<Room>`, and `Booking.PreviousBooking` of type `Booking` are reported. Another instance of the same type is another aggregate.
++- A root never contains another root: `Booking.Room` of type `Room : IAggregateRoot`, `List<Room>`, and `Booking.PreviousBooking` of type `Booking` are forbidden. Another instance of the same type is another aggregate.
+@@ -11 +9 @@
+-- A child entity may reference its possible owners, `BookingLine.Booking` for instance, and any child entity. A reference to any other root is reported: `BookingLine.Room`, or `Note.Room` when only `Booking` and `Invoice` reach `Note`.
++- A child entity may reference its possible owners, `BookingLine.Booking` for instance, and any child entity. A reference to any other root is forbidden: `BookingLine.Room`, or `Note.Room` when only `Booking` and `Invoice` reach `Note`.
+@@ -14 +12 @@
+-The members inherited from a base class are checked with the entity's generic arguments and possible owners, and reported on its declaration. A diagnostic already reported for the same member and root by a base entity of the same project is not repeated. A base that is an unowned child, or whose open type parameter becomes an aggregate in the derived entity, does not exempt that entity from the check.
++The members inherited from a base class are checked with the entity's generic arguments and possible owners, and reported on its declaration. A base that is an unowned child, or whose open type parameter becomes an aggregate in the derived entity, does not exempt that entity from the check.
+@@ -23,16 +20,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS008: entity 'BookingLine' of aggregate 'Booking' references aggregate 'Room' through property 'Room'. An aggregate references another aggregate only by its identifier. Fix: replace the property with 'RoomId' and load 'Room' in the handler that needs it. Skill: add-aggregate. Doc: 'docs/rules/HS008.md'.
+-```
+-
+-The diagnostic is reported on the property, the field or the positional parameter of a record. A member inherited from a base class is reported on the declaration of the entity. The other forms read:
+-
+-```text
+-HS008: aggregate 'Booking' references aggregate 'Room' through property 'Room'. ...
+-HS008: aggregate 'Booking' references another aggregate 'Booking' through property 'PreviousBooking'. ... Fix: replace the property with 'PreviousBookingId' and load 'Booking' in the handler that needs it. ...
+-HS008: aggregate 'Booking' references aggregate 'Room' through field '_rooms'. ... Fix: replace 'Room' with its identifier in the type of the field and load 'Room' in the handler that needs it. ...
+-HS008: entity 'Note' of aggregates 'Booking' and 'Invoice' references aggregate 'Room' through property 'Room'. ...
+-HS008: aggregate 'Booking' references aggregate 'Room' through property 'Room', inherited from 'RoomHolder'. ... Fix: replace the property 'RoomHolder.Room' with 'RoomId' and load 'Room' in the handler that needs it. ...
+-```
+@@ -94 +75,0 @@
+-6. Run the check script again.
+@@ -101,24 +81,0 @@
+-
+-## Skill
+-
+-The message names the `add-aggregate` skill, in `.claude/skills/` and `.agents/skills/`: it generates an aggregate or a child entity with its identifier, its mapping and its unit tests, and keeps another aggregate by its identifier only. For an aggregate that already exists, apply the fix above as its steps do, then run the check script.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS008. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS008`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, `dotnet_diagnostic.HS008.severity` in `.editorconfig` or `.globalconfig`, or a lower `HardSliceAnalysisMode`.
+-- Typing the reference as `object`, as an interface that `Room` implements without being classified, or as a type parameter: the reference stays and the rule no longer sees it.
+-- Removing `IAggregateRoot` from the referenced root, or `IEntity` from the child entity, to escape the classification, or changing the contracts of `hardslice.json`.
+-- Moving the navigation to a base class declared in another project, or the referenced root into another project only to make the reference ambiguous.
+-- Wrapping the aggregate in a value object or a DTO declared in the domain that holds it as a property: a new type around the same reference.
+-
+-## What the rule does not detect
+-
+-- A reference typed `object`, `dynamic`, the `IAggregateRoot` contract itself, a type parameter, or an interface that is not classified as an aggregate root.
+-- A root held by a member of another type, such as a value object or a DTO that the entity holds: the rule reads the type of the member, its elements and its type arguments, not the members of other types.
+-- Instances: a reference from a child entity to one of its possible owners can, at run time, designate another aggregate of the same type, and a reference to a child entity of another aggregate of the same type cannot be told from a reference to its own.
+-- A child entity that no root of the project reaches, such as the children of a [large collection](#large-child-collections), and a root declared in another project referenced from a child entity: the owner is unknown, so HS008 asserts nothing.
+-- A child entity that does not implement `IEntity`, such as an owned type: HardSlice classifies types only by their contracts, and HS902 asks for them on the entities EF Core maps.
+-- Entities when `hardslice.json`, its `entity` or its `aggregateRoot` contract is unusable: HS900 reports the configuration instead.
+-- Test projects.
+--- c/docs/rules/HS009.md
++++ b/docs/rules/HS009.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in the `Recommended` and `All` analysis modes. Not reported in test projects.
+@@ -15 +13 @@
+-A type that is both an entity and a domain event is reported by HS901 only, which asks for one role per type.
++A type that is both an entity and a domain event is forbidden by HS901 only, which asks for one role per type.
+@@ -22,15 +19,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS009: domain event 'BookingConfirmed' is a class. Domain events are records. Fix: declare it as 'public sealed record BookingConfirmed(...) : IDomainEvent'. Skill: add-domain-event. Doc: 'docs/rules/HS009.md'.
+-```
+-
+-The diagnostic is reported on the name of the type. The fix keeps its accessibility, its modifiers and its base list. The other forms read:
+-
+-```text
+-HS009: domain event 'BookingCancelled' is a class. ... Fix: declare it as 'public sealed record BookingCancelled(...) : IBookingEvent'. ...
+-HS009: domain event 'BookingEvent' is a class. ... Fix: declare it as 'public abstract record BookingEvent(...) : IDomainEvent'. ...
+-HS009: domain event 'BookingPaid' is a struct. ... Fix: declare it as 'public readonly record struct BookingPaid(...) : IDomainEvent'. ...
+-HS009: domain event 'EntityChanged<TEntity>' is a class. ... Fix: declare it as 'public sealed record EntityChanged<TEntity>(...) : IDomainEvent'. ...
+-```
+@@ -73 +55,0 @@
+-1. Replace `class` with `record`, or `struct` with `record struct`, as the diagnostic shows, and keep `sealed` or `abstract`.
+@@ -77,22 +58,0 @@
+-5. Run the check script again.
+-
+-## Skill
+-
+-The message names the `add-domain-event` skill, in `.claude/skills/` and `.agents/skills/`: it generates a domain event, a record named as a past fact, raises it from the aggregate and adds the reaction slice that handles it, so that a module reacts to another without using its types. For an event that already exists, apply the fix above as its steps do, then run the check script.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS009. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS009`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, `dotnet_diagnostic.HS009.severity` in `.editorconfig` or `.globalconfig`, or a lower `HardSliceAnalysisMode`.
+-- Removing `IDomainEvent` from the event, or implementing an unrelated interface instead, so that the event is no longer classified, or changing the contracts of `hardslice.json`.
+-- Declaring the event in generated code, with an `<auto-generated>` header: generated code is analyzed.
+-- Wrapping a class in a record that holds it as a property: the record only carries the mutable class.
+-
+-## What the rule does not detect
+-
+-- Immutability: a record with a public `set` accessor, a mutable collection or a mutable class as a property is accepted. Keep the values of an event as positional parameters of immutable types.
+-- A type that carries a fact without implementing `IDomainEvent`: HardSlice classifies types only by their contracts.
+-- A type that is also an entity: HS901 reports it instead.
+-- Events when `hardslice.json` or its `domainEvent` contract is unusable: HS900 reports the configuration instead.
+-- Test projects.
+--- c/docs/rules/HS010.md
++++ b/docs/rules/HS010.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in every analysis mode, in the domain and in the slices. Not reported in test projects.
+@@ -7 +5 @@
+-The current instant comes from a `TimeProvider` that the handler receives, never from the system clock. HS010 reports a read of these properties, recognized by their symbols in the base class library:
++The current instant comes from a `TimeProvider` that the handler receives, never from the system clock. HS010 forbids a read of these properties, recognized by their symbols in the base class library:
+@@ -17 +15 @@
+-A read through `using static System.DateTime;`, in a field or property initializer, or in a lambda converted to an expression tree, such as the filter of an EF Core query, is reported too. `nameof(DateTime.Now)` is not a read.
++A read through `using static System.DateTime;`, in a field or property initializer, or in a lambda converted to an expression tree, such as the filter of an EF Core query, is forbidden too. `nameof(DateTime.Now)` is not a read.
+@@ -19 +17 @@
+-A slice also never waits on the system clock. HS010 reports there every overload of these methods that takes no `TimeProvider`, recognized by their symbols too:
++A slice also never waits on the system clock. HS010 forbids there every overload of these methods that takes no `TimeProvider`, recognized by their symbols too:
+@@ -28 +25,0 @@
+-- the domain: every type of the project that declares the entity contract of `hardslice.json` (`IEntity`, in `RoomBooking.Domain`), reported in the build of that project;
+@@ -38,14 +34,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS010: 'ConfirmBookingHandler.Handle' in slice 'Bookings/ConfirmBooking' reads 'DateTimeOffset.UtcNow'. The domain and the slices never read the system clock. Fix: inject TimeProvider and call GetUtcNow(), or pass the instant to the domain as a parameter. Skill: fix-architecture-violation. Doc: 'docs/rules/HS010.md'.
+-```
+-
+-The diagnostic names the member the read is in, its slice or the domain project, and the property; the fix names the call of `TimeProvider` that replaces it. In the domain, and in an expression tree, the fix is adapted, and a timer names the overload that takes `TimeProvider`:
+-
+-```text
+-HS010: 'Booking.Confirm' in domain project 'RoomBooking.Domain' reads 'DateTimeOffset.UtcNow'. ... Fix: take the instant as a parameter; the handler reads it from an injected TimeProvider with GetUtcNow(). ...
+-HS010: 'ListUpcomingBookingsHandler.Handle' in slice 'Bookings/ListUpcomingBookings' reads 'DateTimeOffset.UtcNow'. ... Fix: read the instant once before the query, from an injected TimeProvider with GetUtcNow(), and use that variable in the expression. ...
+-HS010: 'FeedListener.ExecuteAsync' in slice 'Feeds/ImportFeed' waits on the system clock with 'Task.Delay(TimeSpan, CancellationToken)'. A slice waits on an injected TimeProvider, which tests advance. Fix: inject TimeProvider and pass it: Task.Delay(delay, timeProvider, cancellationToken). Skill: fix-architecture-violation. Doc: 'docs/rules/HS010.md'.
+-```
+@@ -112,25 +94,0 @@
+-6. Run the check script again.
+-
+-## Skill
+-
+-The message names the `fix-architecture-violation` skill, in `.claude/skills/` and `.agents/skills/`: it reads the diagnostic and this sheet, applies the first fix above that matches, runs the check script again, and stops to explain the conflict when only a workaround would make it pass.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS010. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS010`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, or `dotnet_diagnostic.HS010.severity` in `.editorconfig` or `.globalconfig`.
+-- Moving the read into a static helper of `Shared`, of the module or of another project that the slice or the domain calls, such as `Clock.UtcNow`, only because HS010 does not follow calls. The code still depends on the system clock.
+-- Reading `TimeProvider.System.GetUtcNow()` directly instead of the injected `TimeProvider`: the rule does not report it, but tests can no longer choose the instant.
+-- Passing `TimeProvider.System` to `Task.Delay` or `PeriodicTimer` instead of the injected `TimeProvider`, or waiting with `System.Threading.Timer`, `Thread.Sleep` or a loop that polls, only because the rule does not report them: tests wait for real again.
+-- Reading the clock through another API only to escape the rule: `Stopwatch`, `Environment.TickCount`, `DateTime.Now` reached by reflection or `dynamic`, a default value computed by the database and read back by the domain.
+-- Moving a slice or domain type out of its namespace, or adding an auto-generated header, only to hide it from the rule.
+-
+-## What the rule does not detect
+-
+-- The code of the module outside its slices (`<Module>Module`, the EF Core configurations), `Shared`, `Program.cs` and the other projects. A read moved into a helper they declare and that a slice calls is not detected: it is a forbidden workaround.
+-- A read in a method of another assembly that the code calls: the methods it calls are not followed.
+-- `TimeProvider.System`, `Stopwatch`, `Environment.TickCount` and the other ways to measure time.
+-- The other waits on the system clock, such as `System.Threading.Timer`, `Thread.Sleep`, `CancellationTokenSource.CancelAfter` or `Task.WaitAsync(TimeSpan)`, and a timer or a delay in the domain or outside the slices, such as `Shared`.
+-- The domain when `hardslice.json` or its entity contract is unusable: HS900 reports the configuration instead.
+-- Test projects, which choose their instant themselves.
+--- c/docs/rules/HS011.md
++++ b/docs/rules/HS011.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in every analysis mode, in the domain and the application. Not reported in test projects.
+@@ -7 +5 @@
+-Asynchronous work is awaited, all the way up to the endpoint. HS011 reports two faults.
++Asynchronous work is awaited, all the way up to the endpoint. HS011 forbids two faults.
+@@ -27,13 +24,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS011: 'ConfirmBookingHandler.Handle' blocks on 'Task<TResult>.Result'. Code never blocks on asynchronous work. Fix: make the caller async and await the task. Skill: fix-architecture-violation. Doc: 'docs/rules/HS011.md'.
+-```
+-
+-The diagnostic names the member the call is in, or the constructor, the property or the top-level statements, and the blocking member of the base class library. The fix depends on that member: `Task.WaitAll` asks for `Task.WhenAll`, `Task.WaitAny` for `Task.WhenAny`, and `Wait` with a timeout or a token for `WaitAsync`. Async void follows the same shape:
+-
+-```text
+-HS011: 'BookingNotifier.Notify' is async void. Asynchronous code returns a task its caller awaits: nobody can await async void, and its exceptions crash the process. Fix: return Task instead of void, and await it where it is called. Skill: fix-architecture-violation. Doc: 'docs/rules/HS011.md'.
+-HS011: an async lambda of 'BookingNotifier.NotifyAll' is async void: it is converted to 'Action<Booking>', which returns void. ... Fix: replace 'List<T>.ForEach' with a foreach loop that awaits each call. ...
+-```
+@@ -83 +68 @@
+-3. `.Result` on a task already awaited is reported too: use the value of the `await` instead, or await the task a second time.
++3. `.Result` on a task already awaited is forbidden too: use the value of the `await` instead, or await the task a second time.
+@@ -87,22 +71,0 @@
+-7. Run the check script again.
+-
+-## Skill
+-
+-The message names the `fix-architecture-violation` skill, in `.claude/skills/` and `.agents/skills/`: it reads the diagnostic and this sheet, applies the first fix above that matches, runs the check script again, and stops to explain the conflict when only a workaround would make it pass.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS011. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS011`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, or `dotnet_diagnostic.HS011.severity` in `.editorconfig` or `.globalconfig`.
+-- Blocking through another member the rule does not list: a `ManualResetEventSlim` or a `SemaphoreSlim.Wait` that waits for the task, a `while (!task.IsCompleted)` loop, `Thread.Sleep`, or a method of a library that blocks for the code.
+-- Calling the synchronous version of an API only because its async version is awaited, such as `SaveChanges()` instead of `await SaveChangesAsync()`, or `ToList()` instead of `await ToListAsync()`, on a database query.
+-- Discarding the task instead of awaiting it, as in `_ = SendAsync()`, or calling an async method without `await`, to replace an async void.
+-- Storing the delegate in a variable, reaching the task through `dynamic` or reflection, or adding an auto-generated header, only to hide it from the rule.
+-
+-## What the rule does not detect
+-
+-- Blocking members of other types: `Thread.Sleep`, `SemaphoreSlim.Wait`, `ManualResetEventSlim.Wait`, `Monitor`, the synchronous APIs of EF Core, `HttpClient` or streams, and methods of libraries that block internally.
+-- A blocking call in a method of another assembly that the code calls: the methods it calls are not followed.
+-- A task started and never awaited, such as `_ = SendAsync()` or a missing `await`.
+-- Test projects, where `async void` and blocking calls are a matter for the test framework.
+--- c/docs/rules/HS012.md
++++ b/docs/rules/HS012.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported by the architecture tests (`tests/RoomBooking.ArchitectureTests/ModuleTests.cs`), which fail `dotnet test` and the check scripts.
+@@ -12,10 +9,0 @@
+-
+-## How modules are identified
+-
+-The test reads namespaces, which follow the `Features/<Module>/<Slice>/` folders, in the compiled assembly:
+-
+-| Namespace | Belongs to |
+-|---|---|
+-| `RoomBooking.Features.Bookings` (types declared directly in it) | public contract of module `Bookings`, as HS016 defines it |
+-| `RoomBooking.Features.Bookings.CancelBooking` and below | slice `Bookings/CancelBooking` of module `Bookings` |
+-| `RoomBooking.Domain.*`, `RoomBooking.Shared.*`, anything outside `Features` | no module |
+@@ -53,8 +40,0 @@
+-## Diagnostic
+-
+-```text
+-HS012: 'RoomsModule' in module 'Rooms' uses 'BookingDto' from slice 'Bookings/GetBooking' of module 'Bookings'. A module uses another module only through its public contract. Fix: use a type declared directly in namespace 'RoomBooking.Features.Bookings', react to a domain event, or move the shared rule into the domain. Skill: add-domain-event. Doc: 'docs/rules/HS012.md'.
+-```
+-
+-The first symbol is the offending type in your module, the second is the type of the other module it must stop using.
+-
+@@ -82,16 +61,0 @@
+-
+-Then run the check script: it must pass with no HS012.
+-
+-## Skill
+-
+-The message names the `add-domain-event` skill, in `.claude/skills/` and `.agents/skills/`: it generates a domain event, a record named as a past fact, raises it from the aggregate and adds the reaction slice that handles it, so that a module reacts to another without using its types. For an event that already exists, apply the fix above as its steps do, then run the check script.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS012. An exception requires an explicit maintainer decision:
+-
+-- Moving a slice's command, DTO or handler into the module namespace only to make it reachable from another module.
+-- Changing a namespace so it no longer matches its `Features/<Module>/<Slice>/` folder, or merging two modules into one to silence the rule.
+-- Reaching the other module indirectly: reflection, `dynamic`, `Type.GetType` or `Activator.CreateInstance`, resolving its handler from `IServiceProvider` as `object`, or calling its HTTP endpoint from inside the application.
+-- Sending another module's command through `IMediator` from a module that never names it, with a request built by reflection.
+-- Deleting, skipping or editing `ModuleTests` or any other test in `tests/RoomBooking.ArchitectureTests/`.
+--- c/docs/rules/HS013.md
++++ b/docs/rules/HS013.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported by the architecture tests (`tests/RoomBooking.ArchitectureTests/CommandTests.cs`), which fail `dotnet test` and the check scripts.
+@@ -10,24 +7,0 @@
+-
+-## How commands and validators are identified
+-
+-The test reads the compiled assembly:
+-
+-| Element | Identified by |
+-|---|---|
+-| Command | a concrete type that implements `ICommand<TResponse>`; an `IQuery<TResponse>` is never a command |
+-| Parameters | the public instance properties and fields of the command, such as the positional parameters of a record |
+-| Validator | a concrete type that implements `IValidator<TCommand>`, usually through `AbstractValidator<TCommand>`; its generic arguments and constraints must accept the command |
+-
+-A validator of `Command<int>` does not validate `Command<string>` or the open `Command<T>`. A generic validator covers an open command only when its constraints accept every construction allowed by that command: a validator restricted to `struct` cannot cover an unconstrained command.
+-
+-The `unmanaged` constraint is checked explicitly as well: it excludes structs containing references, including nested fields, and cannot cover a command constrained only to `struct`. An open parameter must itself declare `unmanaged`; compatible closed value types are checked through their instance fields.
+-
+-The test checks that the validator exists. Registering it is the module's job: an integration test that sends an invalid command, required by the tests of a command with parameters, proves it runs.
+-
+-## Diagnostic
+-
+-```text
+-HS013: command 'ArchiveBookingCommand' in slice 'Bookings/ArchiveBooking' has parameters (BookingId, Reason) but no validator. Every command with parameters has a validator that checks the shape of its input before its handler runs. Fix: declare an internal 'ArchiveBookingValidator : AbstractValidator<ArchiveBookingCommand>' next to the command, register it as 'IValidator<ArchiveBookingCommand>' in its module and test it in 'tests/RoomBooking.Tests/Features/Bookings/ArchiveBooking/'. Skill: add-slice. Doc: 'docs/rules/HS013.md'.
+-```
+-
+-The symbol is the command without validator, followed by the parameters its validator must check.
+@@ -52,16 +25,0 @@
+-
+-Then run the check script: it must pass with no HS013.
+-
+-## Skill
+-
+-The message names the `add-slice` skill, in `.claude/skills/` and `.agents/skills/`: it generates a slice and its tests with `dotnet new hardslice-command` or `hardslice-query`, registers the slice and fills it, which gives it the shape this rule expects. For a slice that already exists, apply the fix above as its steps do, then run the check script.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS013. An exception requires an explicit maintainer decision:
+-
+-- Turning the command into a query, or implementing `IRequest<T>` directly, to leave the rule's scope while it still changes state.
+-- Hiding the input from the rule: moving it into an `internal` or `private` member set by the endpoint, a static member, or a service the handler reads.
+-- An empty validator, or a validator that always succeeds, declared only to satisfy the rule.
+-- Validating in the endpoint or the handler instead of the validator.
+-- Deleting, skipping or editing `CommandTests`, `RequestTypes` or any other code in `tests/RoomBooking.ArchitectureTests/`.
+--- c/docs/rules/HS014.md
++++ b/docs/rules/HS014.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported by the architecture tests (`tests/RoomBooking.ArchitectureTests/CommandTests.cs`), which fail `dotnet test` and the check scripts.
+@@ -15,42 +12,0 @@
+-## How handlers and tests are identified
+-
+-| Element | Identified by |
+-|---|---|
+-| Command handler | a concrete type of the compiled assembly that implements `IRequestHandler<TCommand, TResponse>`, where `TCommand` implements `ICommand<TResponse>` |
+-| Domain event handler | a concrete type of the compiled assembly that implements `IDomainEventHandler<TEvent>` |
+-| After-commit handler | a concrete type of the compiled assembly that implements `IAfterCommitHandler<TEvent>` |
+-| Its slice | its namespace, `RoomBooking.Features.<Module>.<Slice>`, which follows its folder. A handler outside any slice needs tests directly in the folder of its namespace |
+-| A test | a method of a compiled C# file in that folder of a test project, marked `[Fact]`, `[Theory]` or a custom xUnit attribute named like them, such as `[RetryFact]`. Attribute aliases are resolved in their namespace, file and project scope. Commented-out, disabled and compilation-excluded code does not count |
+-
+-The rule checks that tests exist where an agent or a reviewer looks for them. It does not measure coverage: what the tests prove remains a review matter.
+-
+-The sources are parsed with each test project's compilation symbols, including framework symbols, project-specific `DefineConstants` and the current Debug/Release configuration. `Directory.Build.targets` supplies those symbols and the evaluated `Compile` files to the architecture project's assembly metadata at build time, without building the test assemblies. A test in an inactive `#if` branch or a file excluded with `Compile Remove` does not count. Files are read from disk at test time: deleted files cannot count through an old assembly.
+-
+-Aliases such as `using Test = Xunit.FactAttribute;` followed by `[Test]` count too. Global aliases come from the same project's compiled sources, including SDK-generated global usings; namespace and file aliases retain their C# scope and shadowing. Rebuild after changing project inputs or adding sources so the inventory reflects the current project.
+-
+-## Diagnostic
+-
+-```text
+-HS014: command handler 'ArchiveBookingHandler' in slice 'Bookings/ArchiveBooking' has no test in 'tests/RoomBooking.Tests/Features/Bookings/ArchiveBooking/' or 'tests/RoomBooking.IntegrationTests/Features/Bookings/ArchiveBooking/'. Every command handler has at least one test at the path of its slice. Fix: add an integration test that sends 'ArchiveBookingCommand', an invalid one included, in 'tests/RoomBooking.IntegrationTests/Features/Bookings/ArchiveBooking/', and the unit tests of its validator in 'tests/RoomBooking.Tests/Features/Bookings/ArchiveBooking/'. Skill: add-slice. Doc: 'docs/rules/HS014.md'.
+-```
+-
+-A domain event handler without tests is reported the same way:
+-
+-```text
+-HS014: domain event handler 'NotifyOnBookingConfirmedHandler' in slice 'Bookings/NotifyOnBookingConfirmed' has no test in 'tests/RoomBooking.Tests/Features/Bookings/NotifyOnBookingConfirmed/' or 'tests/RoomBooking.IntegrationTests/Features/Bookings/NotifyOnBookingConfirmed/'. Every domain event handler has at least one test at the path of its slice. Fix: add an integration test in 'tests/RoomBooking.IntegrationTests/Features/Bookings/NotifyOnBookingConfirmed/' that sends a command whose aggregate raises 'BookingConfirmed' and checks what the handler changed. Skill: add-slice. Doc: 'docs/rules/HS014.md'.
+-```
+-
+-An after-commit handler without tests too:
+-
+-```text
+-HS014: after-commit handler 'SendConfirmationHandler' in slice 'Bookings/SendConfirmation' has no test in 'tests/RoomBooking.Tests/Features/Bookings/SendConfirmation/' or 'tests/RoomBooking.IntegrationTests/Features/Bookings/SendConfirmation/'. Every after-commit handler has at least one test at the path of its slice. Fix: add an integration test in 'tests/RoomBooking.IntegrationTests/Features/Bookings/SendConfirmation/' that replaces the port of its effect with a fake, sends a command whose aggregate raises 'BookingConfirmed', publishes the outbox with app.PublishOutboxAsync() and checks the effect. Skill: add-slice. Doc: 'docs/rules/HS014.md'.
+-```
+-
+-A command without parameters has no validator (HS013) nor invalid request, and the fix says so:
+-
+-```text
+-HS014: command handler 'PurgeExpiredBookingsHandler' in slice 'Bookings/PurgeExpiredBookings' has no test in 'tests/RoomBooking.Tests/Features/Bookings/PurgeExpiredBookings/' or 'tests/RoomBooking.IntegrationTests/Features/Bookings/PurgeExpiredBookings/'. Every command handler has at least one test at the path of its slice. Fix: add an integration test that sends 'PurgeExpiredBookingsCommand' in 'tests/RoomBooking.IntegrationTests/Features/Bookings/PurgeExpiredBookings/' and asserts its success, and a failure of the domain when one can happen. A command without parameters has no validator nor invalid request. Skill: add-slice. Doc: 'docs/rules/HS014.md'.
+-```
+-
+-The symbol is the handler without tests, followed by the folders searched.
+-
+@@ -64,16 +19,0 @@
+-
+-Then run the check script: it must pass with no HS014.
+-
+-## Skill
+-
+-The message names the `add-slice` skill, in `.claude/skills/` and `.agents/skills/`: it generates a slice and its tests with `dotnet new hardslice-command` or `hardslice-query`, registers the slice and fills it, which gives it the shape this rule expects. For a slice that already exists, apply the fix above as its steps do, then run the check script.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS014. An exception requires an explicit maintainer decision:
+-
+-- An empty test, a test that asserts nothing, or a test of something else placed in the slice folder only to satisfy the rule.
+-- A skipped test (`Skip =`), or a test method kept in an inactive `#if` branch or in a comment.
+-- Turning the command into a query, or implementing `IRequest<T>` directly, while it still changes state.
+-- Dropping `IDomainEventHandler<TEvent>` or `IAfterCommitHandler<TEvent>` from a handler, or calling it some other way, so that the rule no longer recognizes it.
+-- Deleting, skipping or editing `CommandTests`, `TestSources` or any other code in `tests/RoomBooking.ArchitectureTests/`.
+--- c/docs/rules/HS015.md
++++ b/docs/rules/HS015.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in the `Recommended` and `All` analysis modes, on the endpoint. Not reported in test projects.
+@@ -39 +37 @@
+-- The limit of requests of the API is global, the counterpart of the `FallbackPolicy`: `AddRateLimitingOfTheApi`, in `Shared/Http/RateLimitingServiceCollectionExtensions.cs`, sets the `GlobalLimiter`, which `app.UseRateLimiter()` in `Program.cs` applies to every request under `RateLimiting:PathPrefix`, every request while it is empty, a fixed window answered with 429: one per signed-in user, `UserPermitLimit` requests, and one per remote address for the requests without a session, `PermitLimit` requests. A module, the next one generated included, is covered without a line on its group. Its settings come from the section `RateLimiting` of the configuration, in `src/RoomBooking/appsettings.json`. An application that serves its pages and their files beside its API sets `PathPrefix` to the prefix of `routes.prefix` in `hardslice.json`, such as `/api`: a page and its files no longer count, and the people behind one address no longer share one window once they are signed in. The limiter reads the user of the request once the authentication has run: `app.UseAuthentication()`, once the application has a scheme, goes before `app.UseRateLimiter()` in `Program.cs`, where a comment marks its place.
++- The limit of requests of the API is global, the counterpart of the `FallbackPolicy`: `AddRateLimitingOfTheApi`, in `Shared/Http/RateLimitingServiceCollectionExtensions.cs`, sets the `GlobalLimiter`, which `app.UseRateLimiter()` in `Program.cs` applies to every request under `RateLimiting:PathPrefix`, every request while it is empty, a fixed window answered with 429: one per signed-in user, `UserPermitLimit` requests, and one per remote address for the requests without a session, `PermitLimit` requests. A module, the next one generated included, is covered without a line on its group. Its settings come from the section `RateLimiting` of the configuration, in `src/RoomBooking/appsettings.json`. The limiter reads the user of the request once the authentication has run: `app.UseAuthentication()`, once the application has a scheme, goes before `app.UseRateLimiter()` in `Program.cs`, where a comment marks its place.
+@@ -45,16 +42,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS015: endpoint 'GET /{id:guid}' in slice 'Bookings/GetBooking' returns 'IResult'. A slice endpoint returns TypedResults, so its responses are part of its signature. Fix: build every response with TypedResults instead of Results, and declare them all as the return type of the endpoint, such as 'Task<Results<Ok<T>, NotFound>>'. Skill: add-slice. Doc: 'docs/rules/HS015.md'.
+-```
+-
+-The other diagnostics of HS015 follow the same shape:
+-
+-```text
+-HS015: endpoint 'POST /bookings' in slice 'Bookings/ConfirmBooking' is mapped on 'WebApplication', not on a group. ...
+-HS015: endpoint 'GET /bookings/{id:guid}' in 'BookingsModule' is mapped outside a slice. ...
+-HS015: endpoint 'POST /{id:guid}/archive' in slice 'Bookings/ArchiveBooking' is mapped by 'ArchiveBookingEndpoint.Map', which 'BookingsModule' never calls. ...
+-```
+-
+-The endpoint is named as in HS003: its HTTP method and its route as written at the mapping, with the prefixes of the groups mapped in the same method. Each fault of an endpoint is one diagnostic. The registration is checked at the end of the compilation: in the IDE, it is reported by full solution analysis only.
+@@ -111,22 +92,0 @@
+-5. Run the check script again.
+-
+-## Skill
+-
+-The message names the `add-slice` skill, in `.claude/skills/` and `.agents/skills/`: it generates a slice and its tests with `dotnet new hardslice-command` or `hardslice-query`, registers the slice and fills it, which gives it the shape this rule expects. For a slice that already exists, apply the fix above as its steps do, then run the check script.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS015. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS015`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, `dotnet_diagnostic.HS015.severity` in `.editorconfig` or `.globalconfig`, or a lower `HardSliceAnalysisMode`.
+-- Moving the endpoint out of `Features`, into `Program.cs` or another folder, only because HS015 checks slice endpoints only.
+-- Storing the endpoint delegate in a variable typed `Delegate` only to hide its return type from the rule.
+-- Writing a custom `IResult` type that does what `TypedResults` already does, or wrapping `Results.Ok` in a helper.
+-- Calling the `Map` method of a slice from a dead path of the module, such as an unreachable branch, only to count as registered.
+-
+-## What the rule does not detect
+-
+-- An endpoint whose delegate is stored in a variable or a field typed `Delegate`: its return type is unknown where it is mapped.
+-- Whether the module itself is mapped by `Program.cs`, or whether the call of the module runs.
+-- A custom result type that implements `IResult` is reported, even when it describes its responses: v0.2 accepts the types of `Microsoft.AspNetCore.Http.HttpResults` only.
+-- MVC controllers.
+--- c/docs/rules/HS016.md
++++ b/docs/rules/HS016.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error, set in `.editorconfig`. Reported at build time by `HardSlice.Analyzers`, and by the architecture tests (`tests/RoomBooking.ArchitectureTests/SliceTests.cs`), which fail `dotnet test` and the check scripts.
+@@ -10,10 +7,0 @@
+-
+-## How slices are identified
+-
+-The analyzer and the architecture tests read namespaces, which follow the `Features/<Module>/<Slice>/` folders:
+-
+-| Namespace | Belongs to |
+-|---|---|
+-| `RoomBooking.Features.Bookings.CancelBooking` and below | slice `Bookings/CancelBooking` |
+-| `RoomBooking.Features.Bookings` (types declared directly in it) | public contract of module `Bookings`, no slice |
+-| `RoomBooking.Domain.*`, `RoomBooking.Shared.*`, anything outside `Features` | no slice |
+@@ -29,27 +16,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS016: 'CancelBookingHandler' in slice 'Bookings/CancelBooking' uses 'ConfirmBookingHandler' from slice 'Bookings/ConfirmBooking'. Slices never reference each other. Fix: move the shared rule into a domain aggregate, raise a domain event, or use the public contract of module 'Bookings'. Skill: extract-to-domain. Doc: 'docs/rules/HS016.md'.
+-```
+-
+-The first symbol is the offending type in your slice, the second is the type it must stop using.
+-
+-## Architecture test
+-
+-The analyzer reads the source at build time. `SliceTests` checks the compiled assembly, independently of the analyzer, with the same rule and the same message prefixed `HS016:`. Catch-only references are included, also in constructors, async methods and lambdas. It also checks visibility:
+-
+-| Role | Identified by | Must be |
+-|---|---|---|
+-| Handler | implements `IRequestHandler<TRequest, TResponse>` | `internal` |
+-| Domain event handler | implements `IDomainEventHandler<TEvent>` | `internal` |
+-| Validator | implements `IValidator<T>` (FluentValidation) | `internal` |
+-| Endpoint | a slice type named `<Slice>Endpoint`, or declaring a method that takes an `IEndpointRouteBuilder` such as `RouteGroupBuilder` | `internal` |
+-
+-```text
+-HS016: handler 'CancelBookingHandler' in slice 'Bookings/CancelBooking' is accessible outside the assembly. Handlers, domain event handlers, validators and endpoints are internal: other code reaches a slice through IMediator and its public request. Fix: declare 'CancelBookingHandler' internal. Skill: extract-to-domain. Doc: 'docs/rules/HS016.md'.
+-```
+-
+-The request and its response DTO stay `public`: they are the slice's API.
+-
+-Nested `protected` and `protected internal` types are exposed too when their declaring types allow access from another assembly through inheritance. A type inside an `internal`, `private` or `private protected` container remains inaccessible from another assembly.
+@@ -102,20 +62,0 @@
+-
+-Then run the check script: it must pass with no HS016.
+-
+-## Skill
+-
+-The message names the `extract-to-domain` skill, in `.claude/skills/` and `.agents/skills/`: it moves the business rule that a slice holds, or that slices share, into the aggregate with its unit test, makes each slice call the method of the domain, then runs the check script.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS016. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision and an HS000 justification (`docs/rules/HS000.md`):
+-
+-- `#pragma warning disable HS016`, or `[SuppressMessage]` / `[SuppressMessage("HardSlice.Architecture", "HS016")]`.
+-- `dotnet_diagnostic.HS016.severity` in `.editorconfig` or `.globalconfig`, or any other lowered severity.
+-- `<NoWarn>`, `<WarningsNotAsErrors>`, `<RunAnalyzers>false</RunAnalyzers>` or `<RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>` in a project or `Directory.Build.props`.
+-- Removing, editing or downgrading the HardSlice analyzer, its package reference or its tests, or deleting, skipping or editing `SliceTests` or any other test in `tests/RoomBooking.ArchitectureTests/`.
+-- Making a handler, validator or endpoint public, or `InternalsVisibleTo` a production assembly, so that another component calls it directly.
+-- Moving a slice's handler, command or DTO into the module namespace or `Shared` only to make it reachable from another slice.
+-- Changing a namespace so it no longer matches its `Features/<Module>/<Slice>/` folder.
+-- Reaching the other slice indirectly: reflection, `dynamic`, `Type.GetType` or `Activator.CreateInstance`, resolving its handler from `IServiceProvider` as `object`, or calling its HTTP endpoint from inside the application.
+-- Copying the other slice's business rule into your slice: the rule then exists twice. Move it into the domain instead.
+--- c/docs/rules/HS017.md
++++ b/docs/rules/HS017.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported by the architecture tests (`tests/RoomBooking.ArchitectureTests/SharedTests.cs`), which fail `dotnet test` and the check scripts.
+@@ -10 +8 @@
+-- `Shared` contains only the folders listed in `hardslice.json`, by default `Messaging`, `Persistence`, `Behaviors`, `Http` and `Monitoring`. Subfolders of an allowed folder, such as `Persistence/Migrations`, are allowed.
++- Subfolders of an allowed folder, such as `Persistence/Migrations`, are allowed.
+@@ -22,20 +19,0 @@
+-## How Shared is identified
+-
+-| Checked | Where |
+-|---|---|
+-| Dependencies | Every type whose namespace is `RoomBooking.Shared` or below, in the compiled assembly, method bodies included. |
+-| Folders | The namespace of every type of `RoomBooking.Shared` (`RoomBooking.Shared.<Folder>`) and every C# file under `src/RoomBooking/Shared/` on disk. A file directly in `Shared/`, outside any folder, is reported too. |
+-
+-`hardslice.json`, at the solution root, gives the allowed folders:
+-
+-```json
+-{
+-  "style": "slices",
+-  "shared": {
+-    "allowedFolders": ["Messaging", "Persistence", "Behaviors", "Http", "Monitoring"]
+-  }
+-}
+-```
+-
+-A missing or invalid `hardslice.json` (unknown key, style other than `slices`, empty or malformed folder list) fails the architecture tests with a message that starts with `hardslice.json:`.
+-
+@@ -47,9 +24,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS017: 'ModuleRegistry' in 'Shared/Behaviors' uses 'BookingsModule' in module 'Bookings'. Shared is cross-cutting and never depends on Features. Fix: move the code that needs 'BookingsModule' into module 'Bookings', or declare in Shared an abstraction that the module implements and registers. Skill: fix-architecture-violation. Doc: 'docs/rules/HS017.md'.
+-HS017: 'TextHelpers' is in 'Shared/Helpers', a folder hardslice.json does not allow. Shared holds only cross-cutting code, in the folders allowed by hardslice.json: Messaging, Persistence, Behaviors, Http, Monitoring. Fix: move a use case into its slice and module-specific code into its module under 'Features'; keep in Shared only cross-cutting code, in an allowed folder. Skill: fix-architecture-violation. Doc: 'docs/rules/HS017.md'.
+-```
+-
+-The first symbol is the offending type or file in `Shared`, the second, when there is one, is the type of `Features` it must stop using.
+@@ -74,16 +42,0 @@
+-
+-Then run the check script: it must pass with no HS017.
+-
+-## Skill
+-
+-The message names the `fix-architecture-violation` skill, in `.claude/skills/` and `.agents/skills/`: it reads the diagnostic and this sheet, applies the first fix above that matches, runs the check script again, and stops to explain the conflict when only a workaround would make it pass.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS017. An exception requires an explicit maintainer decision:
+-
+-- Editing `hardslice.json` to allow a new folder or to change the style.
+-- Giving a type of `Shared` a namespace that does not match its folder, or a type of `Features` a namespace under `RoomBooking.Shared`.
+-- Reaching `Features` indirectly from `Shared`: reflection on a module type name, `dynamic`, `Type.GetType`, `Activator.CreateInstance`.
+-- Moving a module's code into the domain only because `Shared` cannot use it.
+-- Deleting, skipping or editing `SharedTests`, `HardSliceConfiguration` or any other code in `tests/RoomBooking.ArchitectureTests/`.
+--- c/docs/rules/HS018.md
++++ b/docs/rules/HS018.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported by the architecture tests (`tests/RoomBooking.ArchitectureTests/TestLayoutTests.cs`), which fail `dotnet test` and the check scripts.
+@@ -18,19 +15,0 @@
+-## How slices and test folders are identified
+-
+-| Element | Identified by |
+-|---|---|
+-| Slice | a folder `src/RoomBooking/Features/<Module>/<Slice>/` that holds C# files, and every namespace `RoomBooking.Features.<Module>.<Slice>` of the compiled assembly |
+-| Module | a folder `src/RoomBooking/Features/<Module>/` that holds C# files, and every namespace `RoomBooking.Features.<Module>` and below |
+-| Test folder | a folder `Features/<Module>/` or `Features/<Module>/<Slice>/` of `tests/RoomBooking.Tests/` or `tests/RoomBooking.IntegrationTests/` that holds C# files, subfolders included |
+-
+-HS014 also requires a test method in the folder of every command handler's slice.
+-
+-## Diagnostic
+-
+-```text
+-HS018: slice 'Bookings/ArchiveBooking' has no tests in 'tests/RoomBooking.Tests/Features/Bookings/ArchiveBooking/' or 'tests/RoomBooking.IntegrationTests/Features/Bookings/ArchiveBooking/'. Tests mirror the slices: the tests of 'src/RoomBooking/Features/<Module>/<Slice>/' are at the same path under 'tests/RoomBooking.Tests/' or 'tests/RoomBooking.IntegrationTests/'. Fix: add the tests of slice 'Bookings/ArchiveBooking' at that path: integration tests in 'tests/RoomBooking.IntegrationTests/Features/Bookings/ArchiveBooking/', unit tests in 'tests/RoomBooking.Tests/Features/Bookings/ArchiveBooking/'; move any existing test of the slice there. Skill: add-slice. Doc: 'docs/rules/HS018.md'.
+-HS018: test folder 'tests/RoomBooking.Tests/Features/Bookings/ConfirmBookng/' has no slice 'src/RoomBooking/Features/Bookings/ConfirmBookng/'. Tests mirror the slices: the tests of 'src/RoomBooking/Features/<Module>/<Slice>/' are at the same path under 'tests/RoomBooking.Tests/' or 'tests/RoomBooking.IntegrationTests/'. Fix: move these tests to the folder of the slice they test; when a slice or module is renamed or moved, its test folders follow. Skill: add-slice. Doc: 'docs/rules/HS018.md'.
+-```
+-
+-The symbol is the slice without tests, or the test folder without its slice or module.
+-
+@@ -42,15 +20,0 @@
+-
+-Then run the check script: it must pass with no HS018.
+-
+-## Skill
+-
+-The message names the `add-slice` skill, in `.claude/skills/` and `.agents/skills/`: it generates a slice and its tests with `dotnet new hardslice-command` or `hardslice-query`, registers the slice and fills it, which gives it the shape this rule expects. For a slice that already exists, apply the fix above as its steps do, then run the check script.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS018. An exception requires an explicit maintainer decision:
+-
+-- A placeholder file, an empty test or a test of something else in the slice folder only to satisfy the rule.
+-- Moving a slice's types out of `Features/<Module>/<Slice>/`, or giving them a namespace that does not match their folder, so that the slice disappears from the rule.
+-- Deleting tests that still describe existing behavior, instead of moving them to their slice.
+-- Deleting, skipping or editing `TestLayoutTests`, `TestSources` or any other code in `tests/RoomBooking.ArchitectureTests/`.
+--- c/docs/rules/HS019.md
++++ b/docs/rules/HS019.md
+@@ -2,2 +1,0 @@
+-
+-Severity: suggestion. Reported by `HardSlice.Analyzers` in the `All` analysis mode only, the mode of the template; `Minimum` and `Recommended` turn it off. It never blocks the build, even with `TreatWarningsAsErrors`: the IDE shows it, and the compiler log (`ErrorLog`) records it. Not reported in test projects.
+@@ -16 +14 @@
+-An abstract event, such as a base record `BookingEvent`, and an interface deriving from `IDomainEvent` name a family of events, not a fact: they are not checked. A type that is both an entity and a domain event is reported by HS901 only.
++An abstract event, such as a base record `BookingEvent`, and an interface deriving from `IDomainEvent` name a family of events, not a fact: they are not checked. A type that is both an entity and a domain event is forbidden by HS901 only.
+@@ -23,8 +20,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS019: domain event 'ConfirmBooking' is not named as a past fact. Domain events are named in the past tense. Fix: rename it after the fact that happened, with a past participle as its last word. Skill: add-domain-event. Doc: 'docs/rules/HS019.md'.
+-```
+-
+-The diagnostic is reported on the name of the type, with the severity `suggestion` (`info` in the compiler log). The fix names no event: the rule does not invent the name of yours. How to fix, below, shows the form.
+@@ -59,22 +48,0 @@
+-4. Run the check script again: the suggestion disappears from the IDE and from the compiler log.
+-
+-## Skill
+-
+-The message names the `add-domain-event` skill, in `.claude/skills/` and `.agents/skills/`: it generates a domain event, a record named as a past fact, raises it from the aggregate and adds the reaction slice that handles it, so that a module reacts to another without using its types. For an event that already exists, apply the fix above as its steps do, then run the check script.
+-
+-## Forbidden workarounds
+-
+-HS019 never blocks the build, but these mechanisms are not valid fixes for HS019 either. Do not use them to silence the suggestion. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS019`, `[SuppressMessage]`, `<NoWarn>`, `dotnet_diagnostic.HS019.severity` in `.editorconfig` or `.globalconfig`, or a lower `HardSliceAnalysisMode`.
+-- Appending a word that ends with `ed` without meaning, such as `ConfirmBookingRequested` for an event that records a confirmation, or a fake version suffix.
+-- Removing `IDomainEvent` from the event, making it abstract, or changing the contracts of `hardslice.json`.
+-
+-## What the rule does not detect
+-
+-- The meaning of the name: a last word that ends with `ed` without being a past participle passes, such as `RoomSeed`, `MediaEmbed` or `BookingNeed`, and so does a past participle that does not describe the fact.
+-- An irregular past participle missing from the list, such as `BookingForsaken`: it is reported although it is in the past tense.
+-- Abstract events, event interfaces, and types that carry a fact without implementing `IDomainEvent`.
+-- A type that is also an entity: HS901 reports it instead.
+-- Events when `hardslice.json` or its `domainEvent` contract is unusable: HS900 reports the configuration instead.
+-- Anything outside the `All` analysis mode, and test projects.
+--- c/docs/rules/HS020.md
++++ b/docs/rules/HS020.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, in the `Recommended` and `All` analysis modes. Not reported in test projects.
+@@ -9 +7 @@
+-A handler that runs inside the transaction of a command, or a query handler, never receives that port. HS020 reports a parameter of a constructor, the primary constructor included, of:
++A handler that runs inside the transaction of a command, or a query handler, never receives that port. HS020 forbids a parameter of a constructor, the primary constructor included, of:
+@@ -14,2 +11,0 @@
+-
+-whose type implements `IExternalEffect`, is or implements a type that `externalEffects` of `hardslice.json` lists, or is `System.Net.Mail.SmtpClient`, itself or held by a generic type or an array, such as `IEnumerable<IEmailSender>`, `Lazy<IEmailSender>` or `IEmailSender[]`. The handlers are recognized by the contracts `requestHandler` and `domainEventHandler` of `hardslice.json`, and the ports by its contract `externalEffect`. A `hardslice.json` without `externalEffect`, written before the outbox, leaves `SmtpClient` alone to the rule.
+@@ -23 +19 @@
+-The rule then treats that type, and each type that implements it, as the port of an external effect. HS900 reports an entry that is not `<metadata name>, <assembly>`, of an assembly that the project of the slices does not reference, or that its assembly does not declare.
++The rule then treats that type, and each type that implements it, as the port of an external effect.
+@@ -30,8 +25,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS020: command handler 'InviteMemberHandler' of 'InviteMemberCommand' receives 'IEmailSender', the port of an external effect, in its constructor. An external effect produced inside the transaction of a command happens even when the command rolls back, and a query never produces one: only an after-commit handler, called once the command has committed, receives the port of an external effect. Fix: remove 'sender' from 'InviteMemberHandler', have the aggregate raise a domain event that records the fact, and produce the effect in an after-commit handler of that event that receives 'IEmailSender', generated by 'dotnet new hardslice-event --reaction <Module>/<Slice> --after-commit'. Skill: add-domain-event. Doc: 'docs/rules/HS020.md'.
+-```
+-
+-The diagnostic is reported on the parameter. A query handler and a domain event handler are named as such, and a type that holds the port names it: `receives 'IEnumerable<IEmailSender>', which holds 'IEmailSender', the port of an external effect`. For `SmtpClient`, the fix asks for a port of the module whose adapter uses it.
+@@ -85 +72,0 @@
+-1. Remove the port from the handler the diagnostic names, with the call that produces the effect.
+@@ -90,21 +76,0 @@
+-6. Run the check script again.
+-
+-## Skill
+-
+-The message names the `add-domain-event` skill, in `.claude/skills/` and `.agents/skills/`: its section on the effect after the commit generates the event and the effect slice with `dotnet new hardslice-event --after-commit`, declares the port in the contract of the module, passes the key of the message, records the result in an aggregate of the module, and tests the effect with `PublishOutboxAsync`.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS020. Do not use them to make the build pass. An exceptional suppression requires an explicit maintainer decision:
+-
+-- `#pragma warning disable HS020`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, `dotnet_diagnostic.HS020.severity` in `.editorconfig` or `.globalconfig`, or a lower `HardSliceAnalysisMode`.
+-- Dropping `IExternalEffect` from a port, or calling the external service without a port, such as an `HttpClient` that posts, so that the rule no longer sees it.
+-- Resolving the port from `IServiceProvider`, `IServiceScopeFactory` or a static field inside the handler, or receiving it through a method parameter, a property or a service that wraps it.
+-- Moving the effect into an endpoint, a validator, a pipeline behavior or a hosted service that the command triggers.
+-- Changing the contracts of `hardslice.json`, or removing a type from its `externalEffects`.
+-
+-## What the rule does not detect
+-
+-- An effect that goes through no port marked `IExternalEffect`: a `POST` by an `HttpClient` or an `IHttpClientFactory`, a message published to a broker, a file written to a shared folder. An `HttpClient` is never reported, since a command may read from outside, such as a download.
+-- A port reached other than by a parameter of a constructor of the handler: resolved from a service provider, received by a service that the handler receives, or held by a static member.
+-- Whether the after-commit handler passes `delivery.Key` to the external service, or records its result: a review matter, which the generated test helps.
+--- c/docs/rules/HS901.md
++++ b/docs/rules/HS901.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, on the declaration of the type, in the project that declares it. Not reported in test projects.
+@@ -15,4 +12,0 @@
+-Categories come from the contracts of `hardslice.json` only, implemented directly or through a base class or a derived interface (HS900).
+-
+-Commands and queries are checked where the messaging of the template is assumed, while HS004, HS005 or HS006 is on: there, HS900 reports `command` or `query` when they are unusable. The `Minimum` analysis mode turns these rules off, for a solution with its own messaging: HS901 then checks commands and queries only when `hardslice.json` declares usable `command` and `query` contracts, and never requires them.
+-
+@@ -22,6 +15,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS901: 'BookingSnapshot' is both an entity and a domain event: it implements 'IAggregateRoot' and 'IDomainEvent'. A type is either an entity, which has an identity and changes through its methods, or a domain event, an immutable fact an entity records. Fix: keep 'BookingSnapshot' as the entity and declare the event as a separate record that it records. Skill: fix-architecture-violation. Doc: 'docs/rules/HS901.md'.
+-```
+@@ -58,20 +45,0 @@
+-
+-Then run the check script again.
+-
+-## Skill
+-
+-The message names the `fix-architecture-violation` skill, in `.claude/skills/` and `.agents/skills/`: it reads the diagnostic and this sheet, applies the first fix above that matches, runs the check script again, and stops to explain the conflict when only a workaround would make it pass.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS901. Do not use them to make the build pass:
+-
+-- `#pragma warning disable HS901`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, or `dotnet_diagnostic.HS901.severity` in `.editorconfig` or `.globalconfig`.
+-- Implementing `IRequest<T>` directly, or a homonymous interface of another namespace, instead of `ICommand<T>` or `IQuery<T>`, so that one of the two roles disappears from the classification.
+-- Removing `IEntity` from a type that has an identity only to declare it as an event or a request.
+-- Editing `hardslice.json` so that a contract designates another type.
+-
+-## What the rule does not detect
+-
+-- A type whose role differs from its contract, such as an entity that implements no contract: classification relies on contracts only, never on names or an `Id` property. HS902 covers the entities EF Core maps.
+-- A request handler that is also a command or a query: handlers are classified by `IRequestHandler<,>`, which no rule combines with another category yet.
+--- c/docs/rules/HS902.md
++++ b/docs/rules/HS902.md
+@@ -2,2 +1,0 @@
+-
+-Severity: error. Reported at build time by `HardSlice.Analyzers`, on the mapping, in the project that contains it. Not reported in test projects.
+@@ -9 +7 @@
+-| Mapping | Reported on |
++| Mapping | Concerned |
+@@ -15,2 +12,0 @@
+-Only types declared in the assembly of the `entity` contract of `hardslice.json` are concerned: an EF Core type of the web project, such as an outbox message, is not a domain entity.
+-
+@@ -20,6 +15,0 @@
+-
+-## Diagnostic
+-
+-```text
+-HS902: 'Room' is mapped as an EF Core entity by 'RoomConfiguration' but implements neither 'IEntity' nor 'IAggregateRoot'. HardSlice classifies domain types only through these contracts. Fix: implement IAggregateRoot if 'Room' is the root of its aggregate, IEntity otherwise, or, if 'Room' is a value object, remove 'RoomConfiguration' or map it with ComplexProperty in its entity. Skill: add-aggregate. Doc: 'docs/rules/HS902.md'.
+-```
+@@ -57,22 +46,0 @@
+-3. Run the check script again.
+-
+-## Skill
+-
+-The message names the `add-aggregate` skill, in `.claude/skills/` and `.agents/skills/`: it generates an aggregate with its identifier, its mapping and its unit tests, and keeps another aggregate by its identifier only. For an aggregate that already exists, apply the fix above as its steps do, then run the check script. The skill does not apply to a value object: follow step 2 of the fix instead.
+-
+-## Forbidden workarounds
+-
+-These mechanisms are not valid fixes for HS902. Do not use them to make the build pass:
+-
+-- `#pragma warning disable HS902`, `[SuppressMessage]`, `<NoWarn>`, `<WarningsNotAsErrors>`, or `dotnet_diagnostic.HS902.severity` in `.editorconfig` or `.globalconfig`.
+-- Mapping the type in a way HS902 does not recognize (`Entity(typeof(Room))`, by name, or by convention through a navigation) only to escape the rule.
+-- Mapping an entity with an identity as an owned type only to escape the rule.
+-- Implementing a homonymous `IEntity` of another namespace or project: only the contract `hardslice.json` names counts.
+-- Moving the domain type out of `RoomBooking.Domain`, or editing `hardslice.json`.
+-
+-## What the rule does not detect
+-
+-- An entity mapped by convention (discovered through a navigation), by `Entity(typeof(T))` or by its name.
+-- An owned type (`OwnsOne`, `OwnsMany`) or a complex type (`ComplexProperty`). The mapping does not say whether an owned type is a value object or a child entity, so HS902 does not require a contract from it: only `IEntity` and `IAggregateRoot` decide. A child entity mapped with `OwnsMany` that does not implement `IEntity` therefore escapes HS005 to HS008 without any diagnostic; implement `IEntity` on every child entity.
+-- An entity that is not persisted and implements no contract.
+-- A mapping in a project that does not use the HardSlice analyzers.
+--- c/src/RoomBooking.Domain/IEntity.cs
++++ b/src/RoomBooking.Domain/IEntity.cs
+@@ -4 +3,0 @@
+-// HardSlice recognizes entities by this contract only, as hardslice.json declares it, never by their name or an Id property.
+--- c/src/RoomBooking/Shared/Http/RateLimitingServiceCollectionExtensions.cs
++++ b/src/RoomBooking/Shared/Http/RateLimitingServiceCollectionExtensions.cs
+@@ -17 +17 @@
+-    // The path under which the requests are counted, such as /api, the prefix of routes.prefix in hardslice.json, for an application
++    // The path under which the requests are counted, such as /api, for an application
+--- c/src/RoomBooking/Shared/Messaging/Requests.cs
++++ b/src/RoomBooking/Shared/Messaging/Requests.cs
+@@ -4 +4 @@
+-// Never implement IRequest directly: the pipeline behaviors and the architecture tests tell them apart.
++// Never implement IRequest directly: the pipeline behaviors tell them apart.

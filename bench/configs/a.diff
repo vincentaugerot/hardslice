@@ -1,0 +1,1129 @@
+--- c/.config/dotnet-tools.json
++++ a/.config/dotnet-tools.json
+@@ -11,7 +10,0 @@
+-    },
+-    "hardslice.tool": {
+-      "version": "0.3.0-preview.7",
+-      "commands": [
+-        "dotnet-hardslice"
+-      ],
+-      "rollForward": false
+--- c/.dockerignore
++++ a/.dockerignore
+@@ -8,6 +7,0 @@
+-.hardslice/
+-.claude/
+-.agents/
+-.codex/
+-.github/
+-.githooks/
+@@ -18 +11,0 @@
+-scripts/
+--- c/.gitignore
++++ a/.gitignore
+@@ -8,3 +7,0 @@
+-
+-# The personal settings that Claude Code writes in each clone, such as the commands it may run.
+-.claude/settings.local.json
+--- c/Directory.Build.props
++++ a/Directory.Build.props
+@@ -9 +9 @@
+-         published after this template would otherwise break the restore of every solution it generates. Not a HardSlice rule. -->
++         published after this template would otherwise break the restore of every solution it generates. -->
+@@ -11,2 +10,0 @@
+-    <!-- Every HardSlice rule is on. Lowering the mode is a bypass: see AGENTS.md. -->
+-    <HardSliceAnalysisMode>All</HardSliceAnalysisMode>
+--- c/Directory.Packages.props
++++ a/Directory.Packages.props
+@@ -7,3 +7 @@
+-  <!-- The packages of the application: add a dependency here, with its version, and reference it from the project that uses it.
+-       The import brings HardSlice.Analyzers, from a protected file: keep it. -->
+-  <Import Project="$(MSBuildThisFileDirectory)Directory.HardSlice.props" />
++  <!-- The packages of the application: add a dependency here, with its version, and reference it from the project that uses it. -->
+@@ -32 +30 @@
+-    <!-- MIT. FakeTimeProvider, the clock that tests set and advance (docs/rules/HS010.md). -->
++    <!-- MIT. FakeTimeProvider, the clock that tests set and advance. -->
+@@ -34,4 +31,0 @@
+-    <!-- Apache-2.0. Loads the compiled assemblies and their dependency graph for the architecture tests. -->
+-    <PackageVersion Include="TngTech.ArchUnitNET" Version="0.13.4" />
+-    <!-- MIT. Parses the test sources for HS014 and HS018, without building the test projects. -->
+-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+--- c/Dockerfile
++++ a/Dockerfile
+@@ -6,2 +6,2 @@
+-# The SDK builds the solution in Release, with the analyzers of HardSlice on, as the check builds it: a violation fails the image too.
+-# It reads global.json, nuget.config when the solution has one, the Directory.* files, hardslice.json and .editorconfig at the root,
++# The SDK builds the solution in Release.
++# It reads global.json, nuget.config when the solution has one, and the Directory.* files at the root,
+--- c/RoomBooking.slnx
++++ a/RoomBooking.slnx
+@@ -9 +8,0 @@
+-    <Project Path="tests/RoomBooking.ArchitectureTests/RoomBooking.ArchitectureTests.csproj" />
+--- c/docs/deploying.md
++++ a/docs/deploying.md
+@@ -13 +13 @@
+-- The build stage publishes `src/RoomBooking` in Release with the SDK of .NET 10, from the files at the root that its build reads: `global.json`, `nuget.config` when the solution has one, `Directory.Build.props`, `Directory.Build.targets`, `Directory.HardSlice.props`, `Directory.Packages.props`, `hardslice.json` and `.editorconfig`. The analyzers of HardSlice run as in the check: a violation fails the image too. From the same build, the `dotnet-ef` of `.config/dotnet-tools.json` writes `/app/migrate`, the bundle of the migrations: see [The migrations of production](#the-migrations-of-production).
++- The build stage publishes `src/RoomBooking` in Release with the SDK of .NET 10, from the files at the root that its build reads: `global.json`, `nuget.config` when the solution has one, `Directory.Build.props`, `Directory.Packages.props`. From the same build, the `dotnet-ef` of `.config/dotnet-tools.json` writes `/app/migrate`, the bundle of the migrations: see [The migrations of production](#the-migrations-of-production).
+@@ -23 +23 @@
+-| `ForwardedHeaders__KnownProxies__0` or `ForwardedHeaders__KnownNetworks__0` | The proxy in front of the API, or the network of the platform in CIDR, from which the API reads the address of the client in `X-Forwarded-For`. Without one, every client without a session shares the window of the proxy in the limit of requests (`docs/rules/HS015.md`). |
++| `ForwardedHeaders__KnownProxies__0` or `ForwardedHeaders__KnownNetworks__0` | The proxy in front of the API, or the network of the platform in CIDR, from which the API reads the address of the client in `X-Forwarded-For`. Without one, every client without a session shares the window of the proxy in the limit of requests. |
+@@ -58 +58 @@
+-A host that deploys each push of `main`, such as Railway, deploys only a commit whose check passed once it waits for the CI of the commit, `.github/workflows/hardslice.yml`: on Railway, the option `Wait for CI` of the service. Check that gate when the host is set up, and after a change of its settings, without a commit that fails on `main`:
++A host that deploys each push of `main`, such as Railway, deploys only a commit whose CI passed once it waits for the CI of the commit: on Railway, the option `Wait for CI` of the service. Check that gate when the host is set up, and after a change of its settings, without a commit that fails on `main`:
+@@ -60,5 +60,3 @@
+-1. Give the host an environment of its own for the check, with the settings of production, the wait for the CI included, its own database and its own variables, that deploys a branch of its own, such as `deploy-gate-check`: on Railway, an environment of the project whose service deploys that branch.
+-2. Push to that branch a commit that fails a test, such as an assertion inverted in a unit test, and open a draft pull request of the branch, never merged, so that the CI runs on its commits. The check fails, and the host must not deploy the commit: its deployment waits or is skipped, and the version that runs in that environment keeps running.
+-3. Push a commit that reverts it: the check passes, and the host deploys it. Then close the pull request, and remove the branch and the environment.
+-
+-The commit that fails is written and pushed by a human, never by an agent, which never commits while the check fails: `AGENTS.md` forbids it, and the pre-commit hook refuses it until it is skipped by hand for that branch alone.
++1. Give the host an environment of its own for the CI, with the settings of production, the wait for the CI included, its own database and its own variables, that deploys a branch of its own, such as `deploy-gate-check`: on Railway, an environment of the project whose service deploys that branch.
++2. Push to that branch a commit that fails a test, such as an assertion inverted in a unit test, and open a draft pull request of the branch, never merged, so that the CI runs on its commits. The CI fails, and the host must not deploy the commit: its deployment waits or is skipped, and the version that runs in that environment keeps running.
++3. Push a commit that reverts it: the CI passes, and the host deploys it. Then close the pull request, and remove the branch and the environment.
+@@ -123 +121 @@
+-Each build then starts the application, `Program.cs` up to `app.Run()` with a server that listens to nothing, to write `openapi/RoomBooking.json`. Two protections of the template keep that start out of the way:
++Each build then starts the application, `Program.cs` up to `app.Run()` with a server that listens to nothing, to write `openapi/RoomBooking.json`. One protection keeps that start out of the way:
+@@ -125 +122,0 @@
+-- The build after each edit, `dotnet hardslice check --build`, which the hooks of the agents run, passes the MSBuild property `HardSliceCheck=build`, under which `Directory.Build.targets` turns `OpenApiGenerateDocumentsOnBuild` off: the agent reads the errors of its edit without waiting for the start of the application. The check without argument, the CI and the image write the document. A target of the application that generates a client from the document takes `Condition="'$(HardSliceCheck)' != 'build'"` the same way.
+--- c/src/RoomBooking.Domain/Bookings/Booking.cs
++++ a/src/RoomBooking.Domain/Bookings/Booking.cs
+@@ -35,2 +34,0 @@
+-    // A room cannot hold two confirmed bookings whose periods overlap. existingBookings must include every
+-    // confirmed booking of the room that may overlap the period; the database enforces the same rule under concurrency.
+--- c/src/RoomBooking.Domain/Bookings/BookingPeriod.cs
++++ a/src/RoomBooking.Domain/Bookings/BookingPeriod.cs
+@@ -7,2 +6,0 @@
+-        // Bookings use UTC instants at microsecond precision, including before persistence.
+-        // Validate the stored bounds: truncation must never turn a valid period into an empty one.
+--- c/src/RoomBooking.Domain/ConflictException.cs
++++ a/src/RoomBooking.Domain/ConflictException.cs
+@@ -3 +2,0 @@
+-// A rule broken by the current state of the system rather than by the request alone: the same request may succeed later.
+--- c/src/RoomBooking.Domain/DomainEventNameAttribute.cs
++++ a/src/RoomBooking.Domain/DomainEventNameAttribute.cs
+@@ -3,5 +2,0 @@
+-// The stable name of a domain event, such as "members.member-invited": the outbox stores it with each message written for an
+-// after-commit handler of the event, never the name of its .NET type, so renaming the type or moving it loses no pending message.
+-// Every event that has an after-commit handler declares one, or the application refuses to start. A name never changes once a
+-// message is written under it, and is never reused for another meaning: an event whose meaning or properties change takes a new
+-// name, as docs/deploying.md says.
+--- c/src/RoomBooking.Domain/FieldException.cs
++++ a/src/RoomBooking.Domain/FieldException.cs
+@@ -3,4 +2,0 @@
+-// A rule broken by the value of one field of the request, which only the handler or the aggregate can check, such as a current
+-// password that the stored hash refuses: answered with 400 and the same problem as a failure of the validator, the error under the
+-// field as the client writes it. <field> is the property of the request, nameof(command.CurrentPassword), or its path, such as
+-// Guests[1].Name. A rule that the request alone breaks stays in the validator.
+--- c/src/RoomBooking.Domain/IAggregateRoot.cs
++++ a/src/RoomBooking.Domain/IAggregateRoot.cs
+@@ -3,2 +2,0 @@
+-// The entity through which its aggregate is loaded, changed and saved as a whole. Other aggregates refer to it by its id.
+-// It records the domain events it raises in a private list; the command pipeline takes them to publish them before it commits.
+--- c/src/RoomBooking.Domain/IDomainEvent.cs
++++ a/src/RoomBooking.Domain/IDomainEvent.cs
+@@ -3 +2,0 @@
+-// Something that happened in the domain, named in the past tense and recorded by the aggregate that raised it.
+--- c/src/RoomBooking.Domain/IEntity.cs
++++ a/src/RoomBooking.Domain/IEntity.cs
+@@ -3,2 +2,0 @@
+-// Something with an identity whose state changes only through its own methods: an aggregate root or a child entity.
+-// HardSlice recognizes entities by this contract only, as hardslice.json declares it, never by their name or an Id property.
+--- c/src/RoomBooking.Domain/RoomBooking.Domain.csproj
++++ a/src/RoomBooking.Domain/RoomBooking.Domain.csproj
+@@ -3,2 +2,0 @@
+-  <!-- The domain depends on nothing: no ASP.NET Core, EF Core, DI or HardSlice at runtime. -->
+-
+--- c/src/RoomBooking/Features/Bookings/BookingConfiguration.cs
++++ a/src/RoomBooking/Features/Bookings/BookingConfiguration.cs
+@@ -7 +6,0 @@
+-// Module-level mapping, outside any slice: the domain stays free of EF Core attributes and references.
+@@ -32,3 +30,0 @@
+-        // Optimistic concurrency: PostgreSQL changes the xmin system column of a row at each update, and EF Core updates a booking
+-        // only while its xmin is the one it loaded. A command that changes a booking another request changed since it loaded it
+-        // saves nothing: TransactionBehavior answers it with 409. A shadow property, so that the domain knows nothing of it.
+--- c/src/RoomBooking/Features/Bookings/BookingsModule.cs
++++ a/src/RoomBooking/Features/Bookings/BookingsModule.cs
+@@ -11 +10,0 @@
+-    // The route of the group that maps the endpoints of the module: the integration tests of its slices call theirs under it.
+@@ -14 +12,0 @@
+-    // Handlers are registered by their contract only: endpoints reach them through IMediator, never directly.
+--- c/src/RoomBooking/Features/Bookings/CancelBooking/CancelBooking.cs
++++ a/src/RoomBooking/Features/Bookings/CancelBooking/CancelBooking.cs
+@@ -17 +16,0 @@
+-// Changes the aggregate only: TransactionBehavior saves and commits it.
+--- c/src/RoomBooking/Features/Bookings/ConfirmBooking/ConfirmBooking.cs
++++ a/src/RoomBooking/Features/Bookings/ConfirmBooking/ConfirmBooking.cs
+@@ -10 +9,0 @@
+-// The request of a slice speaks in values: identifiers are Guid, converted to the typed identifiers of the domain by the handler.
+@@ -13 +11,0 @@
+-// Checks the shape of the input only: business rules, such as a period that ends after its start, stay in the domain.
+@@ -43,2 +40,0 @@
+-            // Saved early, inside the command transaction, only to translate the database's rejection.
+-            // TransactionBehavior commits; handlers that translate no database error never save.
+@@ -69 +64,0 @@
+-            // ConfirmBookingValidator answers 400 before the handler, through the pipeline: the OpenAPI document declares it.
+--- c/src/RoomBooking/Features/Bookings/GetBooking/GetBooking.cs
++++ a/src/RoomBooking/Features/Bookings/GetBooking/GetBooking.cs
+@@ -13 +12,0 @@
+-// Reads a projection without tracking: a query never loads the aggregate, never saves, and runs outside any transaction.
+--- c/src/RoomBooking/Program.cs
++++ a/src/RoomBooking/Program.cs
+@@ -15 +14,0 @@
+-// The clock handlers inject instead of reading DateTime.UtcNow (HS010); the host does not register it.
+@@ -20,2 +18,0 @@
+-// The limit of requests of the API, per signed-in user or per address, and the forwarded headers of the proxies that the configuration
+-// names, from which the limit reads the address of the client behind a proxy (Shared/Http, docs/rules/HS015.md).
+@@ -32 +28,0 @@
+-// The outbox: the external effects of the commands, published to their after-commit handlers once the commands have committed.
+--- c/src/RoomBooking/Shared/Behaviors/BehaviorsServiceCollectionExtensions.cs
++++ a/src/RoomBooking/Shared/Behaviors/BehaviorsServiceCollectionExtensions.cs
+@@ -8,3 +7,0 @@
+-    // The pipeline every request goes through, outermost first, whatever the order of the lines of Program.cs: the logs see every
+-    // outcome, validation rejects an invalid request before any transaction opens, and the transaction wraps the handler and the
+-    // publication of its domain events.
+@@ -18,6 +14,0 @@
+-    // A pipeline behavior that a module brings, such as a journal of the commands that reads a service of the module, placed at
+-    // its stage among the behaviors above, whatever the order in which the module and AddPipelineBehaviors are registered:
+-    // services.AddPipelineBehavior(typeof(ActivityLogBehavior<,>), PipelineStage.InTransaction). <behavior> is a generic type
+-    // definition that implements IPipelineBehavior<TRequest, TResponse>, which runs for every request that satisfies its constraints,
+-    // such as where TCommand : ICommand<TResponse> for the commands alone, or a type that implements it for one request.
+-    // Behaviors of the same stage run in the order of their registrations.
+@@ -61,2 +51,0 @@
+-// The stage of the pipeline at which a behavior that a module brings runs, among the logs, the validation and the transaction of
+-// Shared/Behaviors.
+@@ -71,3 +59,0 @@
+-    // Inside the transaction of a command, around its handler: what it writes through AppDbContext commits with the command, and an
+-    // exception that the command throws, after its handler included, rolls it back. A behavior constrained to the commands, as
+-    // TransactionBehavior is by where TCommand : ICommand<TResponse>: a query has no transaction, and would reach it around its handler.
+--- c/src/RoomBooking/Shared/Behaviors/DomainEventPublisher.cs
++++ a/src/RoomBooking/Shared/Behaviors/DomainEventPublisher.cs
+@@ -9,11 +8,0 @@
+-// Publishes the domain events of every aggregate AppDbContext tracks to their IDomainEventHandler<TEvent>, inside the
+-// command transaction and before its commit: TransactionBehavior calls it once the command handler has returned, after the save
+-// of a handler that saved early, then saves what the handlers changed and commits.
+-// Each aggregate's events go in the order it raised them, aggregates in the order the context started tracking them, and
+-// each event to every handler in registration order. A save before the commit, such as one that a handler makes early, stops
+-// tracking the aggregates it deletes: their events, such as the one of their deletion, are taken just before it and published with
+-// the others, in the same order. Events raised by a handler are published in turn, round after round,
+-// up to MaxDepth rounds: beyond that, the handlers raise events in a loop and the command fails.
+-// For each event of each round, and each IAfterCommitHandler<TEvent> of its exact type, it also adds a message to the outbox, under
+-// the stable name of the event, which the same save writes and a rollback removes with the command: OutboxPublisher publishes it
+-// once the transaction has committed. An event without an after-commit handler writes nothing.
+@@ -80 +68,0 @@
+-    // The events of a failed command are never published: emptied with the rest of its changes, its outbox messages included.
+@@ -121 +108,0 @@
+-    // Before each save: an aggregate that it deletes is no longer tracked once saved, and its events would be lost.
+--- c/src/RoomBooking/Shared/Behaviors/LoggingBehavior.cs
++++ a/src/RoomBooking/Shared/Behaviors/LoggingBehavior.cs
+@@ -6 +5,0 @@
+-// Logs the request name, its duration and its outcome, never its content: requests may carry personal data.
+--- c/src/RoomBooking/Shared/Behaviors/TransactionBehavior.cs
++++ a/src/RoomBooking/Shared/Behaviors/TransactionBehavior.cs
+@@ -9,4 +8,0 @@
+-// One transaction per command: the handler changes aggregates, the handlers of the domain events they raised react, and the
+-// outbox receives the messages of their after-commit handlers, then this behavior saves and commits everything, and wakes the
+-// publication of the outbox up. Any exception, from a handler or from saving, rolls the whole command back, its outbox messages
+-// included. Queries never go through it, and publish no event.
+@@ -31,2 +26,0 @@
+-            // Rollback does not undo tracked mutations, even after an early save.
+-            // Later commands in this scope must reload the database state.
+@@ -37 +30,0 @@
+-                // An aggregate with a concurrency token, such as xmin, was changed by another request since this one loaded it.
+@@ -44,3 +36,0 @@
+-                // A unique index refused a row, most often written by a concurrent request since this one read, such as two
+-                // commands that create the same aggregate. The message never repeats the values of the key, which PostgreSQL puts
+-                // in its own. A handler that catches the violation to throw an exception of its domain keeps that exception.
+@@ -55 +44,0 @@
+-    // Raised by SaveChangesAsync inside a DbUpdateException, or as is by SQL that a handler runs itself.
+--- c/src/RoomBooking/Shared/Behaviors/ValidationBehavior.cs
++++ a/src/RoomBooking/Shared/Behaviors/ValidationBehavior.cs
+@@ -7,2 +6,0 @@
+-// Runs every validator of the request before its handler. Any failure throws a ValidationException,
+-// answered with 400 by ValidationExceptionHandler: the handler is never reached.
+--- c/src/RoomBooking/Shared/Http/ApiDocumentEnvironment.cs
++++ a/src/RoomBooking/Shared/Http/ApiDocumentEnvironment.cs
+@@ -7,8 +6,0 @@
+-// The environment ApiDocument, in which the application runs when the build starts it to write its OpenAPI document to a file, as
+-// Microsoft.Extensions.ApiDescription.Server does once the application adds it (docs/deploying.md): its process, GetDocument.Insider,
+-// runs Program.cs up to app.Run() with a server that listens to nothing, without the environment, the configuration or the secrets of a
+-// deployment. The document needs the endpoints alone. So, in this environment, the application validates no option at start and starts
+-// no hosted service but the one that maps the endpoints: the outbox, the recurring commands, the health checks, Data Protection and the
+-// singletons built at start never reach for a database or a secret that the build does not have, and no error reaches the build.
+-// A service that a module registers, which the document does not need and which reads a secret or the network as soon as it is built,
+-// checks builder.Environment.IsApiDocument() in its registration. The application never runs in this environment otherwise.
+@@ -23,2 +14,0 @@
+-    // The hosted service of ASP.NET Core that builds the pipeline of the application, and with it the endpoints that the document
+-    // describes. GetDocument.Insider gives it a server that listens to nothing.
+@@ -38,2 +27,0 @@
+-    // In the environment ApiDocument alone, the container of the application is built without the validation at start and the hosted
+-    // services, whatever the order of the lines of Program.cs: those that a module registers after this call are left out too.
+--- c/src/RoomBooking/Shared/Http/ApiDocumentServiceCollectionExtensions.cs
++++ a/src/RoomBooking/Shared/Http/ApiDocumentServiceCollectionExtensions.cs
+@@ -9,4 +8,0 @@
+-// The OpenAPI document of the API, served at /openapi/v1.json in every environment, from which a client generates its types: every
+-// endpoint of the modules with its parameters, the responses that its TypedResults declare, and its 400 when the request has a
+-// validator (ProducesValidationProblem() on the endpoint). The responses of the middleware, such as the 429 of the rate limiter, and
+-// the health check stay out of it. Four transformers make it say what the API reads and writes, each tested.
+@@ -34,2 +29,0 @@
+-    // Limited as every request of the API, and refused by a FallbackPolicy as any endpoint that does not allow anonymous
+-    // callers: an API that hides its description outside Development maps it in an if (app.Environment.IsDevelopment()) of Program.cs.
+@@ -39,2 +32,0 @@
+-    // [AsParameters] names each parameter of the query string after the property of its request, such as Year, while the URL of a
+-    // client and the 400 of the validation write it in camelCase, such as year: the binding reads either, the document writes year.
+@@ -73,2 +64,0 @@
+-    // A property that a response leaves out when it is null, by [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)], such as
+-    // an optional field added to a published response, is optional in the document, never required.
+--- c/src/RoomBooking/Shared/Http/ApiHealthCheckServiceCollectionExtensions.cs
++++ a/src/RoomBooking/Shared/Http/ApiHealthCheckServiceCollectionExtensions.cs
+@@ -6,8 +5,0 @@
+-// The health check of the API, GET /health, which the host of the image calls before it routes traffic to a new deployment
+-// (docs/deploying.md): 200 and "Healthy" once the application has started. It never reads the database, so a database out of reach
+-// leaves the API up and the host never restarts it for that. A check of a dependency that the API cannot serve without is added to
+-// AddHealthChecks() here, and written in docs/deploying.md.
+-// The health check of the outbox, GET /health/outbox, has a path of its own, for a monitor to alert on: 200 while it is Healthy, 503
+-// with its description while it is Degraded, such as a message that failed for good (OutboxHealthCheck). GET /health leaves it out.
+-// Not HealthCheckServiceCollectionExtensions, the name of the class of ASP.NET Core that AddHealthChecks belongs to: a test that
+-// imports both namespaces would not compile.
+--- c/src/RoomBooking/Shared/Http/BadRequestExceptionHandler.cs
++++ a/src/RoomBooking/Shared/Http/BadRequestExceptionHandler.cs
+@@ -5,2 +4,0 @@
+-// A request that ASP.NET Core cannot read, such as a malformed JSON body or a date without its offset, answered with its status,
+-// 400 in general. In Development, minimal APIs throw it instead of answering: without this handler, it would become a 500.
+--- c/src/RoomBooking/Shared/Http/DomainExceptionHandler.cs
++++ a/src/RoomBooking/Shared/Http/DomainExceptionHandler.cs
+@@ -10 +9,0 @@
+-        // A FieldException names its field: ValidationExceptionHandler answers it, whatever the order of the handlers.
+--- c/src/RoomBooking/Shared/Http/ExplicitOffsetJsonConverter.cs
++++ a/src/RoomBooking/Shared/Http/ExplicitOffsetJsonConverter.cs
+@@ -6,3 +5,0 @@
+-// Reads a DateTimeOffset of a request only when its JSON string states its offset, 'Z' or '+01:00' for example. Without one,
+-// System.Text.Json would take the offset of the server, and the same request would store another instant on another machine.
+-// The request is then answered with 400, before any handler runs. Registered in Program.cs; writes the default ISO 8601 form.
+--- c/src/RoomBooking/Shared/Http/ForwardedHeadersServiceCollectionExtensions.cs
++++ a/src/RoomBooking/Shared/Http/ForwardedHeadersServiceCollectionExtensions.cs
+@@ -7,7 +6,0 @@
+-// The proxies in front of the API whose forwarded headers it reads, read from the section ForwardedHeaders of the configuration, such
+-// as "ForwardedHeaders": { "KnownProxies": [ "10.0.0.5" ], "KnownNetworks": [ "10.0.0.0/8" ] } in appsettings.json, or
+-// ForwardedHeaders__KnownProxies__0 in the environment. None by default: the remote address of a request is that of its connection,
+-// and a header that a client writes never changes it. Behind a proxy, name it, or the network of the platform that runs the API:
+-// the remote address then becomes the client that the proxy names in X-Forwarded-For, and the scheme the one of X-Forwarded-Proto.
+-// ForwardLimit is the number of proxies in front of the API, 1 by default, each of them named. An address or a network that does not
+-// parse stops the start of the application.
+@@ -46,2 +38,0 @@
+-            // The proxies of the configuration replace the loopback that ASP.NET Core trusts by default. Both lists are never left
+-            // empty with the middleware on: ASP.NET Core would then trust the headers of any address.
+--- c/src/RoomBooking/Shared/Http/OutboxHealthCheck.cs
++++ a/src/RoomBooking/Shared/Http/OutboxHealthCheck.cs
+@@ -9,4 +8,0 @@
+-// The health check of the outbox, GET /health/outbox, for a monitor to alert on: Degraded when a message failed for good, or when
+-// the oldest pending message was written longer than Outbox:MaxPendingAge ago, by the TimeProvider of the application, and when
+-// the database is out of reach. Never Unhealthy, and never part of GET /health: a host does not restart the API for an outbox
+-// late. Its description gives the number of failed messages and the age of the oldest pending one, never their content.
+--- c/src/RoomBooking/Shared/Http/RateLimitingServiceCollectionExtensions.cs
++++ a/src/RoomBooking/Shared/Http/RateLimitingServiceCollectionExtensions.cs
+@@ -17,2 +16,0 @@
+-    // The path under which the requests are counted, such as /api, the prefix of routes.prefix in hardslice.json, for an application
+-    // that serves its pages and their files beside its API: the requests outside it are never limited. Empty, every request counts.
+@@ -36,9 +33,0 @@
+-    // The global limiter of the API, applied by app.UseRateLimiter() in Program.cs to every request under RateLimiting:PathPrefix,
+-    // before any endpoint runs: a fixed window per signed-in user, or per remote address for a request without a session, without a
+-    // queue, answered with 429. It is the counterpart of the FallbackPolicy of authorization (docs/rules/HS015.md): a module, the next
+-    // one generated included, is covered without a line on its group. A stricter policy of a module or of an endpoint is added here with
+-    // limiter.AddPolicy and required by its group or its endpoint with RequireRateLimiting: the request then passes both limits.
+-    // The user of the request is known once the authentication of the application, if it has one, has run: app.UseAuthentication()
+-    // goes before app.UseRateLimiter() in Program.cs. Behind a proxy, the remote address is that of the proxy until the forwarded headers
+-    // of the proxies that the configuration names are read, before the rate limiter (ForwardedHeadersServiceCollectionExtensions):
+-    // otherwise every client without a session shares one window.
+--- c/src/RoomBooking/Shared/Http/ValidationExceptionHandler.cs
++++ a/src/RoomBooking/Shared/Http/ValidationExceptionHandler.cs
+@@ -9,2 +8,0 @@
+-// Answers a failure of the validator, and a FieldException of the domain, a rule that a handler or an aggregate checks on one field,
+-// with 400 and the errors by field.
+--- c/src/RoomBooking/Shared/Http/ValidationFieldNames.cs
++++ a/src/RoomBooking/Shared/Http/ValidationFieldNames.cs
+@@ -7,4 +6,0 @@
+-// The name that a validation error gives a field is the one the client writes: the parameter of the query string or the property of
+-// the JSON body that it binds, in camelCase as the JSON defaults of the web write it, the path of an element of a list included.
+-// FluentValidation would write the property of the request: 'Year' must not be empty. under Year, or Children[1].Age. With these names,
+-// the 400 answers 'year' must not be empty. under year, and children[1].age.
+@@ -13,2 +8,0 @@
+-    // Runs once, when the assembly of the application loads, before any validator formats a message: the API, its integration tests
+-    // and the unit tests of its validators all read the same messages. A rule that says WithName("...") keeps its own name.
+--- c/src/RoomBooking/Shared/Messaging/AfterCommitHandlers.cs
++++ a/src/RoomBooking/Shared/Messaging/AfterCommitHandlers.cs
+@@ -7,3 +6,0 @@
+-// The after-commit handlers that the modules register with AddAfterCommitHandler, by the exact type of their event and by the
+-// stable names of the outbox messages. Built when the application starts: an event that has a handler but no stable name, two
+-// events or two handlers under the same name, stop it with a message that names them.
+@@ -48 +44,0 @@
+-    // The handlers of the exact type of the event, in registration order: never those of an interface or a base type.
+@@ -57 +52,0 @@
+-// An after-commit handler registered by AddAfterCommitHandler, and how its messages are written, read and handled.
+@@ -60 +54,0 @@
+-    // The options of the payloads: a message written by a version of the application is read by the next one, so they never change.
+--- c/src/RoomBooking/Shared/Messaging/CommandMetadata.cs
++++ a/src/RoomBooking/Shared/Messaging/CommandMetadata.cs
+@@ -6,4 +5,0 @@
+-// What a module declares about each of its commands for a module that reads it across the application, such as the label of a command
+-// in a journal of activity: the module of the command declares it next to its registration, with a type of the module that reads it
+-// or of Shared, and never depends on that module, which reads every declaration through ICommandMetadata<TMetadata>. A module that
+-// reads them may be removed without changing the others but for their declarations.
+@@ -12,2 +7,0 @@
+-    // Declares <metadata> for the command TCommand, such as services.AddCommandMetadata<RenameRoomCommand, ActivityLabel>(new("Room renamed")).
+-    // One declaration of a TMetadata by command: ICommandMetadata<TMetadata> refuses a second one.
+@@ -31,2 +24,0 @@
+-// The metadata TMetadata that the modules declare for their commands, by command, read by the module that needs it, such as a pipeline
+-// behavior that journals each command. Resolving it throws when a command declares two.
+@@ -35 +26,0 @@
+-    // Every command that declares a TMetadata, with it.
+@@ -38 +28,0 @@
+-    // The TMetadata of the command <command>, false when it declares none.
+--- c/src/RoomBooking/Shared/Messaging/DomainEventHandlerScope.cs
++++ a/src/RoomBooking/Shared/Messaging/DomainEventHandlerScope.cs
+@@ -3,2 +2,0 @@
+-// The domain event handler running in the current asynchronous flow, if any. The mediator refuses every request sent
+-// while one runs: a request would open its own transaction inside the one of the command that raised the event.
+@@ -11 +8,0 @@
+-    // Visible to the handler and to everything it awaits, until disposed.
+--- c/src/RoomBooking/Shared/Messaging/FileStreamDto.cs
++++ a/src/RoomBooking/Shared/Messaging/FileStreamDto.cs
+@@ -3,5 +2,0 @@
+-// The response of a query whose file is written as a stream, such as an export in CSV: FileName, which the endpoint gives in
+-// Content-Disposition, ContentType, such as text/csv, and WriteAsync, which writes the file to the response once it starts, after
+-// the pipeline, in the scope of the request. The handler returns it without reading anything: the function reads the rows without
+-// tracking as it writes them, never writes, and runs outside any transaction, as the rest of the handler (HS006). The endpoint passes
+-// it to TypedResults.Stream, as hardslice-query --result stream generates it.
+--- c/src/RoomBooking/Shared/Messaging/IAfterCommitHandler.cs
++++ a/src/RoomBooking/Shared/Messaging/IAfterCommitHandler.cs
+@@ -5,12 +4,0 @@
+-// Produces the external effect of a domain event, such as an e-mail or an HTTP call, once the transaction of the command that
+-// raised it has committed: never for a command rolled back, and never lost after its commit. The command writes one message
+-// to the outbox for each such handler of the exact type of the event, in its own transaction, under the stable name of the event
+-// (DomainEventNameAttribute) and the name of the handler given to AddAfterCommitHandler. OutboxPublisher then calls the handler
+-// in a scope of its own, outside any transaction, at least once: an instance that stops after the effect and before the mark of
+-// the message calls it again. The handler passes delivery.Key to the external service when it accepts one, such as an
+-// Idempotency-Key header, so that a second call produces nothing more. Its token is cancelled when the lease of the message
+-// ends, Outbox:Lease. It reads the database through AppDbContext, calls the port of the effect, an IExternalEffect of its
+-// module, and may change the aggregates of its module, such as an e-mail marked as sent with the id of the provider: it never
+-// calls SaveChangesAsync, and its changes commit with the mark of the message, or not at all. It never sends a request through
+-// IMediator. An exception, a conflict on a concurrency token included, saves nothing and retries the message later, the delay
+-// doubling from Outbox:RetryDelay, up to Outbox:MaxAttempts attempts: after the last one, the message fails for good.
+@@ -28,3 +15,0 @@
+-// The delivery of an outbox message to its after-commit handler: Key, the id of the message, the same at every attempt, to give
+-// the external service as its idempotency key, Attempt, from 1, and whether it is the last attempt before the message fails for
+-// good.
+@@ -33,2 +17,0 @@
+-// Marks the port of an external effect, such as IEmailSender, declared in the public contract of the module that owns it and
+-// implemented by an adapter that its module registers: only an after-commit handler receives it.
+--- c/src/RoomBooking/Shared/Messaging/IDomainEventHandler.cs
++++ a/src/RoomBooking/Shared/Messaging/IDomainEventHandler.cs
+@@ -5,6 +4,0 @@
+-// Reacts to a domain event inside the transaction of the command whose aggregates raised it, before that transaction commits.
+-// It changes aggregates through AppDbContext: its changes are saved and committed with the command, and its exception
+-// rolls the whole command back. It never sends a request through IMediator, which would open a transaction inside the
+-// command's one, and never has an external effect, such as an e-mail or an HTTP call, which would happen even if the
+-// transaction is rolled back afterwards. Registered by its module, by this contract. Only the handlers of the exact type of the
+-// event are called: a handler of an interface or a base type of events never is.
+--- c/src/RoomBooking/Shared/Messaging/IPipelineBehavior.cs
++++ a/src/RoomBooking/Shared/Messaging/IPipelineBehavior.cs
+@@ -5 +4,0 @@
+-// Wraps the handler of every request whose type satisfies the behavior's generic constraints.
+--- c/src/RoomBooking/Shared/Messaging/Mediator.cs
++++ a/src/RoomBooking/Shared/Messaging/Mediator.cs
+@@ -5,3 +4,0 @@
+-// Resolves the request's handler from the current scope and runs it through the pipeline behaviors, outermost first: those of
+-// Shared/Behaviors and those that AddPipelineBehavior places by their stage, the others in registration order, the first registered
+-// behavior being the outermost. Refuses any request sent by a domain event handler.
+--- c/src/RoomBooking/Shared/Messaging/MessagingServiceCollectionExtensions.cs
++++ a/src/RoomBooking/Shared/Messaging/MessagingServiceCollectionExtensions.cs
+@@ -7,2 +6,0 @@
+-    // Handlers and validators are registered by their module; the pipeline behaviors by AddPipelineBehaviors, and those of a module
+-    // by AddPipelineBehavior.
+--- c/src/RoomBooking/Shared/Messaging/OutboxPublisher.cs
++++ a/src/RoomBooking/Shared/Messaging/OutboxPublisher.cs
+@@ -8,6 +7,0 @@
+-// Publishes the messages of the outbox to their after-commit handlers once the commands that wrote them have committed: every
+-// Outbox:PollInterval, and at once when a command of this instance commits one. Several instances share the publication without
+-// publishing a message twice while its lease lasts, and an instance that stops leaves its messages to another one when their lease
+-// ends. It purges the published messages older than Outbox:Retention, at most once an hour. Without an after-commit handler, it
+-// stops at once and reads nothing. The integration tests start it with AppFactory.KeepHostedService only, and publish the messages
+-// of their instance with app.PublishOutboxAsync().
+@@ -64 +57,0 @@
+-// Wakes OutboxPublisher up when a command of this instance commits outbox messages.
+@@ -180 +172,0 @@
+-        // A message that cannot be read never reads at a later attempt.
+@@ -189 +180,0 @@
+-                // Resolved before the handler, so that it sees every aggregate the handler tracks.
+@@ -257 +247,0 @@
+-        // Never the payload, which may carry personal data or a secret.
+@@ -275,3 +264,0 @@
+-    // In one transaction: the domain events that the changes of the handler raised, published as for a command, their save, and
+-    // the mark of the message, which holds only while the lease is still the one of this instance. False, and nothing committed,
+-    // when another instance reserved the message in the meantime.
+@@ -314,2 +300,0 @@
+-// A message that its after-commit handler can never handle: unknown names, or a payload that no longer reads. It fails for good
+-// at its first attempt.
+--- c/src/RoomBooking/Shared/Messaging/OutboxServiceCollectionExtensions.cs
++++ a/src/RoomBooking/Shared/Messaging/OutboxServiceCollectionExtensions.cs
+@@ -8,3 +7,0 @@
+-    // The outbox that carries the external effects of the commands: the publication of its messages after the commit, by
+-    // OutboxPublisher, with the section Outbox of the configuration, checked when the application starts. Without an
+-    // after-commit handler, it reads nothing.
+@@ -35,3 +31,0 @@
+-    // Registers THandler, the after-commit handler of a slice, for the domain event TEvent, under its stable name, such as
+-    // "members.send-invitation": each message of the outbox names it, so it never changes once a message is written under it,
+-    // and two handlers never share it. The module of the slice registers it, beside its other handlers.
+@@ -58 +51,0 @@
+-    // How often OutboxPublisher looks for messages to publish, besides the commit of a command of this instance that wrote one.
+@@ -72 +64,0 @@
+-    // How long a published message is kept before the purge deletes it. A failed one is never purged.
+@@ -78,2 +69,0 @@
+-    // The delay before the next attempt of a message after its attempt attempt failed: RetryDelay after the first one, doubled at
+-    // each attempt after it, never longer than MaxRetryDelay.
+--- c/src/RoomBooking/Shared/Messaging/RecurringCommand.cs
++++ a/src/RoomBooking/Shared/Messaging/RecurringCommand.cs
+@@ -12,5 +11,0 @@
+-    // Sends a new TCommand through IMediator every interval, the first one an interval after the application starts, for a
+-    // periodic task such as collecting a feed or purging old rows. The module of the command registers it, beside its handler.
+-    // The configuration key <section>:Interval, such as Realtime:CollectRealtimeFeeds:Interval, replaces the interval passed
+-    // here: an invalid one stops the start of the application. label names the task for a person, such as on a page of the
+-    // tasks that IRecurringTaskStatus lists: the name of the command by default.
+@@ -21,7 +15,0 @@
+-    // Sends a new TCommand through IMediator at each instant of the schedule, such as every night at 04:30 in America/Toronto
+-    // with RecurringSchedule.DailyAt(new TimeOnly(4, 30), "America/Toronto"), once at start with RecurringSchedule.AtStart(), and
+-    // sends it again after a failed cycle with WithRetries. Any command without parameter: a system command that only the
+-    // application sends, or a command that its endpoint also sends. The keys Interval, DailyAt, TimeZone, RetryDelay, Retries and
+-    // AtStart of the configuration section replace the values passed here, such as Schedule:ImportNightlySchedule:DailyAt: an
+-    // invalid one stops the start of the application. Before each send, the IRecurringCommandCondition<TCommand> that the module
+-    // registers decide whether it goes, and after each cycle, every IRecurringCycleJournal of the application hears how it ended.
+@@ -86,4 +73,0 @@
+-// When AddRecurringCommand sends its command: every interval from the start of the application, or every day at a local time of
+-// a time zone, or once when the application starts, and how many times it sends it again after a failed cycle. A local time that a
+-// change of the clocks skips moves forward by the length of the change, such as 02:30 to 03:30, and one that the clocks repeat is
+-// sent once, at its first instant.
+@@ -108,2 +91,0 @@
+-    // Whether the command is sent once when the application starts: before the first instant of the schedule with AlsoAtStart, or
+-    // alone with AtStart, whose schedule has neither Interval nor TimeOfDay.
+@@ -112 +93,0 @@
+-    // The command whose cycle at start comes before the one of this schedule, set by After.
+@@ -126,3 +106,0 @@
+-    // Sends the command once when the application starts, and never again until the next start, with its retries, its conditions
+-    // and its journal: such as the reference data that a module declares in its code and creates when the database misses them.
+-    // The command finds what a previous start created and writes nothing then.
+@@ -131,2 +108,0 @@
+-    // After a failed cycle, sends the command again at most retries times, delay apart, then waits for the next instant of the
+-    // schedule after the last one. A retry that succeeds ends the retries.
+@@ -135,2 +110,0 @@
+-    // Also sends the command once when the application starts, such as an import that must not wait for the night: a cycle
+-    // like the others, which the conditions of the command may hold back and the retries send again.
+@@ -139,4 +112,0 @@
+-    // Starts the cycle at start once the cycle at start of TCommand, another command that AddRecurringCommand sends at start, has
+-    // ended, its retries included, whether it succeeded, failed or was held back: such as reminders that read the data that a reset
+-    // at start writes. The application refuses to start when TCommand has no cycle at start or when two commands wait for each
+-    // other. When the service of TCommand does not run, as in a test that keeps only this one, the cycle at start goes at once.
+@@ -201 +170,0 @@
+-// The schedule of one recurring command, bound from its configuration section.
+@@ -216 +184,0 @@
+-    // Set by the code only, never by the configuration, which binds public properties alone.
+@@ -230,7 +197,0 @@
+-// Decides whether a cycle of AddRecurringCommand sends TCommand, such as a key the command needs that is not set, or an import at
+-// start that a version already stored makes useless. It lives in the folder of the slice of TCommand, named <Slice>Condition, and
+-// its module registers it beside the handler with .AddScoped<IRecurringCommandCondition<TCommand>, TCondition>(). Before each
+-// send, the service resolves every condition of the command in a scope of their own: the first reason ends the cycle without
+-// sending the command, logged once until the reason changes or the command is sent again. A condition reads its options, or the
+-// database through AppDbContext, and never writes: what the cycle does is the work of the command. A query that loads an entity
+-// starts with AsNoTracking(), and a read that loads none, such as AnyAsync, CountAsync or a projection to values, needs none (HS006).
+@@ -239,2 +199,0 @@
+-    // Null to send the command at this cycle, or why it is not sent, such as "NextRip:ApiKey is not set". A condition that throws
+-    // fails the cycle, as a failed command does.
+@@ -244,4 +202,0 @@
+-// The cycle that a condition decides on, and that the handler of the command reads from RecurringCycleContext: its instant,
+-// whether it is the cycle at start of RecurringSchedule.AlsoAtStart or one of its retries, and the number of the retry it sends,
+-// 0 for the first send of the cycle. A condition that only applies at start, such as an import that must not wait for the night
+-// when no version covers the day, returns null when AtStart is false.
+@@ -250,5 +204,0 @@
+-// The cycle of AddRecurringCommand that sent the command of this scope. A handler that dates what it records by the schedule,
+-// such as a trace or a report, rather than by the clock, injects it and reads Current.Due: the instant of the cycle, which a read
+-// of TimeProvider after a slow call would move. Current is null for a command sent any other way, by its endpoint or through
+-// IMediator outside the service. AddRecurringCommand registers it, scoped, and the service fills it in the scope of each send,
+-// before the command enters the pipeline, so the reactions to its domain events see the same cycle.
+@@ -260,3 +209,0 @@
+-// How a cycle of AddRecurringCommand ended: the command, by the name of its type, the cycle (its instant Due, whether it is the cycle
+-// at start, and its Retry, 0 for the first send), when it started and ended, and its outcome: sent and succeeded, held back by a
+-// condition for HeldBecause, or failed with Failure, thrown by a condition, the command or its commit.
+@@ -278,7 +224,0 @@
+-// Hears the end of each cycle of every command that AddRecurringCommand sends, the cycles that a condition holds back included,
+-// which never reach the pipeline of the command: a durable trace of the cycles, such as a table of the runs of the tasks that a
+-// module writes and a page of the administration reads. The module that owns that trace implements it and registers it, scoped or
+-// singleton, with .AddScoped<IRecurringCycleJournal, TJournal>(). The service resolves every journal in a scope of its own once the
+-// transaction of the command has committed or rolled back, before it logs a failure and waits for the next cycle: a journal
+-// injects AppDbContext and saves its row there, never in the transaction of the command, so a failed cycle leaves its trace. An
+-// exception of a journal is logged and changes nothing of the schedule.
+@@ -290,4 +229,0 @@
+-// A command that AddRecurringCommand sends: the name of its type, its label, its schedule as the configuration sets it, and the
+-// cycle that its service waits for or runs now, Running then: its instant, whether it is the cycle at start, and its retry. Next is
+-// null while the service does not run, such as under AppFactory, which starts no hosted service, and once a schedule at start only
+-// has ended its cycle.
+@@ -296,2 +231,0 @@
+-// Every command that AddRecurringCommand sends, in the order of their registrations, such as a page of the tasks of the application
+-// with the next instant of each. Registered as a singleton by AddRecurringCommand.
+@@ -303 +236,0 @@
+-// What AddRecurringCommand registers for IRecurringTaskStatus: the command, its label and how to read its schedule.
+@@ -306,3 +238,0 @@
+-// The tasks of IRecurringTaskStatus, which their services keep up to date, and the end of each cycle at start, which a cycle at
+-// start of RecurringSchedule.After waits for. Built when the first service or reader resolves it: it checks that each command that
+-// a cycle at start waits for is sent at start, and that no two commands wait for each other.
+@@ -360 +289,0 @@
+-        // Whether the service of the command started with the host, which AppFactory never does but for KeepHostedService.
+@@ -397 +325,0 @@
+-    // A condition held the command back: it was not sent, and the next instant of the schedule comes.
+@@ -406,7 +333,0 @@
+-// Sends a new TCommand at each instant of its schedule, on the TimeProvider of the container, each time in a scope of its own,
+-// as an HTTP request would: the command goes through the whole pipeline, its transaction included. A failed cycle is logged and
+-// sent again as many times as the schedule retries it, then the next instant of the schedule comes: the application keeps
+-// running. A cycle that a condition holds back sends nothing and is not retried: the next instant of the schedule comes. Cycles
+-// never overlap: a cycle that ends after the next instant is followed at once by one cycle, and the schedule goes on from there.
+-// A schedule at start only ends its service after its cycle at start. The integration tests start it with
+-// AppFactory.KeepHostedService only.
+@@ -428,2 +348,0 @@
+-    // The instants are fixed from the start of the host, before ExecuteAsync runs in the background: a clock advanced right
+-    // after the start never misses the first one, and IRecurringTaskStatus tells it from then on.
+@@ -440,2 +358,0 @@
+-    // A host stopped before ExecuteAsync runs, which .NET starts on a thread of the pool, never enters it: its finally never runs,
+-    // so the status forgets the cycle here too, and a cycle at start that waits for this one goes on.
+@@ -545,2 +461,0 @@
+-    // Waits until the cycle at start of the command after has ended, once every service of the host has started: one that does not
+-    // run, such as in a test that keeps only this service, is not waited for.
+@@ -563,2 +477,0 @@
+-    // Waits for due, or not at all when it has passed: that late cycle is due now, and the schedule goes on from it. The timer
+-    // starts before the monitors hear of due, so a test that moves its clock to due once it heard of it always wakes the service.
+@@ -577,2 +489,0 @@
+-    // The first reason of a condition of the command not to send it, or the exception that failed a condition, or neither, in a
+-    // scope of their own: a condition never shares the change tracker nor the transaction of the command.
+@@ -598 +508,0 @@
+-    // The response of the command, or the exception that failed the cycle, once its transaction has committed or rolled back.
+@@ -609,2 +518,0 @@
+-            // Since .NET 8, an exception that leaves ExecuteAsync stops the host. The command has no parameter, so its
+-            // exception quotes no value of a request.
+@@ -615 +522,0 @@
+-    // Tells each journal of the application how the cycle ended, in a scope of their own, outside the transaction of the command.
+--- c/src/RoomBooking/Shared/Messaging/Requests.cs
++++ a/src/RoomBooking/Shared/Messaging/Requests.cs
+@@ -3,3 +2,0 @@
+-// A request is either a command, which changes state inside one transaction, or a query, which only reads.
+-// Never implement IRequest directly: the pipeline behaviors and the architecture tests tell them apart.
+-// The response type is exact: widening it would select a different handler and pipeline contract.
+@@ -10,2 +6,0 @@
+-// A command that only the application sends, such as a job or a hosted service: it has no endpoint, and a type of its module
+-// sends it (HS004). It goes through the pipeline of every command, validation and transaction included.
+--- c/src/RoomBooking/Shared/Persistence/AppDbContext.cs
++++ a/src/RoomBooking/Shared/Persistence/AppDbContext.cs
+@@ -8,2 +7,0 @@
+-// Declares no module type: each module maps its aggregates in its own IEntityTypeConfiguration,
+-// and slices reach them through Set<T>(). Adding a module never changes Shared.
+@@ -27,5 +24,0 @@
+-    // A child entity held in a collection of its root has a table of its own: a command that adds or changes only children
+-    // leaves the row of the root as it is, and EF Core then checks no concurrency token of the root. Each tracked root with a
+-    // concurrency token, such as xmin, whose children changed is saved too: two commands that change the same aggregate, through
+-    // its root or its children, never both commit, and the second answers 409. The children that hold the identifier of their
+-    // root, without a collection of the root, are written apart from it and leave it as it is.
+@@ -57 +50 @@
+-                    $"The children of the aggregate {root.Metadata.ClrType.Name} changed, but its mapping has no column besides its key and its concurrency token: EF Core cannot update its row to check that no other request changed the aggregate. Map a state of the root in its configuration, as the add-aggregate skill says.");
++                    $"The children of the aggregate {root.Metadata.ClrType.Name} changed, but its mapping has no column besides its key and its concurrency token: EF Core cannot update its row to check that no other request changed the aggregate. Map a state of the root in its configuration.");
+--- c/src/RoomBooking/Shared/Persistence/BuiltAtStartServiceCollectionExtensions.cs
++++ a/src/RoomBooking/Shared/Persistence/BuiltAtStartServiceCollectionExtensions.cs
+@@ -5,6 +4,0 @@
+-    // Registers TService as a singleton that factory builds once, when the host starts and before its first request: a store that a
+-    // module loads from files and checks, such as reference data, or the values that a module builds from the store of another, which
+-    // factory reads from the provider. A factory runs only once every module is registered, so the order of the Add<Module>Module lines
+-    // of Program.cs does not matter. An exception of factory stops the application at start, and fails the start of every AppFactory of
+-    // the integration tests, which never start the hosted services of the application: invalid data never wait for the first request
+-    // that reads them.
+--- c/src/RoomBooking/Shared/Persistence/Migrations/20261029160532_AddBookingNoOverlapConstraint.cs
++++ a/src/RoomBooking/Shared/Persistence/Migrations/20261029160532_AddBookingNoOverlapConstraint.cs
+@@ -13,2 +12,0 @@
+-            // EF Core does not model exclusion constraints. This one keeps the Booking overlap rule true under concurrency:
+-            // two confirmed bookings of the same room cannot have overlapping [Start, End) periods.
+--- c/src/RoomBooking/Shared/Persistence/Migrations/20261031090936_AddBookingPositivePeriodConstraint.cs
++++ a/src/RoomBooking/Shared/Persistence/Migrations/20261031090936_AddBookingPositivePeriodConstraint.cs
+@@ -13,3 +12,0 @@
+-            // BookingPeriod truncates its bounds to microseconds, the precision of PostgreSQL, before it checks that the period ends
+-            // after it starts. A database that holds empty periods stored before that rule fails this constraint: repair those rows
+-            // explicitly before applying it.
+--- c/src/RoomBooking/Shared/Persistence/OutboxClaims.cs
++++ a/src/RoomBooking/Shared/Persistence/OutboxClaims.cs
+@@ -5,3 +4,0 @@
+-// The reads and writes of OutboxPublisher on outbox_messages. ClaimAsync holds the only SQL of the outbox that is proper to
+-// PostgreSQL: under SQL Server, the same reservation is an UPDATE TOP (@batch) of an ordered CTE WITH (UPDLOCK, READPAST, ROWLOCK)
+-// and its OUTPUT. Every instant is a parameter, from the TimeProvider of the caller: the SQL never reads the clock of the database.
+@@ -10,3 +6,0 @@
+-    // Reserves at most batch messages due at now, none of them held by another instance, until leaseUntil, under the lease
+-    // lease, in a short transaction of its own: two instances never reserve the same message while its lease lasts. With only,
+-    // the messages of these ids alone, as AppFactory publishes those of its instance.
+@@ -47,2 +40,0 @@
+-    // Marks the message published, in the transaction of the changes of its handler, and clears its payload: true when the
+-    // lease is still lease, false when another instance took the message over, and the caller then commits nothing.
+@@ -74 +65,0 @@
+-    // Deletes the messages published before before, batch by batch: never a pending or a failed one. Returns how many.
+--- c/src/RoomBooking/Shared/Persistence/OutboxMessage.cs
++++ a/src/RoomBooking/Shared/Persistence/OutboxMessage.cs
+@@ -6,4 +5,0 @@
+-// A message of the outbox, the table outbox_messages: one per domain event and per after-commit handler of its type, written by
+-// DomainEventPublisher in the transaction of the command, then published by OutboxPublisher once that transaction has committed.
+-// Not a domain entity: no module reads it. Its payload, the event in JSON, is cleared when the message is published, and kept by a
+-// message that fails for good, for its requeue (docs/deploying.md).
+@@ -29 +24,0 @@
+-    // The stable name of the event, from its DomainEventNameAttribute, never the name of its .NET type.
+@@ -32 +26,0 @@
+-    // The name of the handler, given to AddAfterCommitHandler.
+@@ -51 +44,0 @@
+-    // Set when the message fails for good: it is never published nor purged until it is requeued.
+--- c/src/RoomBooking/Shared/Persistence/PersistenceServiceCollectionExtensions.cs
++++ a/src/RoomBooking/Shared/Persistence/PersistenceServiceCollectionExtensions.cs
+@@ -9,3 +8,0 @@
+-    // The application never migrates its database: run 'dotnet ef database update' instead.
+-    // No retrying execution strategy, such as EnableRetryOnFailure, which an error of Npgsql may suggest: it refuses the transaction
+-    // that TransactionBehavior opens itself, and every command would fail.
+--- c/tests/RoomBooking.IntegrationTests/AppFactory.cs
++++ a/tests/RoomBooking.IntegrationTests/AppFactory.cs
+@@ -21,42 +20,0 @@
+-// One running instance of the application on the test database. Several factories on the same database act as several instances.
+-// A factory on the shared database that changes nothing of the application, new AppFactory(database) used as is, runs on a host
+-// that PostgresDatabase lends it: built and started once, then lent to one factory at a time, from its first request or use of
+-// Services until it is disposed, so that a test does not pay for the start of the application. A host serves its tests one after
+-// another as the application serves its clients: a test reads only the rows it created, and changes a service of the application,
+-// such as with a fake, in an instance derived with WithWebHostBuilder. A factory that changes its host, with KeepHostedService,
+-// KeepRateLimits, or WithWebHostBuilder before its own first use, and a factory on an isolated database, start a host of their own,
+-// disposed with them, as does each instance derived with WithWebHostBuilder. ConfigureWebHost configures a host that may serve
+-// other factories after this one: what it gives the host belongs to the host, such as the store below, never to this instance alone.
+-// It runs in its own environment, IntegrationTests: the user secrets of the developer, which only Development loads, never reach a
+-// test. The test of what the application does in another environment alone, such as the endpoints of a module that hardslice-module
+-// --environment Development maps there alone, runs in it with new AppFactory(database).InEnvironment("Development"), on a host of its
+-// own: the settings of AppFactory and of the test come before those of appsettings.Development.json, and the user secrets never load.
+-// It keeps what Development changes for the tests: every service registration is validated when the host starts, and a request
+-// that cannot be read is thrown to the exception handlers. No hosted service that the application registers starts, those of its
+-// packages included, unless the test keeps it with KeepHostedService, and each one it removes is logged before the host starts.
+-// ASP.NET Core registers its own after them: they always run, as does the publisher of the health checks that AddHealthChecks registers
+-// in Shared/Http, which publishes nothing until the application registers an IHealthCheckPublisher.
+-// An endpoint that requires an authorization policy is called with the client of await app.CreateAuthorizedClientAsync(policy), from
+-// AuthorizedClients, which may sign a member in and open their session.
+-// The test of data that the application refuses when it starts reads why with app.StartFailure<TException>().
+-// The limit of requests of the API of Shared/Http is lifted, so that no test meets a 429 it did not ask for, unless the test keeps it
+-// with KeepRateLimits(). A request of the test server has no remote address: app.CreateClientFrom(address) gives one to every request
+-// of its client, as the connection of a client or of a proxy would.
+-// The test of the 409 of two commands that change the same aggregate holds the first one before its commit with
+-// app.HoldBeforeCommit<TCommand>(), lets the second one commit, then releases the first, which saves nothing and throws
+-// ConflictException, answered with 409. The test of a command that takes a transaction lock, such as one that counts several
+-// aggregates under a lock on a constant, holds the first one the same way, sends the second without awaiting it, then awaits
+-// app.WaitUntilAdvisoryLockAwaitedAsync(key) until PostgreSQL shows the second waiting on that lock, before it releases the first.
+-// The outbox publishes nothing by itself, OutboxPublisher being a hosted service: await app.PublishOutboxAsync() runs one pass of its
+-// publication in the flow of the test, by the same code, and returns the messages published, those to attempt again and those that
+-// failed for good. It publishes only the messages that the commands of this instance, and of the instances derived from it with
+-// WithWebHostBuilder, wrote: a test on the shared database never triggers the effect of another. The test of an after-commit
+-// handler replaces the port of its effect with a fake that records its calls, sends the command, checks that nothing went out
+-// before the publication, publishes, then checks the effect.
+-// A store outside the database that the application registers in Shared/Persistence, such as a file or object store, gets a copy of
+-// its own for each host, given in ConfigureWebHost, such as a temporary folder created there, given by builder.UseSetting and
+-// deleted when the host stops, by a service registered in ConfigureTestServices: no test writes to the store of the developer, and
+-// each test writes and reads under names of its own, as in the database.
+-// What the application makes slow on purpose in production, for its security, such as the hash of a password or the derivation of a
+-// key, is set lower in the environment IntegrationTests, in ConfigureWebHost, such as the iterations of PasswordHasherOptions by
+-// builder.ConfigureTestServices: never in the code of the application.
+@@ -95,2 +52,0 @@
+-    // An instance on a database of one test alone, from database.CreateIsolatedAsync(), as the tests of a job over every row that
+-    // matches a rule start it. It behaves as one on the shared database.
+@@ -135,5 +90,0 @@
+-    // Runs this instance, and those derived from it with WithWebHostBuilder, in the environment <environment>, such as Development, for
+-    // the tests of what the application does there alone, such as the endpoints of a module that hardslice-module --environment maps
+-    // in it alone, <Module>Module.Environment. The application reads appsettings.<environment>.json, under the settings that AppFactory
+-    // and the test give with builder.UseSetting, which keep their value, and never the user secrets of the developer. The instance
+-    // starts a host of its own. Call it before the first request and the first use of Services.
+@@ -156,2 +106,0 @@
+-    // What this instance asked and wrote: the commands it holds and its outbox messages, on its host, borrowed or its own, and on
+-    // the hosts of the instances derived from it.
+@@ -160,7 +108,0 @@
+-    // Holds the next command TCommand that this instance runs, or an instance derived from it with WithWebHostBuilder: once its
+-    // handler has returned, before TransactionBehavior publishes its domain events, saves and commits, until the test calls
+-    // Release() on the hold it returns. await hold.WaitUntilHeldAsync() waits until the command is there, still uncommitted: a
+-    // second command that changes the same aggregate then loads what the first one loaded, commits, and the first one, released,
+-    // saves nothing and throws ConflictException. An aggregate that a command leaves unchanged writes nothing and meets no token:
+-    // the second command must change it too. Commands of another type, and those of TCommand after the first, are never held.
+-    // It can be called at any time. Disposing of the hold or of this instance releases it.
+@@ -179 +120,0 @@
+-        // The user secrets of the developer, which Development loads, never reach a test.
+@@ -194,2 +134,0 @@
+-            // The instance that the host serves, this one until the host is lent to another: the commands it holds and the ids of
+-            // the outbox messages it writes, which PublishOutboxAsync publishes.
+@@ -199,2 +137,0 @@
+-            // Inside TransactionBehavior, registered after the behaviors of the application at that stage: between the handler and the
+-            // commit.
+@@ -234,3 +170,0 @@
+-    // The host of this instance, borrowed from its hosts when it changes nothing of the application, or the host of an instance
+-    // derived from it, which WebApplicationFactory asks here too: Factories lists them, so a host asked once one exists, or once
+-    // this instance has its own, may be theirs and is never borrowed.
+@@ -300,2 +233,0 @@
+-    // First in the pipeline: the instance of the client that sends the request, the header removed, for the commands and the
+-    // outbox messages of the request.
+@@ -349 +280,0 @@
+-    // A command held before its commit by HoldBeforeCommit<TCommand>().
+@@ -361 +291,0 @@
+-        // Waits until the command is held, for 30 seconds at most.
+@@ -376 +305,0 @@
+-        // Lets the command save and commit.
+@@ -405 +333,0 @@
+-        // The first hold of that command that holds none yet.
+@@ -545 +472,0 @@
+-// The outbox messages written by the commands of an AppFactory and of the instances derived from it.
+@@ -568,4 +494,0 @@
+-    // Publishes the outbox messages due now that the commands of the application <app>, an AppFactory or an instance derived from
+-    // it with WithWebHostBuilder, wrote, by the code of OutboxPublisher: reservation, after-commit handlers, then the mark of each
+-    // message with the changes of its handler. Due now by the TimeProvider of the application: a message attempted again waits for
+-    // its delay, which a test on a FakeTimeProvider reaches by advancing it. Returns what became of each message.
+@@ -593,5 +515,0 @@
+-    // Waits until a connection to the database of the application <app>, an AppFactory or an instance derived from it, waits for the
+-    // transaction lock that pg_advisory_xact_lock(<key>) takes, such as a second command sent while the test holds the first one
+-    // before its commit with HoldBeforeCommit: the test then releases the first one, knowing that the second reads after it. A lock
+-    // taken on two keys, pg_advisory_xact_lock(<class>, <value>), is awaited by its class with
+-    // WaitUntilAdvisoryLockOfClassAwaitedAsync. Polls pg_locks, for 30 seconds at most.
+@@ -649,2 +566,0 @@
+-// A message of the outbox, by its id, the key of its delivery, the stable names of its event and its handler, its attempt, and the
+-// exception of a failed one.
+@@ -655,3 +570,0 @@
+-    // A client of the application that satisfies the authorization policy <policy>, from AppFactory.AuthorizedClients, for the tests
+-    // of an endpoint that requires it: on an AppFactory, or on an instance derived from it with WithWebHostBuilder. A request without
+-    // authentication goes through CreateClient(), as the test of its 401 does.
+@@ -685,6 +597,0 @@
+-    // The exception TException that stops the start of the application <app>, an AppFactory or an instance derived from it with
+-    // WithWebHostBuilder, such as the exception of the factory of a service registered with AddSingletonBuiltAtStart, with its
+-    // message: for the test of data that the application refuses when it starts. It starts an instance derived from <app>, whose
+-    // start must fail, and reads the exception in the logs of its host, written before Program disposes of the host on its own
+-    // thread, while WebApplicationFactory throws either that exception or ObjectDisposedException. It throws when the application
+-    // starts, or when its start fails with no exception TException.
+--- c/tests/RoomBooking.IntegrationTests/AppFactoryTests.cs
++++ a/tests/RoomBooking.IntegrationTests/AppFactoryTests.cs
+@@ -70,3 +69,0 @@
+-    // The test of what the application does in another environment alone, such as a module mapped in Development alone, runs in it on
+-    // a host of its own: the settings of the test come before those of appsettings.Development.json, which points to the database of
+-    // the developer, and the user secrets of the developer never load.
+@@ -115,4 +111,0 @@
+-    // Factories in parallel, each on a host that another one used before it: each publishes only the outbox messages that its own
+-    // requests and commands wrote, and holds only the commands that it asked to hold. Each one leaves behind a message it never
+-    // publishes, a hold it never uses and a request held before its commit, released when it is disposed and finished on a host
+-    // that another factory already borrowed.
+@@ -170 +162,0 @@
+-    // POST /tests/touch-probe/{id}, ?create=true to create the probe: sends TouchOutboxProbe in the request, as an endpoint would.
+--- c/tests/RoomBooking.IntegrationTests/Features/Bookings/BookingConfigurationTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Features/Bookings/BookingConfigurationTests.cs
+@@ -81,2 +80,0 @@
+-    // The concurrency token of BookingConfiguration, read from the model of AppDbContext. Without it, a command that changes a booking
+-    // that another request changed since it loaded it overwrites that change without error. CancelBookingTests covers the 409 itself.
+@@ -99,3 +96,0 @@
+-    // Every public property of Booking is stored, or listed in NotStored. EF Core maps by itself a property with a setter, even a
+-    // private one, and a collection of child entities, but a property without setter, as HS007 wants them, only once
+-    // BookingConfiguration names it: without this test, a migration that leaves out its column passes every other test.
+@@ -122 +116,0 @@
+-    // Domain events describe what happened during one use case: they are not stored with the booking.
+--- c/tests/RoomBooking.IntegrationTests/Features/Bookings/ConfirmBooking/ConfirmBookingTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Features/Bookings/ConfirmBooking/ConfirmBookingTests.cs
+@@ -142 +141,0 @@
+-        // Valid for the domain: only validation keeps this booking of an empty room from being stored.
+@@ -147 +145,0 @@
+-        // Named in its message as the client writes it in the body, never 'Room Id'.
+@@ -248,2 +245,0 @@
+-    // Deterministic race: the request loads the room's bookings before a concurrent one is committed, so only the
+-    // database exclusion constraint can reject it. Its violation must look exactly like the domain's conflict.
+--- c/tests/RoomBooking.IntegrationTests/Features/Bookings/GetBooking/GetBookingTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Features/Bookings/GetBooking/GetBookingTests.cs
+@@ -60 +59,0 @@
+-    // Sent through the application's own mediator, in one scope: the query must leave its AppDbContext untouched.
+--- c/tests/RoomBooking.IntegrationTests/HoldBeforeCommitTests.cs
++++ a/tests/RoomBooking.IntegrationTests/HoldBeforeCommitTests.cs
+@@ -12,3 +11,0 @@
+-// AppFactory.HoldBeforeCommit<TCommand>(), on commands that change a counter of these tests only, mapped as an aggregate is,
+-// with its concurrency token on xmin, in a model that only these instances of the application see. And the wait of a transaction
+-// lock that goes with it, WaitUntilAdvisoryLockAwaitedAsync, on locks that two connections of the test take.
+@@ -63,2 +59,0 @@
+-    // A lock on one key, such as the constant of a rule over several aggregates: the wait returns once another connection waits for
+-    // that key, never for another one.
+@@ -136 +130,0 @@
+-    // The instance of the tests of the counter: its model maps Counter, and its handlers change it.
+@@ -143 +136,0 @@
+-    // Each command in a scope of its own, as two concurrent requests.
+--- c/tests/RoomBooking.IntegrationTests/PostgresDatabase.cs
++++ a/tests/RoomBooking.IntegrationTests/PostgresDatabase.cs
+@@ -11,6 +10,0 @@
+-// One PostgreSQL container per test run, migrated like a real database. Tests isolate themselves by creating their own rows.
+-// A test whose code works on every row that matches a rule, such as a purge, a retention or a catch-up job, would also work on the
+-// rows of the tests that run beside it: it takes a database of its own instead, await using var isolated = await
+-// database.CreateIsolatedAsync(), and starts the application on it with new AppFactory(isolated). That database is migrated, lives
+-// in the same container and is dropped when the test disposes of it. It is copied from a model database migrated once per run, so
+-// creating one costs no migration.
+--- c/tests/RoomBooking.IntegrationTests/ProgramTests.cs
++++ a/tests/RoomBooking.IntegrationTests/ProgramTests.cs
+@@ -10,2 +9,0 @@
+-// The application as Program.cs composes it, modules included. AppFactory validates every service registration when the host
+-// starts, as Development does.
+@@ -14,2 +11,0 @@
+-    // The contracts by which a module registers the handlers and validators of its slices, reactions included, and the conditions
+-    // of its recurring commands.
+@@ -19,2 +14,0 @@
+-    // An unknown path answers 404 without credentials, a FallbackPolicy included, which lets a request without endpoint through
+-    // (docs/rules/HS015.md).
+@@ -35,3 +28,0 @@
+-    // A slice its module forgot to register compiles, but its endpoint fails at the first request, and a forgotten reaction or
+-    // condition never runs: every handler, validator and condition declared in the application must be resolved from the
+-    // container, by its contract.
+@@ -60,2 +50,0 @@
+-    // An effect slice its module forgot to register writes no outbox message: its effect never happens. Every after-commit handler
+-    // declared in the application must be registered for its event by AddAfterCommitHandler, under its stable name.
+--- c/tests/RoomBooking.IntegrationTests/RecurringCommandCycles.cs
++++ a/tests/RoomBooking.IntegrationTests/RecurringCommandCycles.cs
+@@ -12,8 +11,0 @@
+-// Runs the cycles of a command that AddRecurringCommand sends, one at a time, in an instance of AppFactory that keeps its
+-// RecurringCommandService and replaces the clock of the application with Clock, a FakeTimeProvider set to the instant start of
+-// the constructor, TestInstants.Start by default: the application starts at that instant, its schedule counts from it, and its
+-// cycle at start of RecurringSchedule.AlsoAtStart or RecurringSchedule.AtStart is due then. A cycle at start that comes after the
+-// one of another command, with RecurringSchedule.After, does not wait for it: the service of the other command does not run.
+-// RunNextAsync waits until the service waits for its next instant, moves Clock to it and waits for the end of the cycle it
+-// starts, whatever the schedule: an interval, a time of day or a retry. No test waits for the real instant. The other instances
+-// of AppFactory never start the recurring command.
+@@ -30,5 +21,0 @@
+-    // Call it before the first request and the first use of Services of app. configure sets up the instance that runs the
+-    // cycles, as WithWebHostBuilder would, such as a fake HTTP handler of a client that the command reads, or a setting with
+-    // builder.UseSetting: it runs before the clock of the cycles replaces the one of the application. start is the instant at
+-    // which the application starts, such as 02:00 UTC for a cycle at start on the evening before in America/Toronto: Clock is
+-    // set to it before the host starts, so a test never moves Clock with SetUtcNow before the first use of Services.
+@@ -45 +31,0 @@
+-                // The outermost behavior of the command, so that FailNext fails a cycle before the pipeline starts.
+@@ -56 +41,0 @@
+-    // The services of the instance that runs the cycles, such as a scope to read the database or the options of the module.
+@@ -59,2 +43,0 @@
+-    // Makes the next cycles, as many as cycles, throw a FailedCycleException before the pipeline of the command: for a test of
+-    // the retries of its schedule. An endpoint that sends the command in the meantime fails the same way.
+@@ -63,2 +45,0 @@
+-    // The instant of the next cycle, once the service waits for it, without moving Clock. With RecurringSchedule.AtStart, once its
+-    // cycle at start has ended, its retries included, it throws an InvalidOperationException: there is no next cycle.
+@@ -71,5 +51,0 @@
+-    // Moves Clock to the instant of the next cycle, then returns the response of that cycle, or throws the exception that failed
+-    // it. RecurringCommandService logs that exception, then sends the command again or waits for the next instant of its schedule.
+-    // A cycle that an IRecurringCommandCondition<TCommand> holds back throws a HeldCycleException, whose message is the reason.
+-    // With RecurringSchedule.AlsoAtStart, the first cycle is due at the start of the constructor: RunNextAsync runs it without
+-    // moving Clock.
+@@ -147,4 +122,0 @@
+-// Builds the RecurringCommandCycles of a command without naming what it returns: the compiler reads it from the declaration of the
+-// command, its ICommand<TResponse> or ISystemCommand<TResponse>, such as RecurringCommandCycles.Of(app, (ImportScheduleCommand command)
+-// => command). The tests of a condition generated by dotnet new hardslice-condition use it, so that they compile whatever the command
+-// returns.
+@@ -165,2 +136,0 @@
+-// What RecurringCommandCycles.RunNextAsync throws for a cycle that a condition of the command held back: the command was not
+-// sent, and the message is the reason that the condition gave.
+--- c/tests/RoomBooking.IntegrationTests/RecurringCommandCyclesTests.cs
++++ a/tests/RoomBooking.IntegrationTests/RecurringCommandCyclesTests.cs
+@@ -7,2 +6,0 @@
+-    // The tests of a condition name the command alone: RecurringCommandCycles.Of reads what it returns, bool for this probe, from its
+-    // ISystemCommand<bool>, without starting the instance that runs its cycles.
+--- c/tests/RoomBooking.IntegrationTests/Shared/Behaviors/DomainEventPublisherTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Shared/Behaviors/DomainEventPublisherTests.cs
+@@ -20,2 +19,0 @@
+-// Domain events published to handlers registered for these tests only: those of Probe, an aggregate that only these tests map,
+-// and BookingConfirmed, raised when ConfirmBooking confirms a booking.
+@@ -24,2 +21,0 @@
+-    // Without any module: the command handler tracks an aggregate that raised two events, which are published in order to their
+-    // handler, inside the transaction of the command.
+@@ -43,2 +38,0 @@
+-    // A handler that deletes an aggregate and saves early, such as one whose next step reads what it wrote: the save stops tracking
+-    // the aggregate, and the event of its deletion is still published, inside the transaction, in the order of the aggregates.
+@@ -81 +74,0 @@
+-    // An aggregate of these tests: attached unchanged, it is never saved, so it needs no table.
+@@ -106 +98,0 @@
+-    // Adds Probe to the model of AppDbContext for these tests, beside the mappings of the modules.
+@@ -138 +129,0 @@
+-    // An aggregate of these tests, stored in a table that the test creates: its removal raises an event.
+@@ -173 +163,0 @@
+-    // Removes the stored probe, saves early, then tracks a probe that raises an event after it.
+@@ -310 +299,0 @@
+-    // Reads the booking through the command's context, then through a connection of its own, outside the transaction.
+--- c/tests/RoomBooking.IntegrationTests/Shared/Behaviors/TransactionBehaviorTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Shared/Behaviors/TransactionBehaviorTests.cs
+@@ -13 +12,0 @@
+-// Commands sent through the application's own pipeline, with handlers registered for these tests only.
+@@ -40 +38,0 @@
+-    // PB-069: two commands that create the same row under a unique key, the second one waiting on the index until the first commits.
+@@ -202 +199,0 @@
+-    // Each command in a scope of its own, as two concurrent requests.
+@@ -224 +220,0 @@
+-    // A table of these tests only, outside the model: what a handler writes there with SQL shows what the transaction kept.
+@@ -256 +251,0 @@
+-    // Translates the unique violation into an exception of the domain, as a handler does for a rule the database enforces.
+--- c/tests/RoomBooking.IntegrationTests/Shared/Http/ApiDocumentEnvironmentTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Shared/Http/ApiDocumentEnvironmentTests.cs
+@@ -16,3 +15,0 @@
+-// The application as the build starts it to write its OpenAPI document, in the environment ApiDocument: without a database or a secret,
+-// with an option validated at start that has no value, a hosted service and a singleton built at start that need them, it starts,
+-// describes every endpoint and logs no warning nor error. No database: these tests never start the container of the tests.
+@@ -35,2 +31,0 @@
+-    // A FallbackPolicy that refuses a caller without a session, as docs/rules/HS015.md proposes, refuses an anonymous request of the
+-    // document too: the build never sends one, it reads the document from the services of the application.
+@@ -59,2 +53,0 @@
+-    // The paths of the document, read as the build reads it, from the services of the application and never through an HTTP request,
+-    // which the authorization of the application may refuse: v1 is the name of the document of AddApiDocument, at DocumentPath.
+@@ -68,2 +60,0 @@
+-    // The routes of the endpoints that the document describes: all but those that say ExcludeFromDescription(), such as the document
+-    // itself, the health check, or the pages and the fallbacks that an application serves next to its API.
+--- c/tests/RoomBooking.IntegrationTests/Shared/Http/ApiDocumentTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Shared/Http/ApiDocumentTests.cs
+@@ -15,2 +14,0 @@
+-// The OpenAPI document that the API serves, from which a client generates its types: every endpoint of the modules, its parameters
+-// named as the query string names them, its numbers typed as numbers, its dates as strings, and its 400 when its request has a validator.
+@@ -19,2 +16,0 @@
+-    // An endpoint added to a module is in the document without a test of its own: every endpoint of the application is there, but the
+-    // document itself and the health check, which no client of the API calls. The document writes a route without its constraints.
+@@ -37,2 +32,0 @@
+-    // ConfirmBookingValidator and CancelBookingValidator answer 400 before their handler: each endpoint declares it with
+-    // ProducesValidationProblem(), and GetBooking, without a validator, does not.
+@@ -50,2 +43,0 @@
+-    // The request of a query bound by [AsParameters], as hardslice-query generates it, and a response that leaves out a field when it
+-    // is null: an endpoint of a probe application, registered by AddApiDocument with the JSON options of Program.cs.
+--- c/tests/RoomBooking.IntegrationTests/Shared/Http/ApiHealthCheckTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Shared/Http/ApiHealthCheckTests.cs
+@@ -38 +37,0 @@
+-    // A database out of reach never makes the API unhealthy: the host would restart it for a fault that a restart does not fix.
+--- c/tests/RoomBooking.IntegrationTests/Shared/Http/OutboxHealthCheckTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Shared/Http/OutboxHealthCheckTests.cs
+@@ -30 +29,0 @@
+-    // The description counts the messages, and never shows their content.
+@@ -44 +42,0 @@
+-    // On the clock of the application: 15 minutes by default, Outbox:MaxPendingAge.
+--- c/tests/RoomBooking.IntegrationTests/Shared/Http/RateLimitingTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Shared/Http/RateLimitingTests.cs
+@@ -16,3 +15,0 @@
+-// The limit of requests of the API covers every request under RateLimiting:PathPrefix, every request by default, a route that no module
+-// maps included, without a line on the group of a module: per signed-in user, or per address without a session. AppFactory lifts it,
+-// unless the test keeps it with KeepRateLimits().
+--- c/tests/RoomBooking.IntegrationTests/Shared/Messaging/OutboxProbes.cs
++++ a/tests/RoomBooking.IntegrationTests/Shared/Messaging/OutboxProbes.cs
+@@ -13,2 +12,0 @@
+-// The aggregate, the events, the commands and the handlers of the tests of the outbox, which only these tests register: an
+-// OutboxProbe, in a table that the tests create, raises OutboxProbeTouched, which the handlers of OutboxScript record.
+@@ -66 +63,0 @@
+-// Adds OutboxProbe to the model of AppDbContext, with the concurrency token on xmin of an aggregate of the template.
+@@ -97,2 +93,0 @@
+-// The command of a recurring cycle: it creates and touches OutboxScript.RecurringProbe, and fails as many cycles as
+-// OutboxScript.FailingCycles, after the event is raised.
+@@ -113 +107,0 @@
+-// A reaction inside the transaction that fails the command after the event is raised, while OutboxScript.FailCommands.
+@@ -120 +113,0 @@
+-// A call of an after-commit handler: the probe of its event, its delivery, and whether the probe was committed when it ran.
+@@ -123,3 +115,0 @@
+-// What the after-commit handlers of the tests do, and what they recorded.
+-// The table of OutboxProbe, created by each test that registers the probes: one creation at a time in the run, since two at once
+-// on a database would both insert its type in the catalog of PostgreSQL, which refuses the second even with IF NOT EXISTS.
+@@ -208 +197,0 @@
+-// A second handler of the same event, which records its calls only.
+@@ -220 +208,0 @@
+-// The handler of OutboxProbeTouched once its type is renamed, under the name of RecordingOutboxHandler.
+--- c/tests/RoomBooking.IntegrationTests/Shared/Messaging/OutboxPublisherTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Shared/Messaging/OutboxPublisherTests.cs
+@@ -20,2 +19,0 @@
+-// The outbox, on the handlers of OutboxProbes that only these tests register: the messages written in the transaction of the
+-// command, then published after its commit by app.PublishOutboxAsync(), the code of OutboxPublisher.
+@@ -120,2 +117,0 @@
+-    // The first command, held before its commit, has written nothing yet: nothing is published. Released after a concurrent command
+-    // committed, it fails with a conflict and writes no message: the second command alone wrote one.
+@@ -234,2 +229,0 @@
+-    // The first instance holds the message in its handler past the end of its lease: the second one reserves it and publishes it,
+-    // and the first one, once its handler returns, commits nothing.
+@@ -262,2 +255,0 @@
+-    // One message per probe: the handler writes its probe, and two instances that handled two messages of the same probe at once
+-    // would meet its concurrency token, one of them attempted again after its delay.
+@@ -287,3 +278,0 @@
+-    // A cycle that fails after it raised the event writes nothing: its retry, committed, writes the only message, published after it.
+-    // RecurringCommandCycles keeps a recurring command that the application registers: this one, registered by the test, runs with a
+-    // monitor of its own. PB-161: the journal of the cycles hears each end once its transaction has rolled back or committed.
+@@ -402,2 +390,0 @@
+-    // Without an after-commit handler, OutboxPublisher stops at once, and nothing reads the outbox. The handlers that the modules of
+-    // the application register are removed, so that the test holds once it has its first one.
+@@ -420,2 +406,0 @@
+-    // The purge deletes the messages published longer than Outbox:Retention ago, never a failed one, on a database of its own: it
+-    // works on every row.
+@@ -460,2 +444,0 @@
+-    // An instance of the application with the probes of the tests, and the handlers that the test registers, on the shared database
+-    // or on isolated, with the logs, the clock and the configuration of the test.
+@@ -539 +521,0 @@
+-    // Counts the SQL commands that read or write the outbox.
+--- c/tests/RoomBooking.IntegrationTests/Shared/Persistence/IsolatedDatabaseTests.cs
++++ a/tests/RoomBooking.IntegrationTests/Shared/Persistence/IsolatedDatabaseTests.cs
+@@ -8 +7,0 @@
+-// PostgresDatabase.CreateIsolatedAsync(): the database of one test, for a test whose code works on every row that matches a rule.
+--- c/tests/RoomBooking.IntegrationTests/TestInstants.cs
++++ a/tests/RoomBooking.IntegrationTests/TestInstants.cs
+@@ -3,2 +2,0 @@
+-// The instant from which every test of the solution builds its dates: far in the future, so that a rule about the past, such as
+-// a period that may not start before now, never breaks a test written for something else. Use it rather than a date of your own.
+--- c/tests/RoomBooking.Tests/Features/Bookings/ConfirmBooking/ConfirmBookingValidatorTests.cs
++++ a/tests/RoomBooking.Tests/Features/Bookings/ConfirmBooking/ConfirmBookingValidatorTests.cs
+@@ -29 +28,0 @@
+-    // A period that does not end after its start is a business rule: BookingPeriod rejects it, not the validator.
+--- c/tests/RoomBooking.Tests/Shared/Behaviors/BehaviorsServiceCollectionExtensionsTests.cs
++++ a/tests/RoomBooking.Tests/Shared/Behaviors/BehaviorsServiceCollectionExtensionsTests.cs
+@@ -38 +37,0 @@
+-    // A module registered before AddPipelineBehaviors, or after it, places its behaviors at their stage all the same.
+@@ -96,3 +94,0 @@
+-    // The transaction behavior needs an AppDbContext, which never connects here, and the outbox, to which it writes the messages of
+-    // the after-commit handlers. <module> registers before or after AddPipelineBehaviors, as a module of Program.cs would, and
+-    // <afterAll> last, as AppFactory does.
+--- c/tests/RoomBooking.Tests/Shared/Http/ExceptionHandlersTests.cs
++++ a/tests/RoomBooking.Tests/Shared/Http/ExceptionHandlersTests.cs
+@@ -14 +13,0 @@
+-// The answers of the HTTP pipeline to an unreadable request, a validation error and a domain error, as Program.cs registers them.
+--- c/tests/RoomBooking.Tests/Shared/Messaging/CommandMetadataTests.cs
++++ a/tests/RoomBooking.Tests/Shared/Messaging/CommandMetadataTests.cs
+@@ -6 +5,0 @@
+-// The metadata that each module declares for its commands, read by a module across the application without depending on them.
+--- c/tests/RoomBooking.Tests/Shared/Messaging/MediatorTests.cs
++++ a/tests/RoomBooking.Tests/Shared/Messaging/MediatorTests.cs
+@@ -94 +93,0 @@
+-    // A domain event handler runs inside the transaction of a command: a request it sends would open another one.
+--- c/tests/RoomBooking.Tests/Shared/Messaging/RecurringCommandTests.cs
++++ a/tests/RoomBooking.Tests/Shared/Messaging/RecurringCommandTests.cs
+@@ -13,3 +12,0 @@
+-// AddRecurringCommand on a host of its own and a FakeTimeProvider: each cycle runs when the test advances the clock, without
+-// any real wait. A test moves the clock only once Waits heard the instant the service waits for: the service arms its timer
+-// first, so a clock moved earlier, while the service reads the time or ends a cycle, never pushes a cycle back nor changes a log.
+@@ -76 +72,0 @@
+-        // After a first cycle, the service waits for the next tick: stopping before, it may never have run.
+@@ -428,2 +423,0 @@
+-    // The handler dates its work by the cycle that sent it, the instant of the schedule, rather than by the clock that the cycle
+-    // moved on: at start, at a retry of the cycle at start, and at the next night.
+@@ -547,2 +540,0 @@
+-    // PB-161: a service stopped before ExecuteAsync runs, which .NET starts on a thread of the pool, waits for no cycle either,
+-    // and frees a cycle at start that waits for its own. Its start with a token already canceled never runs ExecuteAsync.
+@@ -570 +561,0 @@
+-    // PB-161 (Brenier 44): a schedule at start only sends its command once, with its retries, then never again until the next start.
+@@ -641 +631,0 @@
+-        // The retry of Tock: the clock moves once its service waits for it, never before it arms its timer.
+@@ -653 +642,0 @@
+-    // The integration tests of a command keep its service alone: its cycle at start does not wait for a service that does not run.
+@@ -744 +732,0 @@
+-    // A command that an endpoint would also send: AddRecurringCommand takes any command without parameter.
+@@ -747 +734,0 @@
+-    // A second recurring command, which the cycle at start of Tick may follow.
+@@ -750 +736,0 @@
+-    // Counts the commands its handlers receive, and makes the cycles numbered failing throw.
+@@ -757 +742,0 @@
+-        // The scope of each command that reached the handler.
+@@ -760 +744,0 @@
+-        // The cycle that RecurringCycleContext gave the handler of each command, null for a command sent another way.
+@@ -765 +748,0 @@
+-        // How long each command takes on the clock of the test, which its handler advances.
+@@ -779 +761,0 @@
+-        // The number of the next cycle that reached the handler, within 10 seconds.
+@@ -788 +769,0 @@
+-    // One per scope of the container: tells the scope of a condition from the one of the command.
+@@ -791,2 +771,0 @@
+-    // What the condition of Tick answers: Reason, or ReasonAtStart for the cycle at start, null to send the command, or an
+-    // exception while Throws. It records the cycles and the scopes it decides in.
+--- c/tests/RoomBooking.Tests/TestInstants.cs
++++ a/tests/RoomBooking.Tests/TestInstants.cs
+@@ -3,2 +2,0 @@
+-// The instant from which every test of the solution builds its dates: far in the future, so that a rule about the past, such as
+-// a period that may not start before now, never breaks a test written for something else. Use it rather than a date of your own.

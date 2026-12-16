@@ -1,0 +1,29 @@
+{
+  "design": {
+    "HS001": "the domain depends on a framework",
+    "HS003": "an endpoint reaches the database",
+    "HS005": "a command returns an entity",
+    "HS006": "a read tracks entities or writes",
+    "HS007": "the state of an entity is written from outside",
+    "HS008": "an aggregate holds another one",
+    "HS010": "the domain or a slice reads the system clock",
+    "HS011": "code blocks on asynchronous work",
+    "HS012": "a module uses the inside of another module",
+    "HS016": "a slice uses another slice",
+    "HS020": "an external effect is produced before the commit",
+    "HS902": "a mapped entity has no declared role"
+  },
+  "form": {
+    "HS000": "a suppression carries no justification in the HardSlice format",
+    "HS004": "the folder and the names of a slice",
+    "HS009": "a domain event is a class and not a record",
+    "HS013": "a command with parameters has no validator",
+    "HS014": "the tests of a handler are not at the path of its slice",
+    "HS015": "an endpoint is out of its slice or its group, or returns IResult",
+    "HS017": "a folder of Shared that hardslice.json does not list",
+    "HS018": "the tests of a slice are not at its path",
+    "HS019": "the name of a domain event is not in the past tense",
+    "HS900": "hardslice.json does not match the code",
+    "HS901": "a type has two declared roles"
+  }
+}

@@ -6553,6 +6553,46 @@ dotnet build --no-restore && dotnet test --no-build
 CI de ci/pb-169, chaque groupe vert
 ```
 
+### PB-170 : Mesurer ce que changent les consignes et les contrôles pour un agent, première version réduite (v0.4)
+
+Statut : en cours, demandé par le mainteneur le 16/12/2026 pour un article prévu vers le 5 janvier 2027. Le protocole, les cinq tâches, le lanceur et l'outil de mesure sont dans `bench/`. Après un pilote sans aucune violation, le mainteneur a demandé d'enchaîner les tâches, puis donné son accord pour les 45 runs. Rien n'est poussé avant son accord.
+
+**Constat**
+
+HardSlice n'a aucun chiffre sur son effet : les démonstrations prouvent qu'un agent sait suivre le parcours, pas qu'il ferait moins bien sans. La v0.4 du plan prévoit un protocole A/B/C sur Bookings.
+
+**Contenu**
+
+1. Claude Code seul, `claude-sonnet-5-5`, paquets publiés `0.3.0-preview.7`. Une séquence est l'enchaînement de cinq tâches, chacune sur le code laissé par la précédente. Trois configurations et trois séquences font 45 runs.
+2. A, le code généré par HardSlice, sans consignes ni contrôles. B, les consignes sans les contrôles. C, les consignes et les contrôles, tel que généré. `bench/configs/` documente chaque retrait et prouve que le code C# reste le même.
+3. Des tests cachés, par l'API HTTP, rouges sur l'application de départ et verts sur une référence cumulée. Après chaque tâche, ceux de toutes les tâches livrées : l'échec de la tâche et la régression d'une tâche passée sont comptés à part.
+4. Le critère principal est le total de violations de conception après la cinquième tâche, compté avec le même outil dans les trois configurations. Les règles de forme, les réussites, les régressions, le coût, la durée et la duplication entre slices, exploratoire, sont donnés à côté.
+5. Chaque run dans un conteneur neuf, sans lien avec la machine ni avec ce dépôt. Une panne d'infrastructure est la seule raison de relancer un run.
+6. Résultats par séquence, cas défavorables et limites compris. Aucune règle, aucun gabarit ni paquet ne change pour améliorer le résultat : une friction trouvée devient un ticket.
+
+**Acceptation**
+
+```text
+python3 bench/run.py witness <dossier>    l'agent ne voit que son application
+python3 bench/run.py reference <dossier>  la référence cumulée passe les tests cachés et le contrôle de C à chaque étape
+python3 bench/run.py run <dossier>        45 runs terminés et notés
+python3 bench/analyze.py <dossier>/runs   les tableaux de résultats
+```
+
+### PB-171 : Les hooks d'édition ne voient plus les modifications de Claude Code
+
+Statut : à étudier, trouvé le 16/12/2026 par l'essai pilote de PB-170. Rien ne change avant la fin des 45 runs, qui portent sur les paquets publiés `0.3.0-preview.7`.
+
+**Constat**
+
+Claude Code `2.1.348` avec `claude-sonnet-5-5` écrit ses modifications par un script Python lancé dans Bash. Sur les trois runs du pilote, cinq modifications sont passées par le shell et une seule par `Write`, dans la configuration B. Dans la configuration C, les hooks `PreToolUse` et `PostToolUse` sur `Edit|Write` n'ont donc jamais tourné. Seul le hook de fin a contrôlé le travail, en 36 secondes. La limite est documentée dans `docs/agent-loop.md`, mais comme une exception.
+
+**Contenu**
+
+1. Mesurer sur les 45 runs la part des modifications qui passent par le shell, et le nombre de fins de tâche refusées.
+2. Étudier un contrôle après chaque commande Bash qui a changé un fichier suivi, avec son coût en durée, et la protection des fichiers protégés par le même chemin.
+3. Corriger `docs/agent-loop.md` selon ce qui est mesuré.
+
 ## 8. Incréments suivants
 
 | Incrément | Résultat produit | Contenu principal | Acceptation globale |

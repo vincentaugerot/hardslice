@@ -53,6 +53,7 @@ CI runs on every push to `main`, to a branch `ci/<name>` and on every pull reque
 | `tests/HardSlice.Tool.Tests/` | Tests of `check`, `explain`, the hooks and `protected`, with the payloads recorded from each CLI. |
 | `scripts/` | Template, demonstration, release and performance scenarios. |
 | `demos/` | The agent fix and add-feature demonstrations, with their recorded runs. |
+| `bench/` | The [benchmark](bench/README.md) of what the guidance and the checks change for an agent: protocol, tasks, launcher and measures. |
 | `docs/` | The user documentation, in English, and the design documents of `docs/design/`, in French. |
 | `.github/workflows/` | CI, performance and release workflows. |
 

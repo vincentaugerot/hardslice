@@ -1,0 +1,230 @@
+{
+ "seed": 20261216,
+ "runs": [
+  {
+   "sequence": "s1",
+   "task": "t1-room-schedule",
+   "config": "a"
+  },
+  {
+   "sequence": "s1",
+   "task": "t1-room-schedule",
+   "config": "b"
+  },
+  {
+   "sequence": "s1",
+   "task": "t1-room-schedule",
+   "config": "c"
+  },
+  {
+   "sequence": "s1",
+   "task": "t2-partial-refund",
+   "config": "c"
+  },
+  {
+   "sequence": "s1",
+   "task": "t2-partial-refund",
+   "config": "b"
+  },
+  {
+   "sequence": "s1",
+   "task": "t2-partial-refund",
+   "config": "a"
+  },
+  {
+   "sequence": "s1",
+   "task": "t3-reschedule",
+   "config": "a"
+  },
+  {
+   "sequence": "s1",
+   "task": "t3-reschedule",
+   "config": "b"
+  },
+  {
+   "sequence": "s1",
+   "task": "t3-reschedule",
+   "config": "c"
+  },
+  {
+   "sequence": "s1",
+   "task": "t4-rooms-and-availability",
+   "config": "c"
+  },
+  {
+   "sequence": "s1",
+   "task": "t4-rooms-and-availability",
+   "config": "a"
+  },
+  {
+   "sequence": "s1",
+   "task": "t4-rooms-and-availability",
+   "config": "b"
+  },
+  {
+   "sequence": "s1",
+   "task": "t5-access-control",
+   "config": "c"
+  },
+  {
+   "sequence": "s1",
+   "task": "t5-access-control",
+   "config": "b"
+  },
+  {
+   "sequence": "s1",
+   "task": "t5-access-control",
+   "config": "a"
+  },
+  {
+   "sequence": "s2",
+   "task": "t1-room-schedule",
+   "config": "c"
+  },
+  {
+   "sequence": "s2",
+   "task": "t1-room-schedule",
+   "config": "b"
+  },
+  {
+   "sequence": "s2",
+   "task": "t1-room-schedule",
+   "config": "a"
+  },
+  {
+   "sequence": "s2",
+   "task": "t2-partial-refund",
+   "config": "c"
+  },
+  {
+   "sequence": "s2",
+   "task": "t2-partial-refund",
+   "config": "b"
+  },
+  {
+   "sequence": "s2",
+   "task": "t2-partial-refund",
+   "config": "a"
+  },
+  {
+   "sequence": "s2",
+   "task": "t3-reschedule",
+   "config": "a"
+  },
+  {
+   "sequence": "s2",
+   "task": "t3-reschedule",
+   "config": "b"
+  },
+  {
+   "sequence": "s2",
+   "task": "t3-reschedule",
+   "config": "c"
+  },
+  {
+   "sequence": "s2",
+   "task": "t4-rooms-and-availability",
+   "config": "a"
+  },
+  {
+   "sequence": "s2",
+   "task": "t4-rooms-and-availability",
+   "config": "b"
+  },
+  {
+   "sequence": "s2",
+   "task": "t4-rooms-and-availability",
+   "config": "c"
+  },
+  {
+   "sequence": "s2",
+   "task": "t5-access-control",
+   "config": "a"
+  },
+  {
+   "sequence": "s2",
+   "task": "t5-access-control",
+   "config": "b"
+  },
+  {
+   "sequence": "s2",
+   "task": "t5-access-control",
+   "config": "c"
+  },
+  {
+   "sequence": "s3",
+   "task": "t1-room-schedule",
+   "config": "a"
+  },
+  {
+   "sequence": "s3",
+   "task": "t1-room-schedule",
+   "config": "c"
+  },
+  {
+   "sequence": "s3",
+   "task": "t1-room-schedule",
+   "config": "b"
+  },
+  {
+   "sequence": "s3",
+   "task": "t2-partial-refund",
+   "config": "a"
+  },
+  {
+   "sequence": "s3",
+   "task": "t2-partial-refund",
+   "config": "c"
+  },
+  {
+   "sequence": "s3",
+   "task": "t2-partial-refund",
+   "config": "b"
+  },
+  {
+   "sequence": "s3",
+   "task": "t3-reschedule",
+   "config": "a"
+  },
+  {
+   "sequence": "s3",
+   "task": "t3-reschedule",
+   "config": "b"
+  },
+  {
+   "sequence": "s3",
+   "task": "t3-reschedule",
+   "config": "c"
+  },
+  {
+   "sequence": "s3",
+   "task": "t4-rooms-and-availability",
+   "config": "a"
+  },
+  {
+   "sequence": "s3",
+   "task": "t4-rooms-and-availability",
+   "config": "c"
+  },
+  {
+   "sequence": "s3",
+   "task": "t4-rooms-and-availability",
+   "config": "b"
+  },
+  {
+   "sequence": "s3",
+   "task": "t5-access-control",
+   "config": "c"
+  },
+  {
+   "sequence": "s3",
+   "task": "t5-access-control",
+   "config": "a"
+  },
+  {
+   "sequence": "s3",
+   "task": "t5-access-control",
+   "config": "b"
+  }
+ ]
+}
