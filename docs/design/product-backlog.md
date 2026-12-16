@@ -6590,8 +6590,131 @@ Claude Code `2.1.348` avec `claude-sonnet-5-5` écrit ses modifications par un s
 **Contenu**
 
 1. Mesurer sur les 45 runs la part des modifications qui passent par le shell, et le nombre de fins de tâche refusées.
-2. Étudier un contrôle après chaque commande Bash qui a changé un fichier suivi, avec son coût en durée, et la protection des fichiers protégés par le même chemin.
+2. Étudier un contrôle après chaque commande Bash qui a changé un fichier suivi, avec son coût en durée, et la protection des fichiers protégés par le même chemin. Ce contrôle attend PB-172 à PB-175 et ne doit pas alourdir la boucle qu'ils raccourcissent (arbitrage 36).
 3. Corriger `docs/agent-loop.md` selon ce qui est mesuré.
+
+### Arbitrage du 16/12/2026 : le poids des contrôles en fin de tour
+
+Le mainteneur, le 16/12/2026, pendant les runs de PB-170 : les tests lancés à chaque fois prennent trop de temps, et sans un bon compromis HardSlice devient un poids au lieu d'un avantage. Il a demandé les tickets qui traitent ce point.
+
+36. **Des contrôles qui ne refont rien et qui tiennent leur budget (PB-172 à PB-175).**
+    1. Mesuré le 16/12/2026 dans les transcripts de Claude Code de Brenier Demo Location, d'Ottawa vs Gatineau et de Ghostline, toutes versions confondues, sur ce VPS partagé : 609 fins de tour, 15,3 h passées dans le hook de fin, dont 478 fins de plus de 30 s. 20 ont refusé la fin, soit 3 %. Le budget écrit dans `docs/agent-loop.md` est de 60 s.
+    2. Ce que les 20 refus ont attrapé : 10 par une étape rapide (4 marqueurs `TODO(hardslice):`, 3 erreurs de compilation, 3 tests unitaires), 8 par un test d'intégration, 1 par la limite inotify de la machine, 1 sans cause lisible dans le message tronqué. Plusieurs sont des relances du même échec.
+    3. Le travail refait : dans les 9 premiers runs terminés de la configuration C de PB-170, l'agent a lancé lui-même `scripts/check.sh`, puis n'a plus rien changé dans l'application. Le hook de fin a tout relancé, 23 à 33 s par run. Seul le hook enregistre une vérification passée, ce que PB-150 laissait ouvert.
+    4. Depuis la mise à niveau de Brenier vers `0.3.0-preview.7`, sur 28 fins de tour, la médiane est de 0,9 s, grâce au saut de PB-147. Les 7 fins qui ont lancé une vérification ont chacune dépassé 120 s.
+    5. Les options.
+       - Option A : garder la boucle de `0.3.0-preview.7`.
+       - Option B : ne plus lancer de test d'intégration en fin de tour. C'est l'option C de l'arbitrage 34, écartée le 11/12/2026. Elle est la plus rapide, mais 8 des 20 refus seraient passés.
+       - Option C : ne jamais refaire ce qui vient de passer, donner à l'agent la même vérification ciblée que le hook, et tenir un plafond de durée. Au-delà, les tests d'intégration sont reportés à la CI, et le hook le dit.
+    6. Orientation : C. Les règles, le build, les tests unitaires et les tests d'architecture restent à chaque fin de tour. Les tests d'intégration y restent tant qu'ils tiennent dans le plafond. Ce que C perd : une régression d'intégration au-delà du plafond n'est vue que par la CI. Le mainteneur peut encore changer le plafond et le réglage par défaut avant PB-174.
+    7. Rien de cette série ne commence avant la fin des 45 runs de PB-170, pour ne pas charger la machine qui les mesure. Elle passe avant une éventuelle série du benchmark sur un autre modèle.
+
+### PB-172 : Ne pas relancer en fin de tour la vérification que l'agent vient de passer
+
+Statut : à faire. Arbitrage 36, point 3. Premier de la série, sans perte de contrôle.
+
+**Résultat observable**
+
+Quand l'agent a passé `scripts/check.sh` et que rien de ce qu'elle lit n'a changé depuis, la fin de tour répond en quelques secondes, sans build ni test.
+
+**Périmètre**
+
+- `dotnet hardslice check`, lancé par l'agent, un humain ou le hook pre-commit, enregistre la vérification complète passée dans `PassedCheck`, avec l'empreinte lue avant et après elle. Un fichier changé pendant la vérification empêche l'enregistrement, comme pour le hook.
+- Une vérification ciblée qui passe est retenue à part, pour sa seule empreinte : la fin suivante sans changement ne la relance pas. Elle ne compte jamais comme une vérification complète.
+- Le hook pre-commit saute la vérification quand une vérification complète est passée sur la même empreinte. La CI reste toujours complète.
+- `check` lancé à la main relance toujours tout.
+
+**Cas vérifiés**
+
+- `check` passe, rien ne change : la fin de tour ne lance aucune commande `dotnet`.
+- `check` passe, un fichier C# d'un module change : la fin de tour lance la vérification ciblée.
+- `check` échoue : rien n'est enregistré, et la fin de tour relance la vérification.
+- Une vérification ciblée passée n'évite pas la vérification complète du commit.
+- Hors de git, ou sans dossier d'état accessible en écriture, `check` garde son verdict et son code de sortie.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-hooks
+fin de tour après un check passé, sur un clone de Brenier : 5 s au plus
+```
+
+### PB-173 : Donner à l'agent la vérification ciblée du hook
+
+Statut : à faire, après PB-172. Arbitrage 36, point 5, option C.
+
+**Constat**
+
+Le `AGENTS.md` généré dit que le travail n'est pas fini tant que `scripts/check.sh` échoue. L'agent lance donc la vérification complète lui-même, plusieurs fois par tâche, alors que le hook sait n'en lancer qu'une partie. Le message du hook dit aussi « The full check runs before the commit », ce qui est faux quand personne n'a activé `.githooks/pre-commit`, comme dans Brenier et Ottawa vs Gatineau.
+
+**Périmètre**
+
+- `dotnet hardslice check --changed` et `scripts/check.sh --changed` : la portée que le hook calcule déjà (`ModuleScope`), avec le même repli sur la vérification complète. Passée, elle évite la même vérification en fin de tour (PB-172).
+- `AGENTS.md`, les skills et les autres consignes générées demandent `--changed` pendant le travail, et disent où tourne la vérification complète.
+- Le message du hook dit que la vérification complète tourne avant le commit seulement quand le hook pre-commit est actif, sinon qu'elle tourne en CI.
+
+**Cas vérifiés**
+
+- Un changement dans un module lance les mêmes tests par `--changed` et par le hook.
+- Un changement dans `Shared/` ou un fichier de build lance la vérification complète par `--changed`.
+- Le message diffère selon que `core.hooksPath` désigne `.githooks` ou non.
+- Le `AGENTS.md` généré reste sous 150 lignes.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+CI de ci/pb-173, chaque groupe vert
+```
+
+### PB-174 : Tenir un plafond de durée en fin de tour
+
+Statut : à faire, après PB-173. Arbitrage 36, points 5 et 6.
+
+**Résultat observable**
+
+Une fin de tour ne fait plus attendre plusieurs minutes. Le build avec les règles, les tests unitaires et les tests d'architecture tournent toujours. Les tests d'intégration tournent s'ils tiennent dans le plafond, 60 s par défaut pour toute la vérification. Sinon ils sont reportés à la CI, et le hook le dit à l'utilisateur.
+
+**Périmètre**
+
+- Un réglage dans `hardslice.json`, qui reste protégé : le plafond en secondes, une valeur qui ne lance aucun test d'intégration en fin de tour, et une qui les lance toujours sans plafond. Absent, il vaut 60 s.
+- La durée des tests d'intégration de chaque module est retenue à chaque passage. Quand la portée prévue dépasse le plafond, le hook la réduit d'abord aux modules changés, sans leurs lecteurs, puis la reporte.
+- Sans durée connue, les tests d'intégration démarrent et sont arrêtés au plafond. Cet arrêt n'est ni un échec, ni une vérification passée.
+- Le message nomme les modules dont les tests d'intégration n'ont pas tourné et donne la commande qui les lance.
+- Les conteneurs de test sont retirés après un arrêt au plafond.
+
+**Cas vérifiés**
+
+- Une erreur de règle, de compilation, de test unitaire, de test d'architecture ou un marqueur restant refuse toujours la fin, quel que soit le réglage.
+- Un test d'intégration qui échoue avant le plafond refuse la fin.
+- Au plafond, la fin est acceptée, le message nomme les modules, et rien n'est enregistré comme passé.
+- Une solution sans le réglage reçoit le plafond par défaut après `dotnet hardslice upgrade`, et `CHANGELOG.md` le dit.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+CI de ci/pb-174, chaque groupe vert
+```
+
+### PB-175 : Mesurer la nouvelle boucle sur Brenier, puis décider de la préversion
+
+Statut : à faire, après PB-174. Dernier de la série.
+
+**Contenu**
+
+1. Sur un clone de Brenier hors de son dépôt, mesurer avant et après : la fin de tour après un check passé, celle qui a changé `Rentals`, celle qui a changé `Shared/`, en CPU et en durée murale, avec la méthode de `docs/performance/check-loop.md`.
+2. Séparer le temps de chaque étape, pour savoir ce qui pèse encore.
+3. Rejouer sur le clone une erreur de chaque sorte de l'arbitrage 36, point 2, et dire laquelle est vue en fin de tour et laquelle seulement en CI.
+4. Écrire les résultats dans `docs/performance/check-loop.md`, même défavorables.
+
+**Critères de décision**
+
+- Fin de tour après un check passé : 5 s au plus.
+- Fin de tour qui a changé du code : 60 s au plus en médiane, 90 s au plus dans tous les cas, sur une machine peu chargée.
+- Aucune erreur de règle, de compilation, de test unitaire ou de test d'architecture n'échappe à la fin de tour.
+- Si un critère manque, la préversion ne part pas : le ticket dit lequel et propose la suite, dont l'option B de l'arbitrage 36. L'étiquette attend l'accord du mainteneur.
 
 ## 8. Incréments suivants
 
