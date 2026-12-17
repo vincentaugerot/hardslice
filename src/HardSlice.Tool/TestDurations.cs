@@ -44,7 +44,7 @@ internal sealed class TestDurations(string? file, TimeProvider? clock = null)
         public List<Stop> Stopped { get; } = [];
     }
 
-    // Tests stopped Times times in a row with about the same time, the last one at At, in seconds since the Unix epoch.
+    // Tests stopped Times times in a row, the longest one after Seconds, the last one at At, in seconds since the Unix epoch.
     private sealed record Stop(double Seconds, int Times, long At, string Names)
     {
         public bool IsPartOf(IReadOnlyList<string>? names) => names is null || (Names != All && Names.Split(',').All(names.Contains));
@@ -103,7 +103,8 @@ internal sealed class TestDurations(string? file, TimeProvider? clock = null)
         Save(state);
     }
 
-    // Keeps that the tests of the scope were stopped after the time that was left to them.
+    // Keeps that the tests of the scope were stopped after the time that was left to them. A try with less time keeps the longest one:
+    // forgetting it would start the same tests again each time that the other steps leave a little more.
     public void KeepStopped(ModuleScope? scope, TimeSpan after)
     {
         var state = Load();
@@ -111,7 +112,7 @@ internal sealed class TestDurations(string? file, TimeProvider? clock = null)
         // Those stopped before with clearly less time were never given this one.
         var before = state.Stopped.FirstOrDefault(stopped => stopped.Names == names && after.TotalSeconds <= stopped.Seconds * Tolerance);
         state.Stopped.RemoveAll(stopped => stopped.Names == names);
-        state.Stopped.Add(new Stop(after.TotalSeconds, (before?.Times ?? 0) + 1, _clock.GetUtcNow().ToUnixTimeSeconds(), names));
+        state.Stopped.Add(new Stop(Math.Max(after.TotalSeconds, before?.Seconds ?? 0), (before?.Times ?? 0) + 1, _clock.GetUtcNow().ToUnixTimeSeconds(), names));
         state.Stopped.RemoveRange(0, Math.Max(0, state.Stopped.Count - MaxStopped));
         Save(state);
     }

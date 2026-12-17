@@ -178,7 +178,7 @@ public sealed class EndOfTurnTests : IDisposable
               later
             /home/dev/Demo/tests/Demo.IntegrationTests/bin/Debug/net10.0/Demo.IntegrationTests.dll (net10.0|x64) passed (14s 606ms)
             """;
-        const string message = "The build, the unit tests and the architecture tests passed. The integration tests of modules Bookings, Rooms and those outside every module did not run to their end: " + Limited;
+        const string message = "The build, the unit tests and the architecture tests passed. The integration tests of modules Bookings, Invoices, Rooms and those outside every module did not run to their end: " + Limited;
         Message(Stop(new FakeRunner().Stopping(IntegrationTests, lines))).ShouldBe("HardSlice: " + message);
 
         File.ReadAllText(Directory.EnumerateFiles(_hook.State, "passed-*.txt").ShouldHaveSingleItem()).ShouldBe(passed);
@@ -296,10 +296,7 @@ public sealed class EndOfTurnTests : IDisposable
     public void A_higher_level_runs_what_the_last_check_left_out(bool ignored)
     {
         if (ignored)
-        {
-            GitIn(_hook.Root, "rm", "--quiet", "--cached", "hardslice.json");
-            _hook.Solution.Write(".gitignore", "bin/\nobj/\nhardslice.json\n");
-        }
+            IgnoreSettings();
 
         Settings(LightLevel);
         Message(Stop(new FakeRunner())).ShouldContain("at the level light");
@@ -315,13 +312,59 @@ public sealed class EndOfTurnTests : IDisposable
         strict.Commands.ShouldContain(IntegrationTests);
     }
 
+    // Settings that can no longer be followed stop the next check even after one that passed, full or targeted, and even where git
+    // ignores hardslice.json: no record of a check that passed answers for them.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Invalid_settings_stop_the_check_after_one_that_passed(bool ignored, bool targeted)
+    {
+        if (ignored)
+            IgnoreSettings();
+        Settings(StrictLevel);
+        Message(Stop(new FakeRunner())).ShouldBe("HardSlice: the check passed.");
+        if (targeted)
+        {
+            _hook.Solution.Write(Bookings, "// changed by the agent\n");
+            Message(Stop(new FakeRunner())).ShouldStartWith("HardSlice: targeted check passed for modules Bookings, Rooms");
+        }
+
+        Settings("\"level\": \"fast\"");
+
+        foreach (var mode in new[] { "--changed", "--commit" })
+        {
+            var check = new FakeRunner();
+            var (code, _, refusal) = _hook.Check(check, mode);
+            code.ShouldBe(1, mode);
+            refusal.ShouldStartWith("error: hardslice.json: 'endOfTurn.level' is \"fast\"");
+            check.Commands.ShouldBeEmpty();
+
+            // A check that fails forgets the one that passed: pass it again, for the next mode to find its record.
+            Settings(StrictLevel);
+            _hook.Check(new FakeRunner()).ExitCode.ShouldBe(0);
+            if (targeted)
+            {
+                _hook.Solution.Write(Bookings, $"// changed again by the agent, {mode}\n");
+                _hook.Check(new FakeRunner(), "--changed").ExitCode.ShouldBe(0);
+            }
+
+            Settings("\"level\": \"fast\"");
+        }
+
+        var (exitCode, _, error) = Stop(new FakeRunner());
+        exitCode.ShouldBe(2);
+        error.ShouldContain("'endOfTurn.level' is \"fast\"");
+    }
+
     // The planned tests are those of Bookings, of Rooms, which reads it, and those outside every module. PB-176: past the limit, these are
-    // left out first, then those of Rooms, then all of them.
+    // left out first, then those of Rooms, then all of them. The message also names Invoices, which the targeted check never planned.
     [Theory]
     [InlineData(10, 10, 10, "Bookings, Rooms", true, null)]
-    [InlineData(10, 10, 100, "Bookings, Rooms", false, "The build, the unit tests, the architecture tests and the integration tests of modules Bookings, Rooms passed. The integration tests outside every module did not run: ")]
-    [InlineData(10, 200, 10, "Bookings", false, "The build, the unit tests, the architecture tests and the integration tests of module Bookings passed. The integration tests of module Rooms and those outside every module did not run: ")]
-    [InlineData(100, 10, 10, null, false, "The build, the unit tests and the architecture tests passed. The integration tests of modules Bookings, Rooms and those outside every module did not run: ")]
+    [InlineData(10, 10, 100, "Bookings, Rooms", false, "The build, the unit tests, the architecture tests and the integration tests of modules Bookings, Rooms passed. The integration tests of module Invoices and those outside every module did not run: ")]
+    [InlineData(10, 200, 10, "Bookings", false, "The build, the unit tests, the architecture tests and the integration tests of module Bookings passed. The integration tests of modules Invoices, Rooms and those outside every module did not run: ")]
+    [InlineData(100, 10, 10, null, false, "The build, the unit tests and the architecture tests passed. The integration tests of modules Bookings, Invoices, Rooms and those outside every module did not run: ")]
     public void Tests_known_not_to_fit_leave_out_those_outside_every_module_then_the_readers_then_all(int bookings, int rooms, int outside, string? tested, bool withOutside, string? message)
     {
         Stop(new FakeRunner()).ExitCode.ShouldBe(0);
@@ -438,6 +481,30 @@ public sealed class EndOfTurnTests : IDisposable
         Choose().ShouldBe((true, planned));
     }
 
+    // The time left changes from one turn to the next with the other steps: a try with less of it never forgets the longest one, which
+    // would start the same tests again for as long as the two alternate.
+    [Theory]
+    [InlineData(45, 30)]
+    [InlineData(30, 45)]
+    public void Tests_stopped_with_more_and_less_time_in_turn_no_longer_start(int first, int second)
+    {
+        var durations = new TestDurations(Path.Combine(_hook.State, "durations.txt"), new Clock { Seconds = 1_000_000 });
+        var smallest = new ModuleScope(["Bookings"], ["Bookings"], OutsideModules: false);
+
+        var started = new List<int>();
+        foreach (var seconds in Enumerable.Repeat(new[] { first, second }, 5).SelectMany(pair => pair))
+        {
+            if (durations.WereStopped(smallest, TimeSpan.FromSeconds(seconds), times: 2))
+                continue;
+            started.Add(seconds);
+            durations.KeepStopped(smallest, TimeSpan.FromSeconds(seconds));
+        }
+
+        started.Count.ShouldBeLessThanOrEqualTo(3);
+        durations.WereStopped(smallest, TimeSpan.FromSeconds(45), times: 2).ShouldBeTrue();
+        durations.WereStopped(smallest, TimeSpan.FromSeconds(60), times: 2).ShouldBeFalse();
+    }
+
     // Without a module that changed, no smaller run exists: every test starts twice, then none.
     [Fact]
     public void Every_test_stopped_twice_at_the_limit_no_longer_starts()
@@ -543,7 +610,7 @@ public sealed class EndOfTurnTests : IDisposable
 
         exitCode.ShouldBe(0, error);
         output.ShouldEndWith(
-            "==> The build, the unit tests and the architecture tests passed. The integration tests of modules Bookings, Rooms and those outside every module did not run to their end: "
+            "==> The build, the unit tests and the architecture tests passed. The integration tests of modules Bookings, Invoices, Rooms and those outside every module did not run to their end: "
             + Limited.Replace(" The full", $"{Environment.NewLine}==> The full", StringComparison.Ordinal) + Environment.NewLine);
         var end = new FakeRunner();
         Message(Stop(end)).ShouldStartWith("HardSlice: nothing that the check reads changed since it last ran. The build, ");
@@ -559,6 +626,12 @@ public sealed class EndOfTurnTests : IDisposable
 
         exitCode.ShouldBe(0);
         output.ShouldContain("The integration tests did not run to their end");
+    }
+
+    private void IgnoreSettings()
+    {
+        GitIn(_hook.Root, "rm", "--quiet", "--cached", "hardslice.json");
+        _hook.Solution.Write(".gitignore", "bin/\nobj/\nhardslice.json\n");
     }
 
     private void Settings(string endOfTurn) =>

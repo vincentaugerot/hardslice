@@ -147,14 +147,16 @@ internal sealed partial class CheckCommand(ICommandRunner runner, TextWriter out
     private int? IntegrationTests(Solution solution, ModuleScope? planned, EndOfTurn settings, EndOfTurnBudget? budget)
     {
         var scope = planned;
-        IReadOnlyList<string> modules = [];
+        // Every module that the message may have to name: those of the solution, which a targeted check leaves out too, and those planned.
+        IReadOnlyList<string> every = [];
         if (budget is not null)
         {
-            modules = planned?.Tested ?? ModuleScope.WithIntegrationTests(solution);
-            (var run, scope) = budget.Choose(planned, modules);
+            var modules = ModuleScope.WithIntegrationTests(solution);
+            every = planned is null ? modules : [.. modules.Union(planned.Tested, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+            (var run, scope) = budget.Choose(planned, planned?.Tested ?? modules);
             if (!run)
             {
-                Deferred = new DeferredTests(settings, [], modules);
+                Deferred = new DeferredTests(settings, [], every);
                 return null;
             }
         }
@@ -183,18 +185,18 @@ internal sealed partial class CheckCommand(ICommandRunner runner, TextWriter out
             var left = budget.Left > TimeSpan.Zero ? budget.Left : TimeSpan.Zero;
             var result = runner.RunWithin("dotnet", arguments, solution.Root, left);
             if (result.ExitCode is null)
-                return StoppedAtTheLimit(scope, modules, settings, left, result.Lines);
+                return StoppedAtTheLimit(scope, every, settings, left, result.Lines);
             if (result.ExitCode != 0)
                 return Failure;
         }
 
         report.Keep(scope, Stopwatch.GetElapsedTime(started));
         if (budget is not null && scope != planned)
-            Deferred = new DeferredTests(settings, scope!.Tested, [.. modules.Except(scope.Tested, StringComparer.Ordinal)]);
+            Deferred = new DeferredTests(settings, scope!.Tested, [.. every.Except(scope.Tested, StringComparer.Ordinal)]);
         return null;
     }
 
-    private int? StoppedAtTheLimit(ModuleScope? scope, IReadOnlyList<string> modules, EndOfTurn settings, TimeSpan after, IReadOnlyList<string> lines)
+    private int? StoppedAtTheLimit(ModuleScope? scope, IReadOnlyList<string> every, EndOfTurn settings, TimeSpan after, IReadOnlyList<string> lines)
     {
         if (lines.Count(IsFailedTest) is > 0 and var failed)
         {
@@ -205,7 +207,7 @@ internal sealed partial class CheckCommand(ICommandRunner runner, TextWriter out
         }
 
         durations?.KeepStopped(scope, after);
-        Deferred = new DeferredTests(settings, [], modules, Stopped: true);
+        Deferred = new DeferredTests(settings, [], every, Stopped: true);
         return null;
     }
 

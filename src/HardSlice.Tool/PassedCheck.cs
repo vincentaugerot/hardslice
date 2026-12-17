@@ -6,10 +6,10 @@ namespace HardSlice.Tool;
 // PB-147: the end hook runs the full check only when something that the check reads changed since it last passed on the solution.
 // The fingerprint of what it reads, in a git work tree only: the version of the tool, the build files of the folders above the
 // solution, the files that git sees at the root, in .config/, scripts/, .hardslice/ and every top-level folder that holds a project
-// of the .slnx, each by its path and its content, and the TODO(hardslice): markers, which the check also finds in the files that git
-// ignores. Its record, one file per solution beside the counts of StopRetries, holds the fingerprint on which the full check last
-// passed, then each line that the fingerprint hashed, and is removed as soon as the full check fails. Conservative: without git, with
-// an unreadable file or any doubt, there is no fingerprint, and the check runs.
+// of the .slnx, each by its path and its content, hardslice.json even when git ignores it, and the TODO(hardslice): markers, which the
+// check also finds in the files that git ignores. Its record, one file per solution beside the counts of StopRetries, holds the
+// fingerprint on which the full check last passed, then each line that the fingerprint hashed, and is removed as soon as the full
+// check fails. Conservative: without git, with an unreadable file or any doubt, there is no fingerprint, and the check runs.
 // PB-150: those lines tell which files changed since the full check last passed, from which the end hook picks the integration tests
 // of a targeted check (ModuleScope). A targeted check never writes the record: only a full check that passed does.
 // PB-172: the full check writes it whoever runs it, 'dotnet hardslice check', the pre-commit hook or the end hook, so that the end of
@@ -20,7 +20,7 @@ namespace HardSlice.Tool;
 // PB-174: a check that passed but for the integration tests that the limit of the end of a turn left out is no check that passed. It
 // has a record of its own, with what it left out, so that a turn that changes nothing does not run it again and says it again.
 // PB-176: so has the check of the level light, which runs no test. A higher level runs what the last check left out, without any other
-// change: the fingerprint reads hardslice.json, and the record holds the settings too, for a file that git ignores.
+// change, and settings that can no longer be followed stop the check after one that passed: the fingerprint always reads hardslice.json.
 internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, string currentDirectory)
 {
     public const string NothingChanged = "HardSlice: nothing that the check reads changed since it last passed.";
@@ -278,7 +278,8 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         if (ScannedFolders(solution) is not var (folders, whole))
             return null;
 
-        // Tracked files and untracked files that git does not ignore, relative to the root of the solution.
+        // Tracked files and untracked files that git does not ignore, relative to the root of the solution, and hardslice.json, which
+        // the check reads even when git ignores it.
         var listed = git.Capture("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], solution.Root, GitTimeout);
         if (listed.ExitCode != 0)
             return null;
@@ -304,6 +305,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         }
 
         var paths = listed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Append(SettingsMerge.FileName)
             .Distinct(StringComparer.Ordinal)
             .Where(path => whole || !path.Contains('/') || folders.Contains(path[..path.IndexOf('/')]))
             .Order(StringComparer.Ordinal);

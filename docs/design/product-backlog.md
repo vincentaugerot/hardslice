@@ -6755,6 +6755,7 @@ Statut : terminé le 17/12/2026, en local. **La CI reste à lancer**, à la fin 
 - Temps de l'arrêt : 3 s sont gardées dans le plafond.
 - Message : il dit le niveau dès que des tests n'ont pas tourné, vérification ciblée comprise. Quand tout a tourné, il reste `HardSlice: the check passed.`
 - Vérifié en local : `dotnet build`, `dotnet test` complet (2 027 tests) et `scripts/test-template.sh --only sample-hooks`, qui crée aussi une solution en `light` et une en `strict` et y passe `check`. Sur l'application d'exemple, la fin de tour en `light` a pris 7 s, et un test trop long a été arrêté en 61 s pour un plafond de 64 s.
+- Corrigé après relecture, puis vérifié en local par `dotnet test` et le groupe `sample-hooks` : un essai arrêté plus tôt n'efface plus le plus long, sans quoi deux temps restants qui alternent relançaient les mêmes tests sans fin. `hardslice.json` entre toujours dans l'empreinte, même ignoré par git, pour qu'un réglage invalide arrête la vérification après un succès retenu. Une vérification ciblée réduite nomme aussi les modules qu'elle n'avait pas prévus.
 - Vérifié ensuite par PB-177 : les durées sur Brenier et les neuf groupes de `scripts/test-template.sh`, dont `upgrade`, où l'attente sur `endOfTurn` a changé.
 
 **Résultat observable**
