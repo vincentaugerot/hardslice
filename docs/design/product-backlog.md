@@ -6717,7 +6717,15 @@ CI de ci/pb-174, chaque groupe vert
 
 ### PB-175 : Mesurer la nouvelle boucle sur Brenier, puis décider de la préversion
 
-Statut : à faire, après PB-174. Dernier de la série.
+Statut : fait le 17/12/2026, commité en local, rien n'est poussé. **La CI reste à lancer** sur toute la série PB-172 à PB-175, puisque rien ne part avant la publication du benchmark. **Un critère manque, donc la préversion ne part pas en l'état**, sans étiquette ni changement de version. Les mesures sont dans [la boucle de vérification](../performance/check-loop.md), section « PB-172 à PB-174 » :
+- Tenu : la fin de tour après un check passé prend 0,6 à 1,0 s, contre 62 à 149 s avant.
+- Tenu après une vérification complète passée en local : 31,0 s en médiane quand `Rentals` a changé, contre 67,5 s, et 28,4 s quand `Shared/` a changé, contre 146,3 s.
+- **Manqué à froid** : 61,0 et 61,2 s en médiane, au-dessus de 60 s à chacune des 11 exécutions. C'est l'état d'une solution après sa mise à niveau, et l'état ordinaire de Brenier, dont le hook pre-commit n'est pas activé.
+- Tenu : 61,4 s au plus, pour une limite de 90 s dans tous les cas.
+- Tenu : le marqueur, l'erreur de compilation, la violation de règle, le test unitaire et les deux erreurs de structure refusent la fin, 6 sur 6.
+- Les trois erreurs de test d'intégration ne sont plus vues qu'à la vérification complète, alors que `0.3.0-preview.7` les refusait en fin de tour. Aucune des 26 fins de tour n'a mené un test d'intégration à un verdict : les tests hors de tout module accompagnent toujours la portée et ne tiennent pas dans ce qui reste du plafond. Sur Brenier, l'option C se comporte comme l'option B.
+- Suite proposée, au choix du mainteneur : laisser d'abord à la CI les tests hors de tout module, garder les modules changés et leurs lecteurs, et sortir de l'état à froid (recommandée, environ 50 s d'après les mesures, à vérifier). Ou relever le plafond de Brenier à 90 s. Ou prendre l'option B de l'arbitrage 36, `endOfTurn.maxSeconds: 0`.
+- Vérifié en local : `dotnet build`, `dotnet test` complet et les neuf groupes de `scripts/test-template.sh`. Le groupe `upgrade` était rouge : sa sonde attendait les seules instructions de Copilot à fusionner depuis `0.3.0-preview.4`, alors que PB-173 a aussi changé `GEMINI.md`. Sonde corrigée, groupe relancé seul.
 
 **Contenu**
 
