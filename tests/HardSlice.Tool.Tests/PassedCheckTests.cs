@@ -159,6 +159,147 @@ public sealed class PassedCheckTests : IDisposable
         rerun.Commands.ShouldContain(FullBuild);
     }
 
+    // PB-172: the agent runs the check itself, then ends its turn: the end hook repeated it, 22 to 44 seconds for nothing on each run
+    // of PB-170 with the hooks.
+    [Theory]
+    [InlineData]
+    [InlineData("--commit")]
+    public void A_check_that_passed_lets_the_next_end_skip_it(params string[] arguments)
+    {
+        var check = new FakeRunner();
+        _hook.Check(check, arguments).ExitCode.ShouldBe(0);
+        check.Commands.ShouldContain(FullBuild);
+
+        var runner = new FakeRunner();
+        var (exitCode, output, _) = Stop(runner);
+
+        exitCode.ShouldBe(0);
+        runner.Commands.ShouldBeEmpty();
+        JsonNode.Parse(output)!["systemMessage"]!.GetValue<string>().ShouldBe(PassedCheck.NothingChanged);
+    }
+
+    [Fact]
+    public void A_check_run_by_hand_always_runs_whole()
+    {
+        _hook.Check(new FakeRunner()).ExitCode.ShouldBe(0);
+
+        var again = new FakeRunner();
+        var (exitCode, output, _) = _hook.Check(again);
+
+        exitCode.ShouldBe(0);
+        again.Commands.ShouldContain(FullBuild);
+        output.ShouldContain("==> Check passed");
+    }
+
+    [Fact]
+    public void The_check_of_a_commit_is_skipped_only_on_the_state_on_which_the_full_check_passed()
+    {
+        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
+        var skipped = new FakeRunner();
+        var (exitCode, output, error) = _hook.Check(skipped, "--commit");
+        exitCode.ShouldBe(0);
+        skipped.Commands.ShouldBeEmpty();
+        output.ShouldBe(PassedCheck.NothingChanged + Environment.NewLine);
+        error.ShouldBeEmpty();
+
+        _hook.Solution.Write("src/Demo/Program.cs", "var app = ;\n");
+        var failing = new FakeRunner().Failing(FullBuild, 1);
+        _hook.Check(failing, "--commit").ExitCode.ShouldBe(1);
+        failing.Commands.ShouldContain(FullBuild);
+    }
+
+    // What the check reads is the same before and after git add and git commit, a deleted file included: the commit of a change that
+    // the agent just verified does not run the check again.
+    [Fact]
+    public void Staging_then_committing_a_verified_change_keeps_the_check_that_passed()
+    {
+        File.Delete(Path.Combine(_hook.Root, "tests", "Demo.Tests", "ProgramTests.cs"));
+        _hook.Solution.Write("src/Demo/Program.cs", "var app = 2;\n");
+        _hook.Solution.Write("tests/Demo.Tests/RoomTests.cs", "// The tests of a room.\n");
+        _hook.Check(new FakeRunner()).ExitCode.ShouldBe(0);
+
+        Git("add", "--all");
+        var staged = new FakeRunner();
+        _hook.Check(staged, "--commit").ExitCode.ShouldBe(0);
+        staged.Commands.ShouldBeEmpty();
+
+        Git("commit", "--quiet", "--message", "Change the rooms");
+        var committed = new FakeRunner();
+        Stop(committed).ExitCode.ShouldBe(0);
+        committed.Commands.ShouldBeEmpty();
+    }
+
+    // A check that fails by hand removes the record too, of the hook or of an earlier check: the next end runs it, even on the state
+    // on which it passed before, since it just failed there.
+    [Fact]
+    public void A_check_that_fails_by_hand_is_run_again_at_the_next_end()
+    {
+        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
+        _hook.Check(new FakeRunner().Failing(FullBuild, 1, Hs010)).ExitCode.ShouldBe(1);
+
+        var runner = new FakeRunner();
+        Stop(runner).ExitCode.ShouldBe(0);
+
+        runner.Commands.ShouldContain(FullBuild);
+    }
+
+    [Fact]
+    public void A_file_changed_during_a_check_run_by_hand_is_verified_at_the_next_end()
+    {
+        var concurrent = new FakeRunner().After(FullBuild, () => _hook.Solution.Write("src/Demo/Program.cs", "var app = 3;\n"));
+        _hook.Check(concurrent).ExitCode.ShouldBe(0);
+
+        var runner = new FakeRunner();
+        Stop(runner).ExitCode.ShouldBe(0);
+
+        runner.Commands.ShouldContain(FullBuild);
+    }
+
+    // check --build runs no test: it neither counts as a check that passed nor forgets the last one.
+    [Fact]
+    public void The_build_after_an_edit_changes_no_record()
+    {
+        _hook.Check(new FakeRunner(), "--build").ExitCode.ShouldBe(0);
+        var first = new FakeRunner();
+        Stop(first).ExitCode.ShouldBe(0);
+        first.Commands.ShouldContain(FullBuild);
+
+        _hook.Check(new FakeRunner().Failing("dotnet build", 1), "--build").ExitCode.ShouldBe(1);
+        var second = new FakeRunner();
+        Stop(second).ExitCode.ShouldBe(0);
+        second.Commands.ShouldBeEmpty();
+    }
+
+    // The record is a shortcut, never a condition: outside git, or when the state directory cannot be written, here a file in its
+    // place, check keeps its verdict, its output and its exit code.
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    public void Without_git_or_a_writable_state_directory_check_keeps_its_verdict(bool inGit, int build)
+    {
+        using var outside = new HookHarness();
+        var root = inGit ? _hook.Root : outside.Root;
+        var state = Path.Combine(outside.State, "a-file");
+        File.WriteAllText(state, "");
+        foreach (var arguments in new string[][] { [], ["--commit"], [] })
+        {
+            var runner = new FakeRunner().Failing(FullBuild, build);
+            var output = new StringWriter();
+            var error = new StringWriter();
+
+            var exitCode = Cli.Run(["check", .. arguments], root, runner, output, error, TextReader.Null, _ => null, inGit ? state : outside.State);
+
+            exitCode.ShouldBe(build);
+            runner.Commands.ShouldContain(FullBuild);
+            output.ToString().Contains("==> Check passed", StringComparison.Ordinal).ShouldBe(build == 0);
+            error.ToString().ShouldBeEmpty();
+        }
+
+        Directory.EnumerateFiles(outside.State).ShouldBe([state]);
+    }
+
     // Outside a git repository, nothing tells what changed: the check always runs.
     [Fact]
     public void Outside_a_git_repository_the_check_always_runs()

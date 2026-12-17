@@ -30,6 +30,15 @@ internal sealed class HookHarness : IDisposable
         return (exitCode, output.ToString(), error.ToString());
     }
 
+    // Runs dotnet hardslice check in the solution, with the state directory of its hooks, as an agent, a human or the pre-commit hook does.
+    public (int ExitCode, string Output, string Error) Check(FakeRunner runner, params string[] arguments)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var exitCode = Cli.Run(["check", .. arguments], Root, runner, output, error, TextReader.Null, _ => null, State);
+        return (exitCode, output.ToString(), error.ToString());
+    }
+
     // A recorded payload, with the paths of its solution moved to the temporary one.
     public string Payload(string fixture) =>
         File.ReadAllText(Path.Combine(Fixtures, fixture)).Replace(RecordedRoot + "/", Root + "/").Replace($"\"{RecordedRoot}\"", $"\"{Root}\"");

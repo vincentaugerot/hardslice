@@ -75,7 +75,7 @@ dotnet hardslice explain HS016
 
 An unknown rule exits with code 2 and lists the rules that have a sheet.
 
-The solution also runs the check before each commit and in CI, both with `scripts/check.sh` without argument: see [the pre-commit hook and the generated CI](agent-loop.md#before-a-commit-and-in-ci).
+The solution also runs the check before each commit, unless it already passed on the same files, and in CI: see [the pre-commit hook and the generated CI](agent-loop.md#before-a-commit-and-in-ci).
 
 ### When check stops on a HardSlice file
 

@@ -100,8 +100,8 @@ public sealed class TargetedCheckTests : IDisposable
         Message(output).ShouldBe("HardSlice: the check passed.");
     }
 
-    // A targeted check that passes is never remembered as a full check: the next end without a change runs it again, and only the
-    // state on which the full check passed skips the check.
+    // PB-172: a targeted check that passed is remembered for its own state alone: the next end without a change skips it, the check of
+    // a commit runs whole, and any change runs the targeted check again.
     [Fact]
     public void A_targeted_check_that_passed_is_never_remembered_as_the_full_check()
     {
@@ -111,14 +111,81 @@ public sealed class TargetedCheckTests : IDisposable
         _hook.Solution.Write(module, "// changed by the agent\n");
 
         Message(Stop(new FakeRunner()).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+        var unchanged = new FakeRunner();
+        Message(Stop(unchanged).Output).ShouldBe(
+            "HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs before the commit.");
+        unchanged.Commands.ShouldBeEmpty();
+
+        _hook.Solution.Write(module, "// changed again by the agent\n");
         var again = new FakeRunner();
         Message(Stop(again).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
         again.Commands.ShouldContain(FullBuild);
+        again.Commands.ShouldNotContain(IntegrationTests);
 
         _hook.Solution.Write(module, original);
         var skipped = new FakeRunner();
         Message(Stop(skipped).Output).ShouldBe(PassedCheck.NothingChanged);
         skipped.Commands.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void A_targeted_check_that_passed_never_skips_the_check_of_the_commit()
+    {
+        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
+        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        Message(Stop(new FakeRunner()).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+
+        var commit = new FakeRunner();
+        _hook.Check(commit, "--commit").ExitCode.ShouldBe(0);
+
+        commit.Commands.ShouldContain(IntegrationTests);
+    }
+
+    // The full check that the agent ran itself is the reference of the next targeted check.
+    [Fact]
+    public void A_change_of_a_module_after_a_check_run_by_hand_runs_a_targeted_check()
+    {
+        _hook.Check(new FakeRunner()).ExitCode.ShouldBe(0);
+        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+
+        var runner = new FakeRunner();
+        Message(Stop(runner).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+
+        runner.Commands.ShouldContain(FullBuild);
+        runner.Commands.ShouldNotContain(IntegrationTests);
+    }
+
+    // The full check may fail on an integration test that the targeted check left out: once it did, the targeted check that passed on
+    // the same files no longer lets the agent finish.
+    [Fact]
+    public void A_full_check_that_fails_forgets_the_targeted_check_that_passed_on_the_same_files()
+    {
+        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
+        _hook.Solution.Write("src/Demo/Features/Bookings/BookingsModule.cs", "// changed by the agent\n");
+        Message(Stop(new FakeRunner()).Output).ShouldBe(string.Format(Targeted, "modules Bookings, Rooms"));
+        const string failure = "failed Demo.IntegrationTests.Features.Reports.GetReportTests.Reads_the_rooms";
+        _hook.Check(new FakeRunner().Failing(IntegrationTests, 1, failure)).ExitCode.ShouldBe(1);
+
+        var runner = new FakeRunner().Failing(IntegrationTests, 1, failure);
+        var (exitCode, _, error) = Stop(runner);
+
+        exitCode.ShouldBe(2);
+        error.ShouldContain(failure);
+    }
+
+    // A file that changed while the targeted check ran was perhaps not seen by it: the next end runs it again.
+    [Fact]
+    public void A_file_changed_during_a_targeted_check_runs_it_again()
+    {
+        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
+        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        var concurrent = new FakeRunner().After(FullBuild, () => _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed meanwhile\n"));
+        Message(Stop(concurrent).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+
+        var runner = new FakeRunner();
+        Message(Stop(runner).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+
+        runner.Commands.ShouldContain(FullBuild);
     }
 
     // A targeted check that fails keeps the record of the full check, which still tells what changed since: once fixed, the next end

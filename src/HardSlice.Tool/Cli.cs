@@ -15,6 +15,8 @@ internal static class Cli
                           Warns, without failing, when the item templates of dotnet new are not at its version.
           check --build   The incremental build alone, errors only, then the TODO(hardslice): markers:
                           the verification after an edit. Its success does not mean the work is done.
+          check --commit  The full check of the pre-commit hook: it runs nothing when, in a git work tree, nothing that
+                          check reads changed since the full check last passed, whoever ran it.
           explain <rule>  Prints the sheet of a HardSlice rule, such as HS016.
           protected       Reads paths relative to the root of the solution on the standard input, separated by NUL
                           characters (git diff --name-only -z, recommended) or one per line, and lists those that agents
@@ -41,7 +43,7 @@ internal static class Cli
                           The hooks of an agent: reads the payload of the CLI on the standard input, refuses the edit
                           of a protected file, runs check --build after the edit of a .cs file and check before the
                           agent hands back, unless, in a git work tree, nothing that check reads changed since it last
-                          passed, and answers the way the CLI hands it to its agent. When only module folders changed
+                          passed, here or run by the agent itself, and answers the way the CLI hands it to its agent. When only module folders changed
                           since, that check runs only the integration tests of those modules, of the modules that read
                           them and of no module: the full check runs before the commit and in CI.
                           hook claude PreToolUse|PostToolUse|Stop     Claude Code, .claude/settings.json: code 2,
@@ -55,7 +57,7 @@ internal static class Cli
           --help, -h      Prints this help, or after a command the help of that command alone, such as upgrade --help.
           --version       Prints the version of the tool.
 
-        Exit codes of check and check --build: 0 the check passed, 1 a step failed, 2 a wrong command line only.
+        Exit codes of check and its modes: 0 the check passed, 1 a step failed, 2 a wrong command line only.
         Exit codes of upgrade: 0 nothing left to merge (merged files listed, to review), 1 the upgrade failed (with a change in the
         git tree, nothing is written), 2 a wrong command line, 3 conflicts to resolve or files left to merge or to review, listed.
         Exit codes of explain: 0 the sheet printed, 2 a rule without a sheet or a wrong command line.
@@ -100,7 +102,8 @@ internal static class Cli
         return string.Join(Environment.NewLine, help);
     }
 
-    // Where the end hook counts its relaunches for each failure, one file per session, in a folder of the user: a shared folder,
+    // Where the end hook counts its relaunches for each failure, one file per session, and where the last check that passed is kept,
+    // one file per solution, in a folder of the user: a shared folder,
     // created by the first account of the machine that ran a hook, would refuse the writes of every other account.
     public static string HookStateDirectory { get; } = UserStateDirectory(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Path.GetTempPath(), Environment.UserName);
@@ -131,12 +134,14 @@ internal static class Cli
                 error.WriteLine($"error: hook takes a CLI and one of its events: {forms}. Unknown arguments: '{string.Join(' ', args[1..])}'.");
                 return CheckCommand.Failure;
             case ["check"]:
-                return new CheckCommand(runner, output, error).Run(currentDirectory, CheckMode.Full);
+                return FullCheck(currentDirectory, runner, output, error, environment, hookStateDirectory, unlessPassed: false);
+            case ["check", "--commit"]:
+                return FullCheck(currentDirectory, runner, output, error, environment, hookStateDirectory, unlessPassed: true);
             case ["check", "--build"]:
                 return new CheckCommand(runner, output, error).Run(currentDirectory, CheckMode.Build);
             case ["check", ..]:
                 // Only the modes of the hooks reduce the verification; no option skips a step of the full check.
-                error.WriteLine($"error: check takes no argument, or --build for the incremental build alone. Unknown arguments: '{string.Join(' ', args[1..])}'.");
+                error.WriteLine($"error: check takes no argument, --build for the incremental build alone, or --commit for the check of the pre-commit hook. Unknown arguments: '{string.Join(' ', args[1..])}'.");
                 return UsageError;
             case ["explain", var ruleId]:
                 return Explain(ruleId, output, error);
@@ -171,6 +176,26 @@ internal static class Cli
                 error.WriteLine(Usage);
                 return UsageError;
         }
+    }
+
+    // PB-172: the full check, whose result is kept for the end hook and the pre-commit hook. Run by hand or in CI, it always runs
+    // whole: only --commit, of the pre-commit hook, skips it on a state on which it already passed. The record never changes the
+    // verdict nor the exit code: without git or a state directory, there is none.
+    private static int FullCheck(
+        string currentDirectory, ICommandRunner runner, TextWriter output, TextWriter error,
+        Func<string, string?> environment, string stateDirectory, bool unlessPassed)
+    {
+        var passedCheck = new PassedCheck(new ProcessRunner(environment), stateDirectory, currentDirectory);
+        var snapshot = passedCheck.Read();
+        if (unlessPassed && passedCheck.PassedOn(snapshot))
+        {
+            output.WriteLine(PassedCheck.NothingChanged);
+            return 0;
+        }
+
+        var exitCode = new CheckCommand(runner, output, error).Run(currentDirectory, CheckMode.Full);
+        passedCheck.Keep(snapshot, targeted: false, passed: exitCode == 0);
+        return exitCode;
     }
 
     private static int Upgrade(string currentDirectory, ICommandRunner runner, TextWriter output, TextWriter error, bool? sample) =>

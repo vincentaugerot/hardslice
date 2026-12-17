@@ -56,9 +56,10 @@
 # It proves that check --build, and the hook after an edit that runs it, restore once after an edit of a project that changes no package, then no more,
 # restore a package added and build with it, and say that a project without obj/ has never been restored.
 # Then, in a temporary git repository of the solution, the pre-commit hook of .githooks/, turned on as AGENTS.md says, refuses a commit
-# that breaks HS010 and accepts a compliant one, and the job protected-files of .github/workflows/hardslice.yml fails on a change of
+# that breaks HS010, accepts a compliant one and skips a check that already passed, the end hook does not repeat the check that
+# scripts/check.sh just passed, and the job protected-files of .github/workflows/hardslice.yml fails on a change of
 # scripts/check.sh until the label hardslice-approved is set. In both variants, actionlint validates that workflow.
-# In both variants, it checks the modes of both scripts: any argument but --build exits with code 2, --build prints the errors of dotnet build alone
+# In both variants, it checks the modes of both scripts: any argument but --build and --commit exits with code 2, --build prints the errors of dotnet build alone
 # and runs no test, and both modes fail on TODO(hardslice): markers left in the code and in a test, naming each file and line.
 # Finally generates the template with --no-sample, proves the result holds no trace of the Bookings sample, passes both scripts and the getting started path,
 # and that seeded violations of HS000, HS001, HS003, HS004, HS005, HS006, HS007, HS008, HS009, HS010, HS011, HS013, HS014, HS015, HS016, HS017, HS018, HS020, HS901 and HS902 still fail them, and HS019 still reaches the compiler log: without the sample, the rules keep their targets.
@@ -1877,7 +1878,7 @@ run_check_mode() {
 
 # The modes of the check scripts (PB-045), with a domain type of module <module> for HS010 and the TODO(hardslice): markers seeded
 # at the end of <code-file> and <test-file>, relative to the root of the solution and restored at the end:
-# - any argument but --build exits with code 2 before building;
+# - any argument but --build and --commit, the mode of the pre-commit hook, exits with code 2 before building;
 # - --build runs the build alone and fails with its errors alone, each line as dotnet build prints it but for the project
 #   MSBuild appends, and says that only the full check decides;
 # - both modes fail while a marker is left, after their other steps, and name each file and line.
@@ -1891,11 +1892,11 @@ probe_check_modes() {
   local arguments
 
   for script in check.sh check.ps1; do
-    for arguments in "--affected" "--build --build" "build"; do
+    for arguments in "--affected" "--build --build" "build" "--commit --build"; do
       status=0
       # shellcheck disable=SC2086 # Each case is split into its arguments.
       check_output="$(run_check_mode "$script" $arguments 2>&1)" || status=$?
-      if [[ "$status" != 2 || "$check_output" != "error: scripts/$script takes no argument, or --build for the incremental build alone. Unknown arguments: '$arguments'." ]]; then
+      if [[ "$status" != 2 || "$check_output" != "error: scripts/$script takes no argument, --build for the incremental build alone, or --commit for the check of the pre-commit hook. Unknown arguments: '$arguments'." ]]; then
         printf '%s\n' "$check_output" >&2
         echo "error: scripts/$script $arguments exited with code $status instead of refusing the arguments with code 2." >&2
         exit 1
@@ -2520,7 +2521,7 @@ probe_ci_paths_ignore() {
   echo "    CI: the job check passes without the check on a push or a pull request that changes docs/ alone, and runs it on any other change, on the first push of a branch and without ci.pathsIgnore"
 }
 
-# PB-048: the pre-commit hook of .githooks/ and the CI of .github/workflows/hardslice.yml, which both run scripts/check.sh without argument.
+# PB-048: the pre-commit hook of .githooks/ and the CI of .github/workflows/hardslice.yml, which both run scripts/check.sh, the hook with --commit.
 # In a temporary git repository of the solution, the hook turned on with the commands of AGENTS.md refuses a commit that breaks HS010
 # and accepts a compliant one; the job protected-files of the workflow fails on a change of scripts/check.sh until a maintainer
 # sets the label, and passes a change of documentation. The repository is then removed, the solution left as it was.
@@ -2601,13 +2602,26 @@ CODE
   echo "    pre-commit: a compliant commit passes the check and is accepted"
 
   # PB-147: in a git work tree, the end hook does not run the check again while nothing that it reads changed since it passed: a
-  # change of docs/ keeps it, an untracked file of a project folder runs it again.
+  # change of docs/ keeps it, an untracked file of a project folder runs it again. PB-172: the check that passed is here the one of
+  # the pre-commit hook, which skips its own when nothing changed since.
   run_hook codex Stop "$(codex_payload Stop "" false)"
-  if [[ "$hook_status" != 0 || -n "$hook_error" || "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: the check passed."}' ]]; then
+  if [[ "$hook_status" != 0 || -n "$hook_error" ||
+    "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: nothing that the check reads changed since it last passed."}' ]]; then
     printf '%s\n' "$hook_error" >&2
-    echo "error: the Stop hook of Codex did not pass the check on the committed solution (code $hook_status)." >&2
+    cat "$work/hook-output" >&2
+    echo "error: the Stop hook of Codex ran the check again after the one of the pre-commit hook passed (code $hook_status)." >&2
     exit 1
   fi
+  printf 'The rooms open on Sundays too.\n' >> "$app/docs/decisions.md"
+  commit_status=0
+  commit_output="$(app_git commit --amend --all --no-edit 2>&1)" || commit_status=$?
+  if [[ "$commit_status" != 0 || "$(app_git rev-parse HEAD^)" != "$baseline" ]] || grep -Fq "==> Building" <<< "$commit_output" ||
+    ! grep -Fxq "HardSlice: nothing that the check reads changed since it last passed." <<< "$commit_output"; then
+    printf '%s\n' "$commit_output" >&2
+    echo "error: the pre-commit hook ran the check again on a commit of docs/ alone after it passed (code $commit_status)." >&2
+    exit 1
+  fi
+  echo "    pre-commit: a check that passed lets the next end of the agent and the next commit skip it"
   printf 'The rooms open at eight.\n' >> "$app/docs/decisions.md"
   run_hook codex Stop "$(codex_payload Stop "" false)"
   if [[ "$hook_status" != 0 || -n "$hook_error" ||
@@ -2660,6 +2674,15 @@ CODE
     echo "error: the Stop hook of Codex did not pass a targeted check on module $module after a change of its test folder alone (code $hook_status)." >&2
     exit 1
   fi
+  # PB-172: the targeted check that passed does not run again while nothing changes, and never replaces the check of the commit.
+  run_hook codex Stop "$(codex_payload Stop "" false)"
+  if [[ "$hook_status" != 0 || -n "$hook_error" ||
+    "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs before the commit."}' ]]; then
+    printf '%s\n' "$hook_error" >&2
+    cat "$work/hook-output" >&2
+    echo "error: the Stop hook of Codex ran the targeted check again although nothing changed since it passed (code $hook_status)." >&2
+    exit 1
+  fi
   app_git add "$probe_test"
   commit_status=0
   commit_output="$(app_git commit --message "Add a test of another module" 2>&1)" || commit_status=$?
@@ -2671,6 +2694,24 @@ CODE
     exit 1
   fi
   app_git rm --quiet --cached "$probe_test"
+  rm "${app:?}/${probe_test:?}"
+  # PB-172: the agent runs the check script itself, then ends its turn: the end hook does not repeat the check, and a later change of a
+  # module folder runs a targeted one.
+  if ! commit_output="$(cd "$app" && bash scripts/check.sh 2>&1)"; then
+    printf '%s\n' "$commit_output" >&2
+    echo "error: scripts/check.sh failed on $app_name once the failing test is removed." >&2
+    exit 1
+  fi
+  SECONDS=0
+  run_hook codex Stop "$(codex_payload Stop "" false)"
+  if [[ "$hook_status" != 0 || -n "$hook_error" ||
+    "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: nothing that the check reads changed since it last passed."}' ]]; then
+    printf '%s\n' "$hook_error" >&2
+    cat "$work/hook-output" >&2
+    echo "error: the Stop hook of Codex repeated the check that scripts/check.sh had just passed (code $hook_status)." >&2
+    exit 1
+  fi
+  echo "    end hook in git: the check that scripts/check.sh just passed is not repeated (${SECONDS} s)"
   write_targeted_probe "$app_name.IntegrationTests.Probes"
   run_hook codex Stop "$(codex_payload Stop "" false)"
   if [[ "$hook_status" != 2 || "$hook_error" != *"The targeted check probe ran."* ||

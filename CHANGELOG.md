@@ -11,6 +11,8 @@ Every version of the three packages, `HardSlice.Templates`, `HardSlice.Analyzers
 
 ### Changed
 
+- In a git work tree, the hook before an agent hands back no longer repeats the check that the agent just passed: `dotnet hardslice check`, run by a check script, by hand or by the pre-commit hook, now keeps that it passed and on which files, as only the end hook did. A check that fails makes the tool forget the one that passed before it. A targeted check that passed is kept apart, for its own files: the next end without a change does not run it again, and it never counts as the full check. `check` run by hand and in CI still runs every step, with the same verdict and exit codes.
+- The pre-commit hook runs `scripts/check.sh --commit`, a new mode of both check scripts and of `dotnet hardslice check`: the full check, skipped when it already passed on the same files. Staging a deleted file no longer changes what the check reads. `dotnet hardslice upgrade` brings the hook and the scripts, which are protected files.
 - `AppFactory` refuses to start `OutboxPublisher` on the database that the tests share, with `KeepHostedService<OutboxPublisher>()`, once the application has an after-commit handler: that publisher reserves the due messages of every test, and the tests that wrote them no longer publish them. The message names the two ways out, an isolated database or `app.PublishOutboxAsync()`.
 
 ### Fixed

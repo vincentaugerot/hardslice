@@ -166,35 +166,36 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
     // steps of the check: they run on git itself, even when the runner of the steps is replaced.
     // PB-150: when every file changed since the full check last passed lies in a module folder, the check is targeted: the build,
     // the unit and architecture tests in full, and the integration tests of those modules, of the modules that read them and of no
-    // module (ModuleScope). Its success is never recorded as a full check that passed: the next end of the agent runs the targeted
-    // check again, and the full check runs before the commit and in CI. Its failure keeps the record of the full check, which still
-    // tells what changed since. Anything else, or no full check that passed yet, runs the full check.
+    // module (ModuleScope). Its success is never recorded as a full check that passed: the full check runs before the commit and in
+    // CI. Its failure keeps the record of the full check, which still tells what changed since. Anything else, or no full check that
+    // passed yet, runs the full check.
+    // PB-172: the full check that passed may be the one that the agent ran itself, with scripts/check.sh, and a targeted check that
+    // passed does not run again either while nothing changes.
     private int BeforeHandingBack(JsonElement payload, string currentDirectory)
     {
         var retries = new StopRetries(stateDirectory, cli.Name, cli.SessionId(payload) ?? "unknown");
         var passedCheck = new PassedCheck(new ProcessRunner(environment), stateDirectory, currentDirectory);
         var snapshot = passedCheck.Read();
-        if (snapshot is not null && passedCheck.PassedOn(snapshot.Fingerprint))
+        if (passedCheck.PassedOn(snapshot) || passedCheck.TargetedPassedOn(snapshot))
         {
             retries.Forget();
-            return cli.LetFinish(PassedCheck.NothingChanged, output);
+            return cli.LetFinish(passedCheck.PassedOn(snapshot) ? PassedCheck.NothingChanged : PassedCheck.NothingChangedSinceTargeted, output);
         }
 
         var scope = Scope(passedCheck, snapshot, currentDirectory);
         var (exitCode, failure, _, stoppedOnProtectedFile) = Check(currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope);
+        passedCheck.Keep(snapshot, targeted: scope is not null, passed: exitCode == 0);
         if (exitCode == 0)
         {
             // The agent wrote its last message before this check: only the user can learn that it passed.
             retries.Forget();
-            if (scope is not null)
-                return cli.LetFinish($"HardSlice: targeted check passed for {CheckCommand.Modules(scope.Tested)}. The full check runs before the commit.", output);
-
-            passedCheck.Passed(snapshot);
-            return cli.LetFinish("HardSlice: the check passed.", output);
+            return cli.LetFinish(
+                scope is null
+                    ? "HardSlice: the check passed."
+                    : $"HardSlice: targeted check passed for {CheckCommand.Modules(scope.Tested)}. The full check runs before the commit.",
+                output);
         }
 
-        if (scope is null)
-            passedCheck.Forget();
         var stopHookActive = StopHookActive(payload);
         if (stoppedOnProtectedFile)
             return ForAMaintainer(retries, failure, stopHookActive);

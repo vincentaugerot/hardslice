@@ -3,13 +3,18 @@
 # in their clone, as AGENTS.md says, from the root of the solution:
 #   chmod +x .githooks/pre-commit        (macOS, Linux: dotnet new does not keep the executable bit)
 #   git config core.hooksPath .githooks
-# It checks the working tree, changes left out of the commit included. git commit --no-verify skips it: the CI of
+# It checks the working tree, changes left out of the commit included, and runs nothing when the full check, run by an agent, a human
+# or this hook, already passed on the same files: an end of turn that ran only some of the integration tests never counts. git commit --no-verify skips it: the CI of
 # .github/workflows/hardslice.yml runs the same check on every push to main and every pull request.
 set -euo pipefail
 
 check="$(dirname "${BASH_SOURCE[0]}")/../scripts/check.sh"
-echo "HardSlice: running scripts/check.sh before the commit."
-if ! bash "$check"; then
+# git gives its hooks the index of the commit, and its folder in a linked worktree: without them, the check reads the files as it does
+# outside a hook.
+# shellcheck disable=SC2046 # Each name is a variable to unset.
+unset $(git rev-parse --local-env-vars)
+echo "HardSlice: running scripts/check.sh --commit before the commit."
+if ! bash "$check" --commit; then
   echo "HardSlice: the check fails, so the commit is refused. Fix the failure above, then commit again." >&2
   exit 1
 fi

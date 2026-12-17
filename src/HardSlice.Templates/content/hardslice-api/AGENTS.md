@@ -128,7 +128,7 @@ Both scripts restore the local tools, then run `dotnet hardslice check`: it buil
 
 **You are not done until the check script exits 0.** Do not hand back, report success or commit while it fails. If it cannot pass without breaking a rule, stop and explain the conflict instead.
 
-Once a human turns it on in their clone, with `chmod +x .githooks/pre-commit` (macOS, Linux) then `git config core.hooksPath .githooks`, `.githooks/pre-commit` runs `scripts/check.sh` and refuses a commit while it fails: never turn it on yourself, nor skip it with `--no-verify`. CI, `.github/workflows/hardslice.yml`, runs the same check on every push to `main` and every pull request, but one that changes only the paths of `ci.pathsIgnore` in `hardslice.json`, those of `docs/` by default.
+Once a human turns it on in their clone, with `chmod +x .githooks/pre-commit` (macOS, Linux) then `git config core.hooksPath .githooks`, `.githooks/pre-commit` runs `scripts/check.sh --commit`, the same check unless it already passed on the same files, and refuses a commit while it fails: never turn it on yourself, nor skip it with `--no-verify`. CI, `.github/workflows/hardslice.yml`, runs the same check on every push to `main` and every pull request, but one that changes only the paths of `ci.pathsIgnore` in `hardslice.json`, those of `docs/` by default.
 
 ## Agent kit
 

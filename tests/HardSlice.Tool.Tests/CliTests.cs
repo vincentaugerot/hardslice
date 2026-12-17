@@ -37,17 +37,20 @@ public sealed class CliTests
         error.ShouldContain("Rules with a sheet: HS000, HS001");
     }
 
-    // No option skips a step of the full check: --build, the mode of the hook after an edit, is the only argument.
+    // No option skips a step of the full check: --build, the mode of the hook after an edit, and --commit,
+    // that of the pre-commit hook, are the only arguments.
     [Theory]
     [InlineData("--skip-integration-tests")]
     [InlineData("--no-build")]
     [InlineData("--affected")]
+    [InlineData("--commit", "--build")]
+    [InlineData("--Commit")]
     [InlineData("--build", "--build")]
     [InlineData("--build", "--no-restore")]
     [InlineData("build")]
     [InlineData("--build", "--help")]
     [InlineData("-h", "--build")]
-    public void Check_refuses_any_argument_but_build_with_exit_code_2(params string[] arguments)
+    public void Check_refuses_any_argument_but_its_modes_with_exit_code_2(params string[] arguments)
     {
         var runner = new FakeRunner();
         var error = new StringWriter();
@@ -57,7 +60,7 @@ public sealed class CliTests
         exitCode.ShouldBe(2);
         runner.Commands.ShouldBeEmpty();
         error.ToString().ShouldBe(
-            $"error: check takes no argument, or --build for the incremental build alone. Unknown arguments: '{string.Join(' ', arguments)}'.{Environment.NewLine}");
+            $"error: check takes no argument, --build for the incremental build alone, or --commit for the check of the pre-commit hook. Unknown arguments: '{string.Join(' ', arguments)}'.{Environment.NewLine}");
     }
 
     [Theory]
@@ -81,6 +84,7 @@ public sealed class CliTests
         exitCode.ShouldBe(0);
         output.ShouldContain("check");
         output.ShouldContain("check --build");
+        output.ShouldContain("check --commit");
         output.ShouldContain("explain <rule>");
         output.ShouldContain("upgrade");
         output.ShouldContain("Exit codes of upgrade: 0 nothing left to merge (merged files listed, to review), 1 the upgrade failed");
@@ -182,8 +186,10 @@ public sealed class CliTests
                               Warns, without failing, when the item templates of dotnet new are not at its version.
               check --build   The incremental build alone, errors only, then the TODO(hardslice): markers:
                               the verification after an edit. Its success does not mean the work is done.
+              check --commit  The full check of the pre-commit hook: it runs nothing when, in a git work tree, nothing that
+                              check reads changed since the full check last passed, whoever ran it.
 
-            Exit codes of check and check --build: 0 the check passed, 1 a step failed, 2 a wrong command line only.
+            Exit codes of check and its modes: 0 the check passed, 1 a step failed, 2 a wrong command line only.
             """,
         ["explain"] = """
             Usage: dotnet hardslice explain <rule>
@@ -231,7 +237,7 @@ public sealed class CliTests
                               The hooks of an agent: reads the payload of the CLI on the standard input, refuses the edit
                               of a protected file, runs check --build after the edit of a .cs file and check before the
                               agent hands back, unless, in a git work tree, nothing that check reads changed since it last
-                              passed, and answers the way the CLI hands it to its agent. When only module folders changed
+                              passed, here or run by the agent itself, and answers the way the CLI hands it to its agent. When only module folders changed
                               since, that check runs only the integration tests of those modules, of the modules that read
                               them and of no module: the full check runs before the commit and in CI.
                               hook claude PreToolUse|PostToolUse|Stop     Claude Code, .claude/settings.json: code 2,

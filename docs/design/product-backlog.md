@@ -6611,7 +6611,12 @@ Le mainteneur, le 16/12/2026, pendant les runs de PB-170 : les tests lancés à 
 
 ### PB-172 : Ne pas relancer en fin de tour la vérification que l'agent vient de passer
 
-Statut : à faire. Arbitrage 36, point 3. Premier de la série, sans perte de contrôle.
+Statut : fait le 17/12/2026, commité en local, rien n'est poussé. **La CI reste à lancer** : seuls `dotnet build`, `dotnet test` et le groupe `sample-hooks` de `scripts/test-template.sh` ont tourné en local, puisque rien ne part avant la publication du benchmark. Arbitrage 36, point 3, option C validée par le mainteneur le 17/12/2026. Premier de la série, sans perte de contrôle. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
+- `dotnet hardslice check` enregistre la vérification complète qui passe, ou l'oublie quand elle échoue, qui que soit celui qui la lance. Sur un clone de Brenier amené à la version de ce commit, `scripts/check.sh` a pris 229 s, puis la fin de tour 0,6 s, trois fois de suite, sans build ni test, et le commit 0,9 s.
+- Une vérification ciblée passée a son propre enregistrement, avec l'empreinte de la vérification complète qu'elle complète. Une vérification complète qui échoue ensuite sur les mêmes fichiers l'oublie : un test d'intégration que la ciblée laisse de côté ne peut pas échouer à la main puis passer en fin de tour. En contrepartie, la fin de tour qui suit un `check` en échec est complète, sauf si l'agent a relancé `check` avec succès.
+- Le hook pre-commit lance `scripts/check.sh --commit`, nouveau mode des deux scripts et de `check`, puisque `check` sans argument relance toujours tout. Passer par le script restaure l'outil : sans lui, `dotnet hardslice` sort avec `0` et le commit passerait sans vérification.
+- Ajouté au ticket : un fichier suivi supprimé n'a plus de ligne dans l'empreinte, et le hook pre-commit retire les variables que git donne à ses hooks. Sans cela, `git add` d'une suppression, ou `git commit -a`, changeait l'empreinte et relançait la vérification au commit.
+- Limite : un agent dont le bac à sable n'écrit que dans la solution, comme Codex par défaut, ne peut pas enregistrer sa vérification, et le hook de fin la relance (`docs/agent-loop.md`).
 
 **Résultat observable**
 

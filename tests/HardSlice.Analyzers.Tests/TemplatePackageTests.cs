@@ -4574,10 +4574,11 @@ public sealed class TemplatePackageTests
             .ShouldBeEmpty("AGENTS.md cites paths that the generated solution does not contain.");
     }
 
-    // PB-048: the pre-commit hook and the CI of the generated solution run the check script without argument, and the CI uses the
+    // PB-048: the pre-commit hook and the CI of the generated solution run the check script, the CI without argument, always whole, and
+    // the hook with --commit, which skips a check that already passed on the same files (PB-172), and the CI uses the
     // actions of the CI of this repository at the same pins, which its generated-workflow job reproduces on the generated solution.
     [Fact]
-    public void Pre_commit_hook_and_CI_run_the_check_script_without_argument_with_the_pinned_actions_of_the_repository()
+    public void Pre_commit_hook_and_CI_run_the_check_script_with_the_pinned_actions_of_the_repository()
     {
         var repositoryRoot = FindRepositoryRoot();
         var templateRoot = TemplateRoot(repositoryRoot);
@@ -4587,7 +4588,8 @@ public sealed class TemplatePackageTests
 
         preCommit.ShouldStartWith("#!/usr/bin/env bash\n");
         preCommit.ShouldContain("check=\"$(dirname \"${BASH_SOURCE[0]}\")/../scripts/check.sh\"");
-        preCommit.ShouldContain("if ! bash \"$check\"; then");
+        preCommit.ShouldContain("\nunset $(git rev-parse --local-env-vars)\n");
+        preCommit.ShouldContain("if ! bash \"$check\" --commit; then");
         Regex.Matches(workflow, @"^\s+run: (?<command>.+)$", RegexOptions.Multiline).Select(match => match.Groups["command"].Value.TrimEnd())
             .ShouldBe(["|", "bash scripts/check.sh", "|"]);
         // PB-159, Brenier 2 and 20: no paths-ignore under on, which would leave a pull request waiting for a required check that never

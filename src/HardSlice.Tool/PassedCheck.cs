@@ -12,9 +12,15 @@ namespace HardSlice.Tool;
 // an unreadable file or any doubt, there is no fingerprint, and the check runs.
 // PB-150: those lines tell which files changed since the full check last passed, from which the end hook picks the integration tests
 // of a targeted check (ModuleScope). A targeted check never writes the record: only a full check that passed does.
+// PB-172: the full check writes it whoever runs it, 'dotnet hardslice check', the pre-commit hook or the end hook, so that the end of
+// the agent does not repeat the check that the agent just passed. A targeted check that passed has a record of its own, for its own
+// fingerprint and the full check that it completes: it lets the next end without a change skip it, never the check of a commit.
 internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, string currentDirectory)
 {
     public const string NothingChanged = "HardSlice: nothing that the check reads changed since it last passed.";
+
+    public const string NothingChangedSinceTargeted =
+        "HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs before the commit.";
 
     // Version 2 since PB-150, whose record holds the lines of the fingerprint after it.
     private const string Header = "hardslice-passed-check 2";
@@ -54,8 +60,40 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         }
     }
 
-    // Whether the full check last passed on this fingerprint.
-    public bool PassedOn(string fingerprint) => Recorded() is [var recorded, ..] && recorded == fingerprint;
+    // Whether the full check last passed on this state. Never when the state is unknown.
+    public bool PassedOn(Snapshot? now) => now is not null && Recorded(RecordFile) is [var recorded, ..] && recorded == now.Fingerprint;
+
+    // Whether a targeted check last passed on this state, since the full check that it completes: once a full check fails, or passes
+    // on another state, what it left out is no longer known to pass.
+    public bool TargetedPassedOn(Snapshot? now) =>
+        now is not null && Recorded(TargetedRecordFile) is [var targeted, var full] && targeted == now.Fingerprint
+        && Recorded(RecordFile) is [var recorded, ..] && recorded == full;
+
+    // Keeps the result of a check that ran from the state read before it: the full check, or a targeted one, which never changes the
+    // record of the full check.
+    public void Keep(Snapshot? before, bool targeted, bool passed)
+    {
+        // A fingerprint read after the check, so that a file that the build writes in the scope does not run the next check again, but
+        // only when it is the one read before it. A file changed while the check ran, by the user or another agent, was perhaps not
+        // seen by the check: nothing is kept, and the next end runs it again.
+        var after = passed && before is not null ? Read() : null;
+        var seen = after is not null && after.Fingerprint == before!.Fingerprint ? after : null;
+
+        if (targeted)
+        {
+            if (seen is not null && Recorded(RecordFile) is [var full, ..])
+                Write(TargetedRecordFile, [seen.Fingerprint, full]);
+            else
+                Delete(TargetedRecordFile);
+            return;
+        }
+
+        Delete(TargetedRecordFile);
+        if (seen is not null)
+            Write(RecordFile, [seen.Fingerprint, .. seen.Lines]);
+        else
+            Delete(RecordFile);
+    }
 
     // The files, relative to the root of the solution, that were added, changed or deleted since the full check last passed, from
     // the lines of both fingerprints. Null when no full check passed, or when what changed is not a file of the solution, such as
@@ -63,7 +101,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
     // out, since every mode of the check looks for them in the whole solution.
     public IReadOnlyList<string>? ChangedSincePassed(Snapshot now)
     {
-        if (Recorded() is not [_, .. var lines] || lines.Length == 0)
+        if (Recorded(RecordFile) is not [_, .. var lines] || lines.Length == 0)
             return null;
 
         var before = lines.Where(line => !line.StartsWith(MarkerPrefix, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
@@ -79,16 +117,16 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         return [.. changed];
     }
 
-    // 'file <path> <hash>', the path holding spaces perhaps, the hash or 'deleted' never.
+    // 'file <path> <hash>', the path holding spaces perhaps, the hash never.
     private static string? FilePath(string line) =>
         line.StartsWith(FilePrefix, StringComparison.Ordinal) && line.LastIndexOf(' ') is var end && end > FilePrefix.Length
             ? line[FilePrefix.Length..end]
             : null;
 
-    // The record: the fingerprint on which the full check last passed, then its lines; null when there is none or it cannot be read.
-    private string[]? Recorded()
+    // The lines of a record, the fingerprint on which its check last passed first; null when there is none or it cannot be read.
+    private static string[]? Recorded(string? file)
     {
-        if (RecordFile() is not { } file)
+        if (file is null)
             return null;
 
         try
@@ -101,22 +139,15 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         }
     }
 
-    // After a full check that passed: records the fingerprint read after it, so that a file that the build writes in the scope
-    // does not run the next check again, but only when it is the one read before it. A file changed while the check ran, by the
-    // user or another agent, was perhaps not seen by the check: nothing is recorded, and the next end runs it again.
-    public void Passed(Snapshot? before)
+    private void Write(string? file, IEnumerable<string> lines)
     {
-        var after = before is null ? null : Read();
-        if (after is null || after.Fingerprint != before!.Fingerprint)
-        {
-            Forget();
+        if (file is null)
             return;
-        }
 
         try
         {
             Directory.CreateDirectory(stateDirectory);
-            File.WriteAllText(RecordFile()!, string.Join("\n", [after.Fingerprint, .. after.Lines]) + "\n");
+            File.WriteAllText(file, string.Join("\n", lines) + "\n");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -124,12 +155,8 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         }
     }
 
-    // After a check that failed: no state is known to pass any more.
-    public void Forget()
+    private static void Delete(string? file)
     {
-        if (RecordFile() is not { } file)
-            return;
-
         try
         {
             if (File.Exists(file))
@@ -141,9 +168,15 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         }
     }
 
-    private string? RecordFile() =>
+    // The fingerprint on which the full check last passed, then its lines.
+    private string? RecordFile => StateFile("passed");
+
+    // The fingerprint on which a targeted check last passed, then that of the full check from which it picked its tests.
+    private string? TargetedRecordFile => StateFile("targeted");
+
+    private string? StateFile(string name) =>
         _solution is { } solution
-            ? Path.Combine(stateDirectory, $"passed-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(solution.Root)))[..16]}.txt")
+            ? Path.Combine(stateDirectory, $"{name}-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(solution.Root)))[..16]}.txt")
             : null;
 
     private Snapshot? Compute(Solution solution)
@@ -155,7 +188,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         if (Scope(solution) is not var (folders, whole))
             return null;
 
-        // Tracked files, a deleted one included, and untracked files that git does not ignore, relative to the root of the solution.
+        // Tracked files and untracked files that git does not ignore, relative to the root of the solution.
         var listed = git.Capture("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], solution.Root, GitTimeout);
         if (listed.ExitCode != 0)
             return null;
@@ -190,7 +223,11 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
             var file = Path.Combine(solution.Root, path);
             if (Directory.Exists(file) || path.Contains('\n') || path.Contains('\r'))
                 return null;
-            Add($"{FilePrefix}{path} {(File.Exists(file) ? ContentHash(file) : "deleted")}");
+
+            // A tracked file that was deleted has no line, staged or not: its line is gone from the fingerprint, which says it, and the
+            // commit that records its deletion does not change what the check reads.
+            if (File.Exists(file))
+                Add($"{FilePrefix}{path} {ContentHash(file)}");
         }
 
         foreach (var marker in TodoMarkers.Find(solution.Root))
@@ -238,6 +275,5 @@ internal sealed record Snapshot(string Fingerprint, IReadOnlyList<string> Lines)
 {
     // The files of the scope that exist now, relative to the root of the solution.
     public IEnumerable<string> Files =>
-        Lines.Where(line => line.StartsWith("file ", StringComparison.Ordinal) && !line.EndsWith(" deleted", StringComparison.Ordinal))
-            .Select(line => line[5..line.LastIndexOf(' ')]);
+        Lines.Where(line => line.StartsWith("file ", StringComparison.Ordinal)).Select(line => line[5..line.LastIndexOf(' ')]);
 }
