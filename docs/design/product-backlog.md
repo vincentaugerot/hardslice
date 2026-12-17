@@ -6555,7 +6555,7 @@ CI de ci/pb-169, chaque groupe vert
 
 ### PB-170 : Mesurer ce que changent les consignes et les contrôles pour un agent, première version réduite (v0.4)
 
-Statut : fait le 16/12/2026, commité en local sur `bench-v0.4`, rien n'est poussé ni publié. Les 45 runs ont réussi sans régression ni relance, pour 35,99 $ au prix catalogue. Violations de conception après la cinquième tâche : A 12, 9 et 10, B et C 0. Aucun écart net entre B et C, ni entre les trois sur le coût et la durée. Résultats, cas défavorables et limites dans `bench/results/2026-12-16-sonnet-5-5/`. Demandé par le mainteneur le 16/12/2026 pour un article prévu vers le 5 janvier 2027. Le protocole, les cinq tâches, le lanceur et l'outil de mesure sont dans `bench/`. Après un pilote sans aucune violation, le mainteneur a demandé d'enchaîner les tâches, puis donné son accord pour les 45 runs. Rien n'est poussé avant son accord.
+Statut : fait le 16/12/2026, sur `main` depuis le 17/12/2026, donc public avant l'article. Les 45 runs ont réussi sans régression ni relance, pour 35,99 $ au prix catalogue. Violations de conception après la cinquième tâche : A 12, 9 et 10, B et C 0. Aucun écart net entre B et C, ni entre les trois sur le coût et la durée. Résultats, cas défavorables et limites dans `bench/results/2026-12-16-sonnet-5-5/`. Demandé par le mainteneur le 16/12/2026 pour un article prévu vers le 5 janvier 2027. Le protocole, les cinq tâches, le lanceur et l'outil de mesure sont dans `bench/`. Après un pilote sans aucune violation, le mainteneur a demandé d'enchaîner les tâches, puis donné son accord pour les 45 runs. Rien n'est poussé avant son accord.
 
 **Constat**
 
@@ -6608,10 +6608,12 @@ Le mainteneur, le 16/12/2026, pendant les runs de PB-170 : les tests lancés à 
        - Option C : ne jamais refaire ce qui vient de passer, donner à l'agent la même vérification ciblée que le hook, et tenir un plafond de durée. Au-delà, les tests d'intégration sont reportés à la CI, et le hook le dit.
     6. Orientation : C. Les règles, le build, les tests unitaires et les tests d'architecture restent à chaque fin de tour. Les tests d'intégration y restent tant qu'ils tiennent dans le plafond. Ce que C perd : une régression d'intégration au-delà du plafond n'est vue que par la CI. Le mainteneur peut encore changer le plafond et le réglage par défaut avant PB-174.
     7. Rien de cette série ne commence avant la fin des 45 runs de PB-170, pour ne pas charger la machine qui les mesure. Elle passe avant une éventuelle série du benchmark sur un autre modèle.
+    8. Le 17/12/2026, le mainteneur choisit trois niveaux de contrôle en fin de tour, pour adapter HardSlice au modèle et au projet : `light`, `standard` par défaut et `strict`. Il proposait d'abord de pouvoir couper les règles au build. Écarté avec son accord : elles ajoutent environ 0,2 s à un build incrémental, alors que les tests d'intégration de Brenier prennent près de deux minutes. PB-174 n'a livré que le plafond, parce que la file avait donné à son agent le texte d'avant ce choix : PB-176 livre les niveaux.
+    9. Le même jour, après les mesures de PB-175, le mainteneur retient la première suite proposée : en `standard`, reporter d'abord à la CI les tests hors de tout module, garder ceux des modules changés et de leurs lecteurs, et sortir de l'état à froid (PB-176). PB-177 mesure le résultat.
 
 ### PB-172 : Ne pas relancer en fin de tour la vérification que l'agent vient de passer
 
-Statut : fait le 17/12/2026, commité en local, rien n'est poussé. **La CI reste à lancer** : seuls `dotnet build`, `dotnet test` et le groupe `sample-hooks` de `scripts/test-template.sh` ont tourné en local, puisque rien ne part avant la publication du benchmark. Arbitrage 36, point 3, option C validée par le mainteneur le 17/12/2026. Premier de la série, sans perte de contrôle. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
+Statut : fait le 17/12/2026, la CI de la série verte sur `main` le 17/12/2026 (run 50080100276), poussée par le mainteneur. Arbitrage 36, point 3, option C validée par le mainteneur le 17/12/2026. Premier de la série, sans perte de contrôle. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
 - `dotnet hardslice check` enregistre la vérification complète qui passe, ou l'oublie quand elle échoue, qui que soit celui qui la lance. Sur un clone de Brenier amené à la version de ce commit, `scripts/check.sh` a pris 229 s, puis la fin de tour 0,6 s, trois fois de suite, sans build ni test, et le commit 0,9 s.
 - Une vérification ciblée passée a son propre enregistrement, avec l'empreinte de la vérification complète qu'elle complète. Une vérification complète qui échoue ensuite sur les mêmes fichiers l'oublie : un test d'intégration que la ciblée laisse de côté ne peut pas échouer à la main puis passer en fin de tour. En contrepartie, la fin de tour qui suit un `check` en échec est complète, sauf si l'agent a relancé `check` avec succès.
 - Le hook pre-commit lance `scripts/check.sh --commit`, nouveau mode des deux scripts et de `check`, puisque `check` sans argument relance toujours tout. Passer par le script restaure l'outil : sans lui, `dotnet hardslice` sort avec `0` et le commit passerait sans vérification.
@@ -6647,7 +6649,7 @@ fin de tour après un check passé, sur un clone de Brenier : 5 s au plus
 
 ### PB-173 : Donner à l'agent la vérification ciblée du hook
 
-Statut : fait le 17/12/2026, commité en local, rien n'est poussé. **La CI reste à lancer** : seuls `dotnet build`, `dotnet test` et le groupe `sample-hooks` de `scripts/test-template.sh` ont tourné en local, puisque rien ne part avant la publication du benchmark. Arbitrage 36, point 5, option C validée par le mainteneur le 17/12/2026. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
+Statut : fait le 17/12/2026, la CI de la série verte sur `main` le 17/12/2026 (run 50080100276), poussée par le mainteneur. Arbitrage 36, point 5, option C validée par le mainteneur le 17/12/2026. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
 - `check --changed` et le hook de fin de tour prennent la même décision par le même code (`PassedCheck.Plan`) : rien quand une vérification est déjà passée sur les mêmes fichiers, la vérification ciblée quand seuls des dossiers de module ont changé, la vérification complète sinon, donc aussi hors de git ou tant qu'aucune vérification complète n'est passée. La première ligne dit laquelle tourne.
 - Les consignes générées (`AGENTS.md`, `.claude/CLAUDE.md`, `.github/copilot-instructions.md`, `GEMINI.md`, les six skills et les fiches de règles) demandent `--changed`, et disent à l'agent de ne pas lancer la vérification complète en plus. `check --build` et la vérification ciblée n'affichent plus que seule la vérification complète décide que le travail est fini : ce texte aurait renvoyé l'agent à la vérification complète.
 - Le message dit « The full check runs before the commit. » seulement quand git lancerait `.githooks/pre-commit` de la solution : `core.hooksPath` désigne son dossier `.githooks`, et le fichier est là et exécutable. Sinon il dit « The full check runs in CI. ». Un autre gestionnaire de hooks qui appellerait ce fichier n'est pas reconnu, et le message parle alors de la CI.
@@ -6679,7 +6681,7 @@ CI de ci/pb-173, chaque groupe vert
 
 ### PB-174 : Tenir un plafond de durée en fin de tour
 
-Statut : fait le 17/12/2026, commité en local, rien n'est poussé. **La CI reste à lancer** : seuls `dotnet build`, `dotnet test` et le groupe `sample-hooks` de `scripts/test-template.sh` ont tourné en local, puisque rien ne part avant la publication du benchmark. La sonde du groupe `upgrade` vérifie maintenant que la mise à niveau apporte le réglage, et n'a pas tourné. Arbitrage 36, points 5 et 6, option C validée par le mainteneur le 17/12/2026 avec un plafond de 60 s par défaut. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
+Statut : fait le 17/12/2026, la CI de la série verte sur `main` le 17/12/2026 (run 50080100276), poussée par le mainteneur. La sonde du groupe `upgrade` vérifie maintenant que la mise à niveau apporte le réglage. Les trois niveaux choisis le même jour par le mainteneur ne sont pas dans ce ticket, voir PB-176. Arbitrage 36, points 5 et 6, option C validée par le mainteneur le 17/12/2026 avec un plafond de 60 s par défaut. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
 - Le réglage est `endOfTurn.maxSeconds` de `hardslice.json` : un nombre de secondes, `0` pour ne lancer aucun test d'intégration en fin de tour, `"unlimited"` pour les lancer toujours. Absent, il vaut 60. Les analyseurs acceptent la clé, les tests d'architecture refusent toute autre valeur.
 - Le plafond vaut aussi pour `check --changed`, qui prend la décision du hook (PB-173) : sinon l'agent attendrait lui-même les minutes que le hook ne prend plus. `check`, `check --commit` et la CI n'ont pas de plafond.
 - La durée de chaque module vient du rapport TRX de xUnit v3, demandé à chaque passage qui réussit. Un projet qui donne ses propres `TestingPlatformCommandLineArguments` à ses tests n'est pas mesuré, pour ne pas passer deux fois la même option.
@@ -6717,7 +6719,7 @@ CI de ci/pb-174, chaque groupe vert
 
 ### PB-175 : Mesurer la nouvelle boucle sur Brenier, puis décider de la préversion
 
-Statut : fait le 17/12/2026, commité en local, rien n'est poussé. **La CI reste à lancer** sur toute la série PB-172 à PB-175, puisque rien ne part avant la publication du benchmark. **Un critère manque, donc la préversion ne part pas en l'état**, sans étiquette ni changement de version. Les mesures sont dans [la boucle de vérification](../performance/check-loop.md), section « PB-172 à PB-174 » :
+Statut : fait le 17/12/2026, la CI de la série verte sur `main` le 17/12/2026 (run 50080100276), poussée par le mainteneur. **Un critère manque, donc la préversion ne part pas en l'état**, sans étiquette ni changement de version. Les mesures sont dans [la boucle de vérification](../performance/check-loop.md), section « PB-172 à PB-174 » :
 - Tenu : la fin de tour après un check passé prend 0,6 à 1,0 s, contre 62 à 149 s avant.
 - Tenu après une vérification complète passée en local : 31,0 s en médiane quand `Rentals` a changé, contre 67,5 s, et 28,4 s quand `Shared/` a changé, contre 146,3 s.
 - **Manqué à froid** : 61,0 et 61,2 s en médiane, au-dessus de 60 s à chacune des 11 exécutions. C'est l'état d'une solution après sa mise à niveau, et l'état ordinaire de Brenier, dont le hook pre-commit n'est pas activé.
@@ -6740,6 +6742,78 @@ Statut : fait le 17/12/2026, commité en local, rien n'est poussé. **La CI rest
 - Fin de tour qui a changé du code : 60 s au plus en médiane, 90 s au plus dans tous les cas, sur une machine peu chargée.
 - Aucune erreur de règle, de compilation, de test unitaire ou de test d'architecture n'échappe à la fin de tour.
 - Si un critère manque, la préversion ne part pas : le ticket dit lequel et propose la suite, dont l'option B de l'arbitrage 36. L'étiquette attend l'accord du mainteneur.
+
+### PB-176 : Choisir ce que l'agent attend en fin de tour, en trois niveaux
+
+Statut : à faire. Arbitrage 36, points 8 et 9, validé par le mainteneur le 17/12/2026.
+
+**Résultat observable**
+
+Le mainteneur choisit ce que l'agent attend avant de rendre la main, à la création de la solution ou plus tard dans `hardslice.json`. En `standard`, une fin de tour qui a changé un module voit de nouveau les erreurs d'intégration de ce module et de ses lecteurs, dans 60 s.
+
+| Niveau | Ce qui tourne en fin de tour |
+|---|---|
+| `light` | le build avec les règles et la recherche des marqueurs `TODO(hardslice):`, aucun test |
+| `standard`, par défaut | en plus, les tests unitaires, les tests d'architecture, les autres projets de tests, puis les tests d'intégration qui tiennent dans le plafond |
+| `strict` | la vérification ciblée ou complète d'avant PB-174, sans plafond |
+
+**Périmètre, les niveaux**
+
+- `endOfTurn.level` de `hardslice.json`, par exemple `"endOfTurn": { "level": "standard", "maxSeconds": 60 }`. Absent, il vaut `standard`.
+- `maxSeconds` devient facultatif et ne vaut que pour `standard`. `0` y garde son sens, aucun test d'intégration. `"unlimited"` disparaît au profit de `strict` : aucune version publiée ne l'a connu, donc aucune compatibilité à garder.
+- `maxSeconds` avec un autre niveau que `standard`, ou un niveau inconnu, donne une erreur claire. L'outil la donne lui-même : en `light`, les tests d'architecture qui valident le fichier ne tournent pas en fin de tour.
+- Une option de `dotnet new hardslice-api` choisit le niveau à la création, par exemple `--end-of-turn light`. `dotnet hardslice upgrade` garde le niveau de la solution.
+- `check --changed` suit le niveau, comme le hook. `check`, `check --commit` et la CI restent complets à tous les niveaux.
+- `hardslice.json` reste protégé : un humain change le niveau, jamais un agent. Aucun niveau ne change la sévérité d'une règle.
+- Le message de fin dit le niveau, ce qui n'a pas tourné et la commande qui le lance.
+- Les consignes générées disent en une ou deux lignes où se lit le niveau, et que l'agent lance toujours les tests qu'il a écrits ou changés.
+- `docs/agent-loop.md` décrit les trois niveaux, ce que chacun laisse passer jusqu'à la CI et comment en changer. Il les présente comme un choix : rien ne prouve encore qu'un modèle moins cher a besoin de `strict`.
+
+**Périmètre, la portée en `standard`**
+
+- Quand la portée prévue ne tient pas dans le plafond, la réduire dans cet ordre : sans les tests hors de tout module, puis les seuls modules changés, puis aucun test d'intégration. Aujourd'hui, les tests hors de tout module accompagnent chaque portée, et sur Brenier plus aucun test d'intégration n'aboutit (PB-175).
+- Sans vérification complète passée, les modules changés que donne git sont complétés de leurs lecteurs.
+- Des tests arrêtés au plafond ne sont pas relancés à chaque fin de tour dans un temps égal ou plus court : c'est l'état à froid de PB-175, 61 s pour aucun verdict. Une première exécution lente, qui télécharge l'image de la base, ne doit pas pour autant les écarter pour de bon.
+- Le temps de l'arrêt est compris dans le plafond.
+
+**Cas vérifiés**
+
+- À chaque niveau, une erreur de règle, une erreur de compilation ou un marqueur restant refuse la fin.
+- En `light`, aucun `dotnet test` ne part, Docker n'est pas interrogé, et le message dit que les tests n'ont pas tourné.
+- En `standard`, un test unitaire, d'architecture ou d'intégration qui échoue avant le plafond refuse la fin. Le message nomme aussi les tests hors de tout module quand ils sont laissés de côté.
+- En `strict`, la fin de tour lance ce qu'elle lançait avant PB-174.
+- Une vérification `light`, ou `standard` réduite, n'est jamais retenue comme une vérification complète. Passer à un niveau plus élevé relance ce qui manquait, même sans autre changement.
+- `check --changed` et le hook lancent la même chose au même niveau.
+- Une solution créée à chaque niveau passe `check`, et une solution existante reçoit `standard` après la mise à niveau. `CHANGELOG.md` le dit.
+
+**Acceptation**
+
+```text
+dotnet build --no-restore && dotnet test --no-build
+scripts/test-template.sh --only sample-hooks
+```
+
+La CI complète vient à la fin de la série, après PB-177, avec l'accord du mainteneur.
+
+### PB-177 : Mesurer les trois niveaux sur Brenier, puis décider de la préversion
+
+Statut : à faire, après PB-176. Dernier de la série.
+
+**Contenu**
+
+1. Sur un clone de Brenier hors de son dépôt, mesurer la fin de tour aux trois niveaux, avec la méthode de PB-175 : après un check passé, `Rentals` changé, `Shared/` changé, et les deux derniers à froid.
+2. Rejouer aux trois niveaux chaque erreur de PB-175, et dire à quel moment chacune est vue.
+3. Lancer en local `dotnet build`, `dotnet test` et les neuf groupes de `scripts/test-template.sh`.
+4. Écrire les résultats dans `docs/performance/check-loop.md`, même défavorables.
+
+**Critères de décision**
+
+- Fin de tour après un check passé : 5 s au plus, à tous les niveaux.
+- `light` : 15 s au plus en médiane.
+- `standard` : 60 s au plus en médiane, à froid compris, et 90 s au plus dans tous les cas, sur une machine peu chargée.
+- `standard`, `Rentals` changé : l'erreur d'intégration du module et celle de son lecteur refusent la fin.
+- À chaque niveau, aucune erreur de règle, de compilation ou de marqueur n'échappe à la fin de tour. En `standard` et en `strict`, aucune erreur de test unitaire ou d'architecture non plus.
+- Si un critère manque, le ticket dit lequel et propose la suite. Pousser la série, lancer la CI et préparer `0.3.0-preview.8` attendent l'accord du mainteneur.
 
 ## 8. Incréments suivants
 
