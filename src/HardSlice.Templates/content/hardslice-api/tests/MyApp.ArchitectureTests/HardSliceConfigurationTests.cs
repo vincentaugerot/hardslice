@@ -180,30 +180,38 @@ public sealed class HardSliceConfigurationTests : IDisposable
         message.ShouldContain(reason);
     }
 
-    // PB-174: the limit of the check at the end of a turn, optional, 60 seconds without it.
-    [Fact]
-    public void The_limit_of_the_end_of_a_turn_is_optional_and_read_when_present()
+    // PB-174, PB-176: the level of the check at the end of a turn and, at the level standard, its limit: both optional.
+    [Theory]
+    [InlineData(null, "standard", 60)]
+    [InlineData("""{ }""", "standard", 60)]
+    [InlineData("""{ "maxSeconds": 90 }""", "standard", 90)]
+    [InlineData("""{ "level":"standard", "maxSeconds": 0 }""", "standard", 0)]
+    [InlineData("""{ "level":"light" }""", "light", null)]
+    [InlineData("""{ "level":"strict" }""", "strict", null)]
+    public void The_level_of_the_end_of_a_turn_is_optional_and_read_when_present(string? endOfTurn, string level, int? seconds)
     {
         var path = Path.Combine(_directory, "hardslice.json");
-        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] } }""");
-        HardSliceConfiguration.Load(path).EndOfTurn.ShouldBe("60");
+        var setting = endOfTurn is null ? "" : $", \"endOfTurn\": {endOfTurn}";
+        File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] }{{setting}} }""");
 
-        foreach (var (value, limit) in new[] { ("90", "90"), ("0", "0"), ("\"unlimited\"", "unlimited") })
-        {
-            File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] }, "endOfTurn": { "maxSeconds": {{value}} } }""");
-            HardSliceConfiguration.Load(path).EndOfTurn.ShouldBe(limit);
-        }
+        var configuration = HardSliceConfiguration.Load(path);
+
+        configuration.EndOfTurnLevel.ShouldBe(level);
+        configuration.EndOfTurnSeconds.ShouldBe(seconds);
     }
 
     [Theory]
     [InlineData("""{ "maxSeconds": 60, "seconds": 60 }""", "unknown key 'seconds' in 'endOfTurn'")]
-    [InlineData("""{ }""", "'endOfTurn.maxSeconds' is missing")]
     [InlineData("""60""", "'endOfTurn' must be a JSON object")]
+    [InlineData("""{ "level":"fast" }""", "'endOfTurn.level' is \"fast\", not \"light\", \"standard\" or \"strict\"")]
+    [InlineData("""{ "level":null }""", "'endOfTurn.level' is null, not \"light\"")]
+    [InlineData("""{ "level":"light", "maxSeconds": 60 }""", "'endOfTurn.maxSeconds' is set at the level \"light\", which has no limit")]
+    [InlineData("""{ "level":"strict", "maxSeconds": 60 }""", "'endOfTurn.maxSeconds' is set at the level \"strict\", which has no limit")]
     [InlineData("""{ "maxSeconds": -1 }""", "'endOfTurn.maxSeconds' is -1, not a whole number of seconds")]
     [InlineData("""{ "maxSeconds": 1.5 }""", "'endOfTurn.maxSeconds' is 1.5, not a whole number of seconds")]
-    [InlineData("""{ "maxSeconds": "60" }""", "'endOfTurn.maxSeconds' is \"60\", not a whole number of seconds")]
+    [InlineData("""{ "maxSeconds": "unlimited" }""", "'endOfTurn.maxSeconds' is \"unlimited\", not a whole number of seconds")]
     [InlineData("""{ "maxSeconds": null }""", "'endOfTurn.maxSeconds' is null, not a whole number of seconds")]
-    public void A_malformed_limit_of_the_end_of_a_turn_fails_explicitly(string endOfTurn, string reason)
+    public void A_malformed_end_of_a_turn_fails_explicitly(string endOfTurn, string reason)
     {
         var path = Path.Combine(_directory, "hardslice.json");
         File.WriteAllText(path, $$"""{ "version": 1, "style": "slices", {{Contracts}}, "shared": { "allowedFolders": ["Messaging"] }, "endOfTurn": {{endOfTurn}} }""");

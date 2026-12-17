@@ -49,12 +49,13 @@ internal sealed partial class CheckCommand(ICommandRunner runner, TextWriter out
     // the agent for it once only.
     public bool StoppedOnProtectedFile { get; private set; }
 
-    // PB-174: set when the check passed without every integration test that it planned, which the limit of the end of a turn left to
-    // the full check: such a check never counts as one that passed.
+    // PB-174: set when the check passed without every test that it planned, which the level or the limit of the end of a turn left to the
+    // full check: such a check never counts as one that passed.
     public DeferredTests? Deferred { get; private set; }
 
-    // budget holds the integration tests to the limit of the end of a turn, for the end hook and check --changed only.
-    public int Run(string currentDirectory, CheckMode mode, ModuleScope? scope = null, EndOfTurnBudget? budget = null)
+    // PB-176: at the end of a turn only, for the end hook and check --changed, the check runs what 'endOfTurn.level' of hardslice.json
+    // says, and budget gives what the limit of the level standard leaves to the integration tests.
+    public int Run(string currentDirectory, CheckMode mode, ModuleScope? scope = null, Func<TimeSpan, EndOfTurnBudget>? budget = null)
     {
         if (mode == CheckMode.Targeted && scope is null)
             throw new ArgumentNullException(nameof(scope), "The targeted check runs the integration tests of a scope of modules.");
@@ -72,8 +73,22 @@ internal sealed partial class CheckCommand(ICommandRunner runner, TextWriter out
         if (mode == CheckMode.Build)
             return RunBuild(solution);
 
+        // Every check says it, the full one too, to which the end hook sends a maintainer: the architecture tests say it only later.
+        var (settings, problem) = EndOfTurn.Read(solution.Root);
+        if (settings is null)
+        {
+            error.WriteLine(
+                $"error: {SettingsMerge.FileName}: {problem}. Fix: a maintainer, since {SettingsMerge.FileName} is protected, corrects it or restores it from version control. "
+                + AnalyzerVersion.Doc(ToolVersion.Current));
+            StoppedOnProtectedFile = true;
+            return Failure;
+        }
+
+        if (budget is not null && settings.Level == EndOfTurnLevel.Light)
+            return RunLight(solution, settings);
+
         var installed = InstalledTemplates.Version(runner, solution.Root);
-        var exitCode = RunFull(solution, mode == CheckMode.Targeted ? scope : null, budget);
+        var exitCode = RunFull(solution, mode == CheckMode.Targeted ? scope : null, settings, settings.Limit is { } limit ? budget?.Invoke(limit) : null);
         TemplatesWarning(installed);
         return exitCode;
     }
@@ -90,27 +105,46 @@ internal sealed partial class CheckCommand(ICommandRunner runner, TextWriter out
     // The suffixes of the test projects that the full check runs with --no-build, after the build of the .slnx.
     private static readonly string[] TestSuffixes = ["Tests", "ArchitectureTests", "IntegrationTests"];
 
-    private int RunFull(Solution solution, ModuleScope? scope, EndOfTurnBudget? budget)
-    {
-        var restore = RestoreState.Read(solution);
-        return TestProjectsInSolution(solution)
-            ?? Restored(restore, Step(solution, $"Building {solution.File}", "build", solution.File))
-            ?? AnalyzersReceived(solution)
+    private int RunFull(Solution solution, ModuleScope? scope, EndOfTurn settings, EndOfTurnBudget? budget) =>
+        BuildWithRules(solution)
             ?? Step(solution, "Running unit tests", "test", "--project", solution.TestProject("Tests"), "--no-build")
             ?? Step(solution, "Running architecture tests", "test", "--project", solution.TestProject("ArchitectureTests"), "--no-build")
             ?? OtherTestProjects(solution)
-            ?? IntegrationTests(solution, scope, budget)
+            ?? IntegrationTests(solution, scope, settings, budget)
             ?? Markers(solution)
             ?? Passed(Deferred is not null
                 ? $"==> {Deferred.Message}"
                 : scope is null
                     ? "==> Check passed"
-                    : $"==> Targeted check passed for {Modules(scope.Tested)}: the integration tests of the other modules did not run.");
+                    : $"==> Targeted check passed for {TargetedOutcome(scope, settings)}");
+
+    // The build of the full check, whose rules fail it: every level of the end of a turn runs it.
+    private int? BuildWithRules(Solution solution)
+    {
+        var restore = RestoreState.Read(solution);
+        return TestProjectsInSolution(solution)
+            ?? Restored(restore, Step(solution, $"Building {solution.File}", "build", solution.File))
+            ?? AnalyzersReceived(solution);
     }
+
+    // PB-176: the end of a turn at the level light, the build with its rules then the markers. No test starts, so nothing asks for the
+    // container runtime, and the message says it.
+    private int RunLight(Solution solution, EndOfTurn settings)
+    {
+        if ((BuildWithRules(solution) ?? Markers(solution)) is { } failure)
+            return failure;
+
+        Deferred = new DeferredTests(settings, [], []);
+        return Passed($"==> {Deferred.Message}");
+    }
+
+    // What follows 'targeted check passed for': the modules, the level and what did not run, with the command that runs it.
+    public static string TargetedOutcome(ModuleScope scope, EndOfTurn settings) =>
+        $"{Modules(scope.Tested)}, at the level {settings.LevelName} of the end of a turn. The integration tests of the other modules did not run. Run scripts/check.sh to run them.";
 
     // PB-174: at the end of a turn, only the integration tests that hold in what is left of its limit (EndOfTurnBudget), stopped when
     // they reach it. A test that failed before fails the check, as any step. The container runtime is needed by the tests that run only.
-    private int? IntegrationTests(Solution solution, ModuleScope? planned, EndOfTurnBudget? budget)
+    private int? IntegrationTests(Solution solution, ModuleScope? planned, EndOfTurn settings, EndOfTurnBudget? budget)
     {
         var scope = planned;
         IReadOnlyList<string> modules = [];
@@ -120,7 +154,7 @@ internal sealed partial class CheckCommand(ICommandRunner runner, TextWriter out
             (var run, scope) = budget.Choose(planned, modules);
             if (!run)
             {
-                Deferred = new DeferredTests([], modules, Stopped: false, budget.Limit);
+                Deferred = new DeferredTests(settings, [], modules);
                 return null;
             }
         }
@@ -130,7 +164,7 @@ internal sealed partial class CheckCommand(ICommandRunner runner, TextWriter out
 
         output.WriteLine(scope is null
             ? "==> Running integration tests"
-            : $"==> Running the integration tests of {Modules(scope.Tested)} and those outside every module");
+            : $"==> Running the integration tests of {Modules(scope.Tested)}{(scope.OutsideModules ? " and those outside every module" : "")}");
         List<string> arguments = ["test", "--project", solution.TestProject("IntegrationTests"), "--no-build"];
         if (scope is not null)
             arguments.AddRange(["--filter-query", scope.IntegrationTestsQuery(solution.Name), "--ignore-exit-code", NoTestRan]);
@@ -149,29 +183,29 @@ internal sealed partial class CheckCommand(ICommandRunner runner, TextWriter out
             var left = budget.Left > TimeSpan.Zero ? budget.Left : TimeSpan.Zero;
             var result = runner.RunWithin("dotnet", arguments, solution.Root, left);
             if (result.ExitCode is null)
-                return StoppedAtTheLimit(scope, modules, budget, left, result.Lines);
+                return StoppedAtTheLimit(scope, modules, settings, left, result.Lines);
             if (result.ExitCode != 0)
                 return Failure;
         }
 
-        report.Keep(scope?.Tested, Stopwatch.GetElapsedTime(started));
+        report.Keep(scope, Stopwatch.GetElapsedTime(started));
         if (budget is not null && scope != planned)
-            Deferred = new DeferredTests(scope!.Tested, [.. modules.Except(scope.Tested, StringComparer.Ordinal)], Stopped: false, budget.Limit);
+            Deferred = new DeferredTests(settings, scope!.Tested, [.. modules.Except(scope.Tested, StringComparer.Ordinal)]);
         return null;
     }
 
-    private int? StoppedAtTheLimit(ModuleScope? scope, IReadOnlyList<string> modules, EndOfTurnBudget budget, TimeSpan after, IReadOnlyList<string> lines)
+    private int? StoppedAtTheLimit(ModuleScope? scope, IReadOnlyList<string> modules, EndOfTurn settings, TimeSpan after, IReadOnlyList<string> lines)
     {
         if (lines.Count(IsFailedTest) is > 0 and var failed)
         {
             error.WriteLine(
                 $"error: {failed} integration {(failed == 1 ? "test" : "tests")} failed before the run was stopped at the limit of the end of a turn, "
-                + $"{budget.Limit.TotalSeconds:0} s ({EndOfTurnLimit.Setting} of hardslice.json): the failures are above, and the tests that had not run yet may fail too.");
+                + $"{settings.Limit?.TotalSeconds:0} s ({EndOfTurn.LimitSetting} of hardslice.json): the failures are above, and the tests that had not run yet may fail too.");
             return Failure;
         }
 
-        durations?.KeepStopped(scope?.Tested, after);
-        Deferred = new DeferredTests([], modules, Stopped: true, budget.Limit);
+        durations?.KeepStopped(scope, after);
+        Deferred = new DeferredTests(settings, [], modules, Stopped: true);
         return null;
     }
 

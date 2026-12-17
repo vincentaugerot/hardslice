@@ -4,6 +4,10 @@
     "NoSample": {
       "longName": "no-sample",
       "shortName": ""
+    },
+    "EndOfTurn": {
+      "longName": "end-of-turn",
+      "shortName": ""
     }
   }
 }

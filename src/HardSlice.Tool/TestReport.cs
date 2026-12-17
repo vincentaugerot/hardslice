@@ -40,11 +40,11 @@ internal sealed class TestReport : IDisposable
         }
     }
 
-    // Keeps what a run that passed measured, for the modules whose tests ran, or every one when modules is null.
-    public void Keep(IReadOnlyList<string>? modules, TimeSpan command)
+    // Keeps what a run that passed measured, for the scope whose tests ran, or every test when it is null.
+    public void Keep(ModuleScope? scope, TimeSpan command)
     {
         if (_folder is not null && TestDurations.Read(Path.Combine(_folder, FileName), _solution.Name, command) is { } run)
-            _durations!.Keep(modules, run);
+            _durations!.Keep(scope, run);
     }
 
     public void Dispose()

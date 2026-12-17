@@ -19,6 +19,8 @@ namespace HardSlice.Tool;
 // work the check that the end of its turn would run, which is then not repeated.
 // PB-174: a check that passed but for the integration tests that the limit of the end of a turn left out is no check that passed. It
 // has a record of its own, with what it left out, so that a turn that changes nothing does not run it again and says it again.
+// PB-176: so has the check of the level light, which runs no test. A higher level runs what the last check left out, without any other
+// change: the fingerprint reads hardslice.json, and the record holds the settings too, for a file that git ignores.
 internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, string currentDirectory)
 {
     public const string NothingChanged = "HardSlice: nothing that the check reads changed since it last passed.";
@@ -76,28 +78,31 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         if (TargetedPassedOn(now))
             return new CheckPlan(now, Scope: null, $"{NothingChangedSinceTargeted} {WhereTheFullCheckRuns()}");
 
-        return now is not null && Recorded(DeferredRecordFile) is [var deferred, var message] && deferred == now.Fingerprint
+        return now is not null && Recorded(DeferredRecordFile) is [var deferred, var settings, var message]
+            && deferred == now.Fingerprint && settings == Settings?.ToString()
             ? new CheckPlan(now, Scope: null, $"{NothingChangedSinceDeferred} {message} {WhereTheFullCheckRuns()}")
             : new CheckPlan(now, Scope(now), AlreadyPassed: null);
     }
 
-    // The limit of the end of a turn, for the check that Plan gave, from the start of this object on. Null when the solution has none.
-    public EndOfTurnBudget? Budget(CheckPlan plan)
+    // The limit of the end of a turn at the level standard, for the check that Plan gave, from the start of this object on.
+    public EndOfTurnBudget Budget(CheckPlan plan, TimeSpan limit)
     {
-        if (_solution is not { } solution || EndOfTurnLimit.Read(solution.Root) is not { } limit)
-            return null;
-
-        var changed = plan.Scope?.Changed ?? (plan.Snapshot is null ? [] : ModuleScope.ModulesOf(solution, ChangedSincePassed(plan.Snapshot) ?? Uncommitted(solution)));
+        var changed = plan.Scope ?? (_solution is { } solution && plan.Snapshot is { } now
+            ? ModuleScope.OfModules(solution, ChangedSincePassed(now) ?? Uncommitted(solution), now.Files, path => ReadSource(solution.Root, path))
+            : null);
         return new EndOfTurnBudget(limit, Durations, changed, _started);
     }
+
+    // What the end of a turn runs in the solution, or null when hardslice.json holds no setting that can be followed: the check says why.
+    public EndOfTurn? Settings => _solution is { } solution ? EndOfTurn.Read(solution.Root).Settings : null;
 
     // The durations of the integration tests that the last checks measured.
     public TestDurations Durations => new(StateFile("durations"));
 
     private readonly long _started = TimeProvider.System.GetTimestamp();
 
-    // Without a full check that passed, what the turn changed is told by git alone, since the last commit. It only picks the tests to
-    // run when every one does not hold in the limit, and the message names the others.
+    // Without a full check that passed, what the turn changed is told by git alone, since the last commit. It only picks the modules
+    // whose tests run, with those of their readers, when every one does not hold in the limit, and the message names the others.
     private string[] Uncommitted(Solution solution)
     {
         var tracked = git.Capture("git", ["diff", "--name-only", "--no-renames", "--relative", "-z", "HEAD"], solution.Root, GitTimeout);
@@ -140,7 +145,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         && Recorded(RecordFile) is [var recorded, ..] && recorded == full;
 
     // Keeps the result of a check that ran from the state read before it: the full check, or a targeted one, which never changes the
-    // record of the full check. deferred says which integration tests the limit of the end of a turn left out of a check that passed
+    // record of the full check. deferred says which tests the level or the limit of the end of a turn left out of a check that passed
     // but for them: neither record changes then, so that the next end still knows what changed since the full check last passed.
     public void Keep(Snapshot? before, bool targeted, bool passed, DeferredTests? deferred = null)
     {
@@ -153,7 +158,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         if (passed && deferred is not null)
         {
             if (seen is not null)
-                Write(DeferredRecordFile, [seen.Fingerprint, deferred.Message]);
+                Write(DeferredRecordFile, [seen.Fingerprint, deferred.Settings.ToString(), deferred.Message]);
             else
                 Delete(DeferredRecordFile);
             return;
@@ -255,7 +260,8 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
     // The fingerprint on which a targeted check last passed, then that of the full check from which it picked its tests.
     private string? TargetedRecordFile => StateFile("targeted");
 
-    // The fingerprint on which a check passed but for the integration tests that the limit of the end of a turn left out, then its message.
+    // The fingerprint on which a check passed but for the tests that the level or the limit of the end of a turn left out, then these
+    // settings and its message.
     private string? DeferredRecordFile => StateFile("deferred");
 
     private string? StateFile(string name) =>

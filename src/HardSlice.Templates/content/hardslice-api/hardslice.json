@@ -24,6 +24,6 @@
     "pathsIgnore": ["docs/**"]
   },
   "endOfTurn": {
-    "maxSeconds": 60
+    "level": "standard"
   }
 }

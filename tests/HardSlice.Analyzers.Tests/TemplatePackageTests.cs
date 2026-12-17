@@ -4587,8 +4587,9 @@ public sealed class TemplatePackageTests
         MarkdownLines(agents).ShouldBeLessThan(150);
         text.ShouldContain("\nbash scripts/check.sh --changed     # macOS, Linux, Git Bash\npwsh scripts/check.ps1 --changed    # Windows, PowerShell\n");
         text.ShouldContain("**You are not done until the check script exits 0.**");
-        // PB-174: the integration tests that do not fit in the limit are left to CI, and the agent says so.
-        text.ShouldContain("The whole check is held to `endOfTurn.maxSeconds` of `hardslice.json`, 60 seconds by default: the integration tests that do not fit in it are left to CI, and the last lines name their modules. Say so when you hand back.");
+        // PB-174, PB-176: where the level is read, what is left to CI, which the agent says, and the tests that it always runs.
+        text.ShouldContain("`endOfTurn.level` of `hardslice.json` says what it runs: `light`, no test, `standard`, the default, the integration tests that hold in 60 seconds (`endOfTurn.maxSeconds`), or `strict`, all of these.");
+        text.ShouldContain("CI runs the tests left out, and the last lines name them: say so when you hand back. Whatever the level, run the tests that you wrote or changed yourself");
         text.ShouldContain("Do not run the full check, the same script without argument, on top of it: CI runs it, and the pre-commit hook where it is on.");
         text.ShouldContain("`.githooks/pre-commit` runs `scripts/check.sh --commit`, the full check unless it already passed on the same files");
         text.ShouldContain("CI, `.github/workflows/hardslice.yml`, runs the full check on every push to `main` and every pull request");
@@ -5543,8 +5544,41 @@ public sealed class TemplatePackageTests
         configuration.RootElement.GetProperty("routes").GetProperty("prefix").GetString().ShouldBe("");
         // PB-159: a push or a pull request that changes docs/ alone passes the job check of the CI without the check.
         configuration.RootElement.GetProperty("ci").GetProperty("pathsIgnore").EnumerateArray().Select(path => path.GetString()).ShouldBe(["docs/**"]);
-        // PB-174: the check at the end of a turn holds in 60 s.
-        configuration.RootElement.GetProperty("endOfTurn").GetProperty("maxSeconds").GetInt32().ShouldBe(60);
+        // PB-176: the level of the check at the end of a turn, alone: its limit, 60 s without it, is refused at the other levels.
+        configuration.RootElement.GetProperty("endOfTurn").EnumerateObject().Select(property => $"{property.Name}: {property.Value}").ShouldBe(["level: standard"]);
+    }
+
+    // PB-176: dotnet new hardslice-api --end-of-turn writes the level in hardslice.json, and in no other file of the template.
+    [Theory]
+    [InlineData("light")]
+    [InlineData("standard")]
+    [InlineData("strict")]
+    public void The_level_of_the_end_of_a_turn_is_chosen_at_the_creation_of_the_solution(string level)
+    {
+        var template = TemplateRoot(FindRepositoryRoot());
+        using var configuration = JsonDocument.Parse(File.ReadAllText(Path.Combine(template, ".template.config", "template.json")));
+        var symbols = configuration.RootElement.GetProperty("symbols");
+        var option = symbols.GetProperty("EndOfTurn");
+        option.GetProperty("defaultValue").GetString().ShouldBe("standard");
+        option.GetProperty("choices").EnumerateArray().Select(choice => choice.GetProperty("choice").GetString()).ShouldBe(["light", "standard", "strict"]);
+        using var host = JsonDocument.Parse(File.ReadAllText(Path.Combine(template, ".template.config", "dotnetcli.host.json")));
+        host.RootElement.GetProperty("symbolInfo").GetProperty("EndOfTurn").GetProperty("longName").GetString().ShouldBe("end-of-turn");
+
+        var written = symbols.GetProperty("EndOfTurnLevel");
+        var replaced = written.GetProperty("replaces").GetString()!;
+        var value = written.GetProperty("parameters").GetProperty("cases").EnumerateArray()
+            .First(candidate => !candidate.TryGetProperty("condition", out var condition) || condition.GetString() == $"(EndOfTurn == \"{level}\")")
+            .GetProperty("value").GetString()!;
+        value.ShouldBe($"\"level\": \"{level}\"");
+        using var generated = JsonDocument.Parse(File.ReadAllText(Path.Combine(template, "hardslice.json")).Replace(replaced, value));
+        generated.RootElement.GetProperty("endOfTurn").GetProperty("level").GetString().ShouldBe(level);
+
+        var separator = Path.DirectorySeparatorChar;
+        Directory.EnumerateFiles(template, "*", SearchOption.AllDirectories)
+            .Where(file => !file.Contains($"{separator}bin{separator}") && !file.Contains($"{separator}obj{separator}") && !file.Contains(".template.config"))
+            .Where(file => File.ReadAllText(file).Contains(replaced, StringComparison.Ordinal))
+            .Select(file => Path.GetRelativePath(template, file))
+            .ShouldBe(["hardslice.json"]);
     }
 
     // PB-159, Brenier 19: the solution ships a .github/dependabot.yml, which it owns, that proposes only what passes the check and

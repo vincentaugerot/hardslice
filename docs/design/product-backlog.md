@@ -6745,7 +6745,17 @@ Statut : fait le 17/12/2026, la CI de la série verte sur `main` le 17/12/2026 (
 
 ### PB-176 : Choisir ce que l'agent attend en fin de tour, en trois niveaux
 
-Statut : à faire. Arbitrage 36, points 8 et 9, validé par le mainteneur le 17/12/2026.
+Statut : terminé le 17/12/2026, en local. **La CI reste à lancer**, à la fin de la série, après PB-177, avec l'accord du mainteneur. Arbitrage 36, points 8 et 9, validé par le mainteneur le 17/12/2026.
+
+- Niveaux : `endOfTurn.level` de `hardslice.json`, `light`, `standard` ou `strict`, et l'option `--end-of-turn` de `dotnet new hardslice-api`. Le template n'écrit que `"level": "standard"`, sans `maxSeconds`, pour qu'une mise à niveau n'ajoute jamais un plafond à une solution `light` ou `strict`, qui le refusent.
+- Réglage invalide : toute vérification sauf `--build` s'arrête avant le build, `check` sans argument compris. Comme le fichier est protégé, l'agent reçoit l'erreur une fois dans la session, puis rend la main.
+- `light` laisse passer jusqu'à la CI les six règles que seuls les tests d'architecture signalent : HS001, HS012, HS013, HS014, HS017 et HS018. Leur sévérité ne change pas. `docs/agent-loop.md`, `CHANGELOG.md` et l'option du template le disent.
+- Portée en `standard` : sans les tests hors de tout module, puis les seuls modules changés, puis aucun. Après un changement de `Shared/`, tous les modules tournent sans les tests hors de tout module quand chacun a été mesuré et qu'ils tiennent.
+- Sortie de l'état à froid : tous les tests partent une fois, sont arrêtés, puis la fin suivante lance ceux des modules changés et de leurs lecteurs. La première fin de tour à froid reste donc sans verdict d'intégration quand tout ne tient pas. Une portée arrêtée n'est pas relancée dans un temps égal ou plus court pendant un jour. La plus petite a un second essai, et la première mesure efface les arrêts d'avant, pour l'image à télécharger.
+- Temps de l'arrêt : 3 s sont gardées dans le plafond.
+- Message : il dit le niveau dès que des tests n'ont pas tourné, vérification ciblée comprise. Quand tout a tourné, il reste `HardSlice: the check passed.`
+- Vérifié en local : `dotnet build`, `dotnet test` complet (2 027 tests) et `scripts/test-template.sh --only sample-hooks`, qui crée aussi une solution en `light` et une en `strict` et y passe `check`. Sur l'application d'exemple, la fin de tour en `light` a pris 7 s, et un test trop long a été arrêté en 61 s pour un plafond de 64 s.
+- Non vérifié ici : les durées sur Brenier, que PB-177 mesure, et les autres groupes de `scripts/test-template.sh`, dont `upgrade`, où l'attente sur `endOfTurn` a changé.
 
 **Résultat observable**
 

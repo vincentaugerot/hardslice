@@ -177,6 +177,8 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
     // PB-173: the agent runs the same check itself, with scripts/check.sh --changed: both follow PassedCheck.Plan.
     // PB-174: both hold in the limit of the end of a turn (EndOfTurnBudget). The integration tests that do not hold in it are left to
     // the full check, and the user reads which ones: every other step always runs, and its failure keeps the agent working.
+    // PB-176: that limit is the one of the level standard of 'endOfTurn.level' of hardslice.json. The level light runs no test, and the
+    // level strict has no limit. Settings that cannot be followed stop the check, on a protected file that only a maintainer fixes.
     private int BeforeHandingBack(JsonElement payload, string currentDirectory)
     {
         var retries = new StopRetries(stateDirectory, cli.Name, cli.SessionId(payload) ?? "unknown");
@@ -191,7 +193,7 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
 
         var captured = new StringWriter();
         var check = new CheckCommand(runner.WithOutput(captured), captured, captured, passedCheck.Durations);
-        var exitCode = check.Run(currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope, passedCheck.Budget(plan));
+        var exitCode = check.Run(currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope, limit => passedCheck.Budget(plan, limit));
         var failure = captured.ToString();
         passedCheck.Keep(snapshot, targeted: scope is not null, passed: exitCode == 0, check.Deferred);
         if (exitCode == 0)
@@ -203,7 +205,7 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
                     ? $"HardSlice: {deferred.Message} {passedCheck.WhereTheFullCheckRuns()}"
                     : scope is null
                         ? "HardSlice: the check passed."
-                        : $"HardSlice: targeted check passed for {CheckCommand.Modules(scope.Tested)}. {passedCheck.WhereTheFullCheckRuns()}",
+                        : $"HardSlice: targeted check passed for {CheckCommand.TargetedOutcome(scope, passedCheck.Settings ?? EndOfTurn.Default)} {passedCheck.WhereTheFullCheckRuns()}",
                 output);
         }
 

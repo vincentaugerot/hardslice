@@ -90,8 +90,8 @@ internal sealed class ProcessRunner(Func<string, string?> environment, TextWrite
         return console.ExitCode;
     }
 
-    // The time given to a command stopped at its limit to leave the last lines that it wrote.
-    private static readonly TimeSpan StoppedOutputTimeout = TimeSpan.FromSeconds(5);
+    // The time given to a command stopped at its limit to leave the last lines that it wrote, within EndOfTurnBudget.StopTime.
+    private static readonly TimeSpan StoppedOutputTimeout = TimeSpan.FromSeconds(2);
 
     // Null when the command was stopped at the limit.
     private int? RunRedirected(string fileName, IReadOnlyList<string> arguments, string workingDirectory, Action<string> write, TimeSpan? limit = null)

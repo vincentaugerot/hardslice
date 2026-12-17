@@ -12,7 +12,9 @@ public sealed class TargetedCheckTests : IDisposable
 {
     private const string IntegrationTests = "dotnet test --project tests/Demo.IntegrationTests/Demo.IntegrationTests.csproj --no-build";
 
-    private const string Targeted = "HardSlice: targeted check passed for {0}. The full check runs in CI.";
+    private const string NotRun = ", at the level standard of the end of a turn. The integration tests of the other modules did not run. Run scripts/check.sh to run them.";
+
+    private const string Targeted = "HardSlice: targeted check passed for {0}" + NotRun + " The full check runs in CI.";
 
     private readonly HookHarness _hook = HookHarness.WithModules();
 
@@ -275,7 +277,7 @@ public sealed class TargetedCheckTests : IDisposable
         {
             output.ShouldStartWith($"==> check --changed: targeted check for {modules}{Environment.NewLine}");
             output.ShouldEndWith(
-                $"==> Targeted check passed for {modules}: the integration tests of the other modules did not run.{Environment.NewLine}"
+                $"==> Targeted check passed for {modules}{NotRun}{Environment.NewLine}"
                 + $"==> The full check runs in CI.{Environment.NewLine}");
         }
 
@@ -363,7 +365,7 @@ public sealed class TargetedCheckTests : IDisposable
         Stop(new FakeRunner()).ExitCode.ShouldBe(0);
         _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
 
-        Message(Stop(new FakeRunner()).Output).ShouldBe($"HardSlice: targeted check passed for module Invoices. The full check runs {where}.");
+        Message(Stop(new FakeRunner()).Output).ShouldBe($"HardSlice: targeted check passed for module Invoices{NotRun} The full check runs {where}.");
         Message(Stop(new FakeRunner()).Output).ShouldBe($"{PassedCheck.NothingChangedSinceTargeted} The full check runs {where}.");
     }
 

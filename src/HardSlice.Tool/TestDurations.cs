@@ -7,11 +7,12 @@ namespace HardSlice.Tool;
 // PB-174: how long the integration tests of each module took the last time that they passed, in any check, for the end of a turn to
 // choose those that hold in its limit (EndOfTurnBudget). One file per solution, beside the records of PassedCheck: the start of a run,
 // such as the one of the container of the database, then the share of each module and of the tests outside every module in the rest
-// of its wall time, and the tests stopped at the limit with the time that they had. Best effort: a file that cannot be read measures
-// nothing, and one that cannot be written keeps the last measure.
-internal sealed class TestDurations(string? file)
+// of its wall time, and the tests stopped at the limit with the time that they had, how many times in a row and when. Best effort: a
+// file that cannot be read measures nothing, and one that cannot be written keeps the last measure.
+internal sealed class TestDurations(string? file, TimeProvider? clock = null)
 {
-    private const string Header = "hardslice-test-durations 1";
+    // Version 2 since PB-176, which tells the tests outside every module among those stopped, how many times and when.
+    private const string Header = "hardslice-test-durations 2";
 
     // The key of the tests outside every module, which no module, an identifier, can take.
     private const string Outside = "-";
@@ -25,6 +26,11 @@ internal sealed class TestDurations(string? file)
     // The same tests last a little more or less from one run to the next: with as much time, give or take, they would be stopped again.
     private const double Tolerance = 1.1;
 
+    // What stopped tests may have been the machine or the network: past this time, they may start again.
+    private static readonly TimeSpan StoppedFor = TimeSpan.FromDays(1);
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     // A run of integration tests that passed: the time before its first test and after its last one, then the share of each module,
     // and of the tests outside every module, in the time between them.
     internal sealed record Run(TimeSpan Start, IReadOnlyDictionary<string, TimeSpan> Modules);
@@ -35,41 +41,77 @@ internal sealed class TestDurations(string? file)
 
         public SortedDictionary<string, double> Modules { get; } = new(StringComparer.Ordinal);
 
-        public List<(double Seconds, string Modules)> Stopped { get; } = [];
+        public List<Stop> Stopped { get; } = [];
     }
 
-    // The least that the integration tests of the modules, with those outside every module, are known to last, every one when modules
-    // is null. Null without any measure of them. A module never measured adds nothing: its tests start, and are stopped at the limit.
-    public TimeSpan? AtLeast(IReadOnlyList<string>? modules)
+    // Tests stopped Times times in a row with about the same time, the last one at At, in seconds since the Unix epoch.
+    private sealed record Stop(double Seconds, int Times, long At, string Names)
+    {
+        public bool IsPartOf(IReadOnlyList<string>? names) => names is null || (Names != All && Names.Split(',').All(names.Contains));
+    }
+
+    // The names of the tests of a scope, its modules and those outside every module, or null for every integration test.
+    private static IReadOnlyList<string>? Names(ModuleScope? scope) =>
+        scope is null ? null : scope.OutsideModules ? [.. scope.Tested, Outside] : scope.Tested;
+
+    // The least that the integration tests of the scope are known to last, every one when it is null. Null without any measure of
+    // them. A module never measured adds nothing: its tests start, and are stopped at the limit.
+    public TimeSpan? AtLeast(ModuleScope? scope)
     {
         var state = Load();
-        var known = state.Modules.Where(module => modules is null || module.Key == Outside || modules.Contains(module.Key)).ToArray();
+        var names = Names(scope);
+        var known = state.Modules.Where(module => names is null || names.Contains(module.Key)).ToArray();
         return known.Length == 0 ? null : TimeSpan.FromSeconds(state.Start + known.Sum(module => module.Value));
     }
 
-    // Whether these tests, or some of them alone, were stopped with about as much time as now and never ran to their end since.
-    public bool WereStopped(IReadOnlyList<string>? modules, TimeSpan left) =>
-        Load().Stopped.Any(stopped => left.TotalSeconds <= stopped.Seconds * Tolerance
-            && (modules is null || (stopped.Modules != All && stopped.Modules.Split(',').All(modules.Contains))));
-
-    // Keeps a run that passed, of the tests of the modules and of those outside every module, or of every one when modules is null.
-    public void Keep(IReadOnlyList<string>? modules, Run run)
+    // What the integration tests of the scope should last, every one when it is null: one of the modules that have integration tests, or
+    // the tests outside them, counts as the average module when it was never measured. So the measure of a few modules tells that those
+    // of a large application do not hold in the limit, without starting them to see. Null without any measure.
+    public TimeSpan? Expected(ModuleScope? scope, IReadOnlyList<string> modules)
     {
-        var state = modules is null ? new State() : Load();
+        var state = Load();
+        if (state.Modules.Count == 0)
+            return null;
+
+        var names = Names(scope);
+        var unknown = modules.Append(Outside).Count(module => (names is null || names.Contains(module)) && !state.Modules.ContainsKey(module));
+        var average = state.Modules.Values.Where(seconds => seconds > 0).DefaultIfEmpty().Average();
+        return (AtLeast(scope) ?? TimeSpan.FromSeconds(state.Start)) + TimeSpan.FromSeconds(unknown * average);
+    }
+
+    // Whether every integration test of the scope was measured.
+    public bool Measured(ModuleScope scope) => Names(scope)!.All(Load().Modules.ContainsKey);
+
+    // Whether the tests of the scope, every one when it is null, or some of them alone, were stopped that many times with about as much
+    // time as now, less than a day ago, and never ran to their end since.
+    public bool WereStopped(ModuleScope? scope, TimeSpan left, int times = 1) =>
+        Load().Stopped.Any(stopped => stopped.Times >= times && left.TotalSeconds <= stopped.Seconds * Tolerance && stopped.IsPartOf(Names(scope)));
+
+    // Keeps a run that passed, of the tests of the scope, or of every one when it is null.
+    public void Keep(ModuleScope? scope, Run run)
+    {
+        var state = scope is null ? new State() : Load();
+        // Tests stopped before anything was measured may have waited for the download of the image of the database: from now on, what
+        // they should last (Expected) says more.
+        if (state.Modules.Count == 0)
+            state.Stopped.Clear();
         state.Start = run.Start.TotalSeconds;
-        foreach (var module in modules?.Append(Outside) ?? run.Modules.Keys)
+        var names = Names(scope) ?? [.. run.Modules.Keys.Union([Outside])];
+        foreach (var module in names)
             state.Modules[module] = run.Modules.GetValueOrDefault(module).TotalSeconds;
-        state.Stopped.RemoveAll(stopped => stopped.Modules != All && stopped.Modules.Split(',').All(module => modules!.Contains(module)));
+        state.Stopped.RemoveAll(stopped => stopped.IsPartOf(names));
         Save(state);
     }
 
-    // Keeps that these tests were stopped after the time that was left to them.
-    public void KeepStopped(IReadOnlyList<string>? modules, TimeSpan after)
+    // Keeps that the tests of the scope were stopped after the time that was left to them.
+    public void KeepStopped(ModuleScope? scope, TimeSpan after)
     {
         var state = Load();
-        var names = modules is null ? All : string.Join(',', modules);
-        state.Stopped.RemoveAll(stopped => stopped.Modules == names);
-        state.Stopped.Add((after.TotalSeconds, names));
+        var names = Names(scope) is { } some ? string.Join(',', some) : All;
+        // Those stopped before with clearly less time were never given this one.
+        var before = state.Stopped.FirstOrDefault(stopped => stopped.Names == names && after.TotalSeconds <= stopped.Seconds * Tolerance);
+        state.Stopped.RemoveAll(stopped => stopped.Names == names);
+        state.Stopped.Add(new Stop(after.TotalSeconds, (before?.Times ?? 0) + 1, _clock.GetUtcNow().ToUnixTimeSeconds(), names));
         state.Stopped.RemoveRange(0, Math.Max(0, state.Stopped.Count - MaxStopped));
         Save(state);
     }
@@ -141,6 +183,8 @@ internal sealed class TestDurations(string? file)
         if (lines is not [Header, ..])
             return state;
 
+        var oldest = (_clock.GetUtcNow() - StoppedFor).ToUnixTimeSeconds();
+
         foreach (var line in lines.Skip(1))
         {
             var fields = line.Split(' ');
@@ -155,8 +199,9 @@ internal sealed class TestDurations(string? file)
                 case ["module", _, var module]:
                     state.Modules[module] = seconds;
                     break;
-                case ["stopped", _, var modules]:
-                    state.Stopped.Add((seconds, modules));
+                case ["stopped", _, var times, var at, var names]
+                    when int.TryParse(times, CultureInfo.InvariantCulture, out var count) && long.TryParse(at, CultureInfo.InvariantCulture, out var time) && time > oldest:
+                    state.Stopped.Add(new Stop(seconds, count, time, names));
                     break;
             }
         }
@@ -178,7 +223,7 @@ internal sealed class TestDurations(string? file)
                 Header,
                 $"start {Seconds(state.Start)}",
                 .. state.Modules.Select(module => $"module {Seconds(module.Value)} {module.Key}"),
-                .. state.Stopped.Select(stopped => $"stopped {Seconds(stopped.Seconds)} {stopped.Modules}"),
+                .. state.Stopped.Select(stopped => string.Create(CultureInfo.InvariantCulture, $"stopped {Seconds(stopped.Seconds)} {stopped.Times} {stopped.At} {stopped.Names}")),
             ]);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

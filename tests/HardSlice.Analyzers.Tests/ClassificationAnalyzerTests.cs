@@ -582,13 +582,13 @@ public sealed class ClassificationAnalyzerTests
         (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldBeEmpty();
     }
 
-    // PB-174: the limit of the check at the end of a turn, optional, a number or "unlimited", validated by the architecture tests.
+    // PB-174, PB-176: the level and the limit of the check at the end of a turn, optional, validated by the architecture tests and the tool.
     [Theory]
-    [InlineData("60")]
-    [InlineData("\"unlimited\"")]
-    public async Task Accepts_hardslice_json_with_the_limit_of_the_end_of_a_turn(string limit)
+    [InlineData("\"maxSeconds\": 60")]
+    [InlineData("\"level\": \"light\"")]
+    public async Task Accepts_hardslice_json_with_the_level_of_the_end_of_a_turn(string endOfTurn)
     {
-        var configuration = Configuration.Replace("\"shared\"", $"\"endOfTurn\": {{ \"maxSeconds\": {limit} }}, \"shared\"");
+        var configuration = Configuration.Replace("\"shared\"", $"\"endOfTurn\": {{ {endOfTurn} }}, \"shared\"");
         configuration.ShouldContain("\"endOfTurn\"");
 
         (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldBeEmpty();
