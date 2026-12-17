@@ -1,4 +1,4 @@
-# Boucle de vérification d'une application réelle, avant et après PB-149 à PB-163, puis PB-172 à PB-174
+# Boucle de vérification d'une application réelle, avant et après PB-149 à PB-163, puis PB-172 à PB-176
 
 ## Summary in English
 
@@ -20,6 +20,18 @@ Measured on 17/12/2026 on two clones of the same application, `0.3.0-preview.7` 
 - **Without any check that passed before, as after an upgrade**: the tests start and are stopped at the limit at each end of a turn, 61.0 s in median, never measured, for no verdict.
 - **Errors**: a rule, a compilation error, a unit test, an architecture test and a marker left are all refused at the end of the turn. The three integration errors replayed are accepted there, and found by the full check only. The version before refused all three.
 - **Verdict**: one decision criterion out of four, a median of 60 s at most after a change of code, is missed by one second without a check that passed before, and met otherwise. On this application, the limit amounts to no integration test at the end of a turn.
+
+### PB-176: the three levels of the end of a turn
+
+Measured on 17/12/2026 on three clones of the same application, one per level, upgraded to the packages of PB-172 to PB-176 (PB-177):
+
+- **End of a turn after a check that passed**: 0.6 to 1.8 s at every level.
+- **`light`**: median 8.0 s after a change of `Rentals`, 10.4 s after a change of `Shared/`, 13.8 s at most.
+- **`standard`**: median 50.2 s after a change of `Rentals`, whose integration tests and those of its readers reach a verdict again, 5 runs out of 5. Median 32.3 s after a change of `Shared/`, without any integration test. 60.2 s at most over 66 runs, errors included.
+- **`standard` without any check that passed before**: median 56.7 s after a change of `Rentals` and 58.2 s after a change of `Shared/`. The first end of a turn reaches no verdict, the second or the third one does after a change of `Rentals`, never after a change of `Shared/`.
+- **`strict`**: median 69.8 s after a change of `Rentals`, 137.4 s after a change of `Shared/`.
+- **Errors**: a marker, a compilation error and a rule are refused at every level, a unit test and an architecture test at `standard` and `strict`. At `standard`, the integration error of `Rentals` and the one that only its reader `Dashboard` sees were refused 10 times out of 10 after a full check that passed. Without one, the first end of a turn let them through 7 times out of 8. An integration error of `Shared/` is found at `strict` only, and by the full check.
+- **Verdict**: every decision criterion is met. One defect is left: tests stopped at the limit start again when a slow run, then a faster one, leave them a different time.
 
 Ce rapport mesure de nouveau, sur un clone de Brenier Demo Location, les trois étapes de la boucle de vérification que l'arbitrage 34 a mesurées le 11/12/2026 : le build après une édition, la vérification de fin d'un tour qui a changé un module, et la vérification complète. Avant : le clone tel quel, en `0.3.0-preview.6`. Après : le même clone mis à niveau vers les paquets de PB-149 à PB-164 (PB-164).
 
@@ -261,3 +273,258 @@ Durées en secondes. La campagne 2 ne tient que les erreurs rejouées, dont la d
 | Fin de tour après un check passé | avant | 4 | 61,8 | 121,2 | 3,1 | 9,3 | 11,0 | 36,9 | 6,2 | 11,1 |
 
 Tests de la vérification complète : avant, 1 208 unitaires, 120 d'architecture et 758 d'intégration, après, 1 208, 128 et 763.
+
+## PB-176 : les trois niveaux de la fin de tour
+
+Mesuré le 17/12/2026 (PB-177), pour décider de la préversion qui livrera PB-172 à PB-176. Les mesures valent pour une application, sur une machine.
+
+### Solutions mesurées
+
+Un clone neuf de Brenier, au même commit `62196d1` que pour PB-175, hors de son dépôt, mis à niveau vers les paquets de `scripts/pack-local.sh` construits sur le commit `27ba252` (`0.3.0-preview.7.dev.1797525146`). La mise à niveau réécrit 44 fichiers de HardSlice, en met à jour 4 de l'application, fusionne `AGENTS.md`, ajoute `"level": "standard"` à `hardslice.json` et laisse le même conflit que pour PB-175, dans `AppFactory.cs`, résolu de la même façon. Trois clones en sont tirés, un par niveau, qui ne diffèrent que par `endOfTurn.level`.
+
+### Méthode
+
+La méthode est celle de PB-175 : le même changement, un commentaire ajouté à `RentalsModule.cs` ou à `Shared/Http/AppOptions.cs`, le hook `dotnet hardslice hook claude Stop`, le CPU d'un groupe de contrôle et la durée de chaque étape. Ce qui change :
+
+- Les trois niveaux sont mesurés en alternance. Chaque campagne a son propre serveur de compilation, démarré dans son groupe par un build de chauffe qui n'est pas compté : le CPU du build est donc compris partout.
+- « À froid » : un dossier d'état vide à chaque série, puis des fins de tour successives, chacune après une nouvelle modification. En `strict`, la première passe la vérification complète, donc seule la première est à froid.
+- Chaque erreur est rejouée depuis l'état qui suit une vérification complète passée. Une erreur acceptée en fin de tour est suivie de `scripts/check.sh`, qui dit si la vérification complète la voit.
+- Une erreur s'ajoute à celles de PB-175 : un changement de `Rentals` que seul un test de son lecteur `Dashboard` voit. Le lecteur rejoué par PB-175 était celui de `Fleet`, alors que le critère porte sur `Rentals`.
+
+La machine, le même VPS de 4 cœurs partagés, portait une charge de 3 à 9 pendant la première campagne. D'autres sessions l'ont portée jusqu'à 12 de 17 h 20 à 17 h 45, à la fin de la deuxième et au début de la troisième. L'hyperviseur prenait 10 à 14 % du temps en médiane, et jusqu'à 31 % sur une mesure de plus de 2 s.
+
+### Résultats
+
+Durée murale en secondes, médiane puis étendue.
+
+| Étape | `light` | `standard` | `strict` |
+|---|---:|---:|---:|
+| Fin de tour après un check passé | 0,6 (0,6 à 0,6), 3 exécutions | 0,6 (0,6 à 0,7), 3 exécutions | 0,6 (0,6 à 0,6), 3 exécutions |
+| Fin de tour qui a changé `Rentals` | 8,0 (7,7 à 8,9), 5 exécutions | 50,2 (46,2 à 56,4), 5 exécutions | 69,8 (65,9 à 107,5), 5 exécutions |
+| Fin de tour qui a changé `Shared/` | 10,4 (8,8 à 12,8), 5 exécutions | 32,3 (28,0 à 39,9), 5 exécutions | 137,4 (137,1 à 140,0), 3 exécutions |
+| Fin de tour suivante, sans changement | 0,6 (0,6 à 0,7), 4 exécutions | 0,6 (0,6 à 1,8), 4 exécutions | 0,6 (0,6 à 0,6), 4 exécutions |
+| À froid, `Rentals` changé | 9,0 (8,8 à 10,0), 3 exécutions | 56,7 (46,8 à 59,9), 12 exécutions | 194,4 (184,6 à 204,2), 2 exécutions |
+| À froid, `Shared/` changé | 11,6 (10,4 à 13,8), 3 exécutions | 58,2 (31,1 à 58,3), 6 exécutions | 182,5 (178,6 à 186,5), 2 exécutions |
+
+En CPU, une fin de tour qui a changé `Rentals` prend 19,6 s en `light`, 88,6 s en `standard` et 151,5 s en `strict`, en médiane. En `standard`, `check --changed` de l'agent prend 52,5 et 55,5 s, et la fin de tour juste après lui 0,6 et 0,7 s. Les exécutions à froid de `strict` datent du moment où la machine était la plus chargée.
+
+Médiane de chaque étape d'une fin de tour qui a changé `Rentals`, en secondes :
+
+| Étape | `light` | `standard` | `strict` |
+|---|---:|---:|---:|
+| Démarrage de l'outil, empreinte, état de Docker | 0,9 | 1,7 | 1,7 |
+| Build avec les règles | 7,2 | 7,7 | 7,4 |
+| Tests unitaires | aucun | 10,2 | 9,6 |
+| Tests d'architecture | aucun | 10,3 | 10,7 |
+| Tests d'intégration | aucun | 19,3 | 42,1 |
+
+### Ce que `standard` mène à un verdict
+
+- **`Rentals` changé, après une vérification complète passée** : les tests d'intégration de `Rentals` et de ses lecteurs `Dashboard` et `Reminders` arrivent au bout 5 fois sur 5, et 2 fois sur 2 par `check --changed`. PB-175 n'en avait mené aucun au bout. Les tests hors de tout module sont laissés à la CI, et le message le dit.
+- **`Shared/` changé** : aucun test d'intégration, ni à chaud ni à froid. Tous les modules, même sans les tests hors de tout module, prennent plus que la vingtaine de secondes qui reste.
+- **`Rentals` et `Shared/` changés dans le même tour** : un premier passage arrêté au plafond, en 58,3 s, puis un second réduit à `Rentals`, sans ses lecteurs, en 51,4 s.
+- **À froid, `Rentals` changé** : sur 12 fins de tour en 3 séries, 5 mènent les tests de `Rentals` et de ses lecteurs au bout, 6 sont arrêtées au plafond et 1 n'en lance aucun. La première fin n'aboutit jamais, comme PB-176 l'annonce. Le premier verdict vient à la deuxième fin dans deux séries, à la troisième dans l'autre. Deux séries ont ensuite perdu ce verdict sur une fin plus lente, l'une d'elles avec une charge de 6 à 12.
+- **À froid, `Shared/` changé** : 5 fins de tour sur 6 ont lancé puis arrêté les tests, 17 à 27 s pour rien.
+
+**La marge est mince.** Les tests de `Rentals` et de ses lecteurs prennent 17 à 25 s, et les étapes d'avant en laissent 20 à 30. Sur une machine plus lente ou plus chargée, la même fin de tour n'a plus de verdict. Elle le dit, et la CI garde ces tests.
+
+**Un défaut trouvé, non corrigé ici.** Des tests arrêtés au plafond ne devaient pas repartir dans un temps égal ou plus court. Dans la seconde série à froid de `Shared/`, ils ont été arrêtés après 23 s, puis après 17 s, puis sont repartis pour 22 s. `TestDurations.KeepStopped` remplace le temps retenu par le dernier, même plus court : la fin suivante, qui a un peu plus de temps, repart de zéro. Le coût est d'une vingtaine de secondes par fin concernée, dans le plafond. Garder le plus long des deux temps suffirait.
+
+### Les erreurs rejouées
+
+« Fin de tour » : le hook refuse la fin, avec la durée en secondes. « Vérification complète » : le hook l'accepte en disant ce qui n'a pas tourné, et `scripts/check.sh` la refuse, comme la CI.
+
+| Erreur | `light` | `standard` | `strict` |
+|---|---|---|---|
+| Marqueur `TODO(hardslice):` laissé | fin de tour, 10,7 | fin de tour, 54,5 | fin de tour, 72,8 |
+| Erreur de compilation | fin de tour, 6,2 | fin de tour, 7,0 | fin de tour, 6,7 |
+| Violation de règle, HS010 | fin de tour, 6,1 | fin de tour, 6,8 | fin de tour, 9,8 |
+| Test unitaire, format du numéro de location | vérification complète | fin de tour, 19,1 | fin de tour, 28,0 |
+| Test d'architecture, slice sans test, HS014 et HS018 | vérification complète | fin de tour, 36,0 | fin de tour, 33,8 |
+| `Shared/` qui dépend d'un module | vérification complète | fin de tour, 25,0 | fin de tour, 24,0 |
+| Test d'intégration de `Rentals`, 404 devenu 204 | vérification complète | fin de tour, 5 sur 5, 46,5 à 58,1 | fin de tour, 77,1 |
+| Test d'intégration d'un lecteur de `Rentals`, retards faux vus par `Dashboard` | vérification complète | fin de tour, 5 sur 5, 48,1 à 53,5 | fin de tour, 67,9 |
+| Test d'intégration d'un lecteur de `Fleet`, vu par `Dashboard` | vérification complète | fin de tour, 58,0 | fin de tour, 80,8 |
+| Test d'intégration de `Shared/`, en-tête de sécurité faux | vérification complète | **vérification complète** | fin de tour, 146,9 |
+
+Deux des 11 refus d'intégration en `standard`, l'un pour `Rentals` et l'autre pour `Fleet`, viennent d'un test échoué juste avant l'arrêt au plafond. `Shared/` qui dépend d'un module est refusé par un test unitaire de Brenier, avant les tests d'architecture.
+
+**À froid, en `standard`**, les deux erreurs de `Rentals` ont été rejouées en 4 séries chacune, jusqu'au refus :
+
+| Erreur | Fin 1 | Fin 2 | Fin 3 |
+|---|---|---|---|
+| Test d'intégration de `Rentals` | refusée 1 fois sur 4 | refusée 1 fois sur 3 | refusée 1 fois sur 1, une série arrêtée après sa fin 2 |
+| Test d'intégration d'un lecteur de `Rentals` | refusée 0 fois sur 4 | refusée 4 fois sur 4 | |
+
+Une erreur d'intégration passe donc le plus souvent la première fin de tour qui suit une mise à niveau, et parfois la deuxième. Une vérification complète passée une fois après la mise à niveau, que `CHANGELOG.md` demande, l'évite.
+
+### Critères de décision
+
+| Critère de PB-177 | Mesure | Verdict |
+|---|---|---|
+| Fin de tour après un check passé : 5 s au plus, à tous les niveaux | 1,8 s au plus, 23 fins de tour sans changement | tenu |
+| `light` : 15 s au plus en médiane | 8,0 et 10,4 s, à froid 9,0 et 11,6 s | tenu |
+| `standard` : 60 s au plus en médiane, à froid compris | 50,2 et 32,3 s, à froid 56,7 et 58,2 s | tenu |
+| `standard` : 90 s au plus dans tous les cas | 60,2 s au plus sur 66 fins de tour et `check --changed`, erreurs comprises | tenu |
+| `standard`, `Rentals` changé : l'erreur du module et celle de son lecteur refusent la fin | 10 sur 10 après une vérification complète passée. À froid, 1 sur 8 à la première fin | tenu, sauf à froid, ce que le critère ne précisait pas |
+| Aucune erreur de règle, de compilation ou de marqueur n'échappe à la fin de tour, à chaque niveau | 9 sur 9 refusées | tenu |
+| En `standard` et en `strict`, aucune erreur de test unitaire ou d'architecture non plus | 6 sur 6 refusées | tenu |
+
+Aucun critère chiffré ne manque. La première fin de tour à froid reste sans verdict d'intégration par construction (PB-176) : le mainteneur dit si cela lui suffit pour la préversion.
+
+### Mesures brutes
+
+Durées en secondes. Campagnes : 1 à chaud, 2 à froid, 3 erreurs, 4 erreurs d'intégration répétées en `standard`. « Refusé » : le hook refuse la fin, ou la vérification échoue. « Vol » est la part du temps prise par l'hyperviseur, en pour cent.
+
+| Étape | Niveau | Campagne | Durée murale | CPU | Build | Unitaires | Architecture | Intégration | Refusé | Charge au départ | Vol |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| Vérification complète | `light` | 1 | 160,4 | 367,6 | 3,8 | 11,6 | 10,3 | 129,3 |  | 8,6 | 14,0 |
+| Fin de tour après un check passé | `light` | 1 | 0,6 | 0,9 |  |  |  |  |  | 5,6 | 5,2 |
+| Fin de tour après un check passé | `light` | 1 | 0,6 | 0,9 |  |  |  |  |  | 5,6 | 8,1 |
+| Fin de tour après un check passé | `light` | 1 | 0,6 | 0,9 |  |  |  |  |  | 5,6 | 5,2 |
+| Vérification complète | `standard` | 1 | 133,9 | 309,4 | 3,5 | 11,0 | 13,3 | 103,6 |  | 5,5 | 11,3 |
+| Fin de tour après un check passé | `standard` | 1 | 0,6 | 0,8 |  |  |  |  |  | 6,7 | 8,8 |
+| Fin de tour après un check passé | `standard` | 1 | 0,6 | 0,8 |  |  |  |  |  | 6,2 | 4,0 |
+| Fin de tour après un check passé | `standard` | 1 | 0,7 | 1,1 |  |  |  |  |  | 6,2 | 11,4 |
+| Vérification complète | `strict` | 1 | 138,2 | 324,1 | 4,1 | 10,0 | 9,1 | 110,7 |  | 6,2 | 10,9 |
+| Fin de tour après un check passé | `strict` | 1 | 0,6 | 0,9 |  |  |  |  |  | 7,2 | 12,0 |
+| Fin de tour après un check passé | `strict` | 1 | 0,6 | 0,9 |  |  |  |  |  | 6,8 | 8,7 |
+| Fin de tour après un check passé | `strict` | 1 | 0,6 | 0,9 |  |  |  |  |  | 6,8 | 3,3 |
+| Fin de tour, `Rentals` changé | `standard` | 1 | 51,1 | 92,0 | 8,3 | 9,7 | 9,4 | 21,8 |  | 6,8 | 12,0 |
+| Fin de tour suivante, rien de changé | `standard` | 1 | 0,6 | 0,9 |  |  |  |  |  | 5,0 | 9,8 |
+| Fin de tour, `Rentals` changé | `light` | 1 | 8,9 | 21,9 | 8,0 |  |  |  |  | 5,0 | 8,4 |
+| Fin de tour suivante, rien de changé | `light` | 1 | 0,6 | 0,9 |  |  |  |  |  | 4,5 | 8,8 |
+| Fin de tour, `Rentals` changé | `strict` | 1 | 69,8 | 151,5 | 9,1 | 9,3 | 8,8 | 41,0 |  | 4,5 | 11,8 |
+| Fin de tour suivante, rien de changé | `strict` | 1 | 0,6 | 0,8 |  |  |  |  |  | 5,0 | 3,3 |
+| Fin de tour, `Shared/` changé | `standard` | 1 | 28,0 | 57,5 | 7,5 | 10,1 | 9,1 |  |  | 5,0 | 4,5 |
+| Fin de tour suivante, rien de changé | `standard` | 1 | 1,8 | 2,8 |  |  |  |  |  | 5,1 | 46,6 |
+| Fin de tour, `Shared/` changé | `light` | 1 | 10,1 | 23,9 | 8,1 |  |  |  |  | 5,1 | 15,6 |
+| Fin de tour suivante, rien de changé | `light` | 1 | 0,6 | 0,9 |  |  |  |  |  | 5,2 | 6,0 |
+| Fin de tour, `Shared/` changé | `strict` | 1 | 137,1 | 324,9 | 7,1 | 9,7 | 9,1 | 109,8 |  | 5,2 | 8,8 |
+| Fin de tour suivante, rien de changé | `strict` | 1 | 0,6 | 0,8 |  |  |  |  |  | 7,0 | 2,0 |
+| Fin de tour, `Rentals` changé | `standard` | 1 | 46,2 | 77,7 | 6,5 | 9,6 | 9,3 | 19,3 |  | 7,0 | 6,2 |
+| Fin de tour suivante, rien de changé | `standard` | 1 | 0,6 | 0,9 |  |  |  |  |  | 5,4 | 6,4 |
+| Fin de tour, `Rentals` changé | `light` | 1 | 8,0 | 19,6 | 7,2 |  |  |  |  | 5,4 | 5,0 |
+| Fin de tour suivante, rien de changé | `light` | 1 | 0,6 | 0,9 |  |  |  |  |  | 4,7 | 5,6 |
+| Fin de tour, `Rentals` changé | `strict` | 1 | 69,5 | 136,9 | 7,1 | 9,2 | 9,3 | 42,1 |  | 4,7 | 12,7 |
+| Fin de tour suivante, rien de changé | `strict` | 1 | 0,6 | 0,9 |  |  |  |  |  | 4,7 | 10,5 |
+| Fin de tour, `Shared/` changé | `standard` | 1 | 30,9 | 62,2 | 7,3 | 9,9 | 12,2 |  |  | 4,7 | 12,4 |
+| Fin de tour suivante, rien de changé | `standard` | 1 | 0,6 | 0,9 |  |  |  |  |  | 4,2 | 7,2 |
+| Fin de tour, `Shared/` changé | `light` | 1 | 10,5 | 26,0 | 9,7 |  |  |  |  | 4,2 | 9,9 |
+| Fin de tour suivante, rien de changé | `light` | 1 | 0,7 | 1,6 |  |  |  |  |  | 4,5 | 9,7 |
+| Fin de tour, `Shared/` changé | `strict` | 1 | 140,0 | 336,5 | 7,7 | 9,7 | 9,3 | 111,5 |  | 4,5 | 10,2 |
+| Fin de tour suivante, rien de changé | `strict` | 1 | 0,6 | 0,8 |  |  |  |  |  | 6,9 | 4,9 |
+| Fin de tour, `Rentals` changé | `standard` | 1 | 48,4 | 87,5 | 7,7 | 10,2 | 11,5 | 17,4 |  | 6,9 | 8,2 |
+| Fin de tour, `Rentals` changé | `light` | 1 | 7,7 | 19,0 | 6,8 |  |  |  |  | 5,6 | 3,4 |
+| Fin de tour, `Rentals` changé | `strict` | 1 | 65,9 | 136,2 | 7,4 | 9,6 | 12,4 | 34,9 |  | 5,4 | 10,4 |
+| Fin de tour, `Shared/` changé | `standard` | 1 | 32,3 | 61,4 | 7,1 | 13,4 | 10,4 |  |  | 4,3 | 18,0 |
+| Fin de tour, `Shared/` changé | `light` | 1 | 8,8 | 20,8 | 7,8 |  |  |  |  | 4,1 | 11,0 |
+| Fin de tour, `Shared/` changé | `strict` | 1 | 137,4 | 326,7 | 7,0 | 9,9 | 9,3 | 109,7 |  | 4,7 | 10,5 |
+| Fin de tour, `Rentals` changé | `standard` | 1 | 50,2 | 88,6 | 7,7 | 10,2 | 11,6 | 18,9 |  | 6,9 | 11,3 |
+| Fin de tour, `Rentals` changé | `light` | 1 | 7,7 | 18,6 | 6,8 |  |  |  |  | 4,9 | 4,7 |
+| Fin de tour, `Rentals` changé | `strict` | 1 | 107,5 | 211,0 | 7,6 | 12,5 | 21,9 | 63,3 |  | 6,0 | 31,4 |
+| Fin de tour, `Shared/` changé | `standard` | 1 | 38,6 | 75,3 | 9,7 | 14,8 | 12,0 |  |  | 5,6 | 29,1 |
+| Fin de tour, `Shared/` changé | `light` | 1 | 12,8 | 28,5 | 10,7 |  |  |  |  | 7,1 | 25,9 |
+| Fin de tour, `Rentals` changé | `standard` | 1 | 56,4 | 103,0 | 8,7 | 10,7 | 10,3 | 24,7 |  | 6,9 | 20,1 |
+| Fin de tour, `Rentals` changé | `light` | 1 | 8,7 | 20,7 | 7,7 |  |  |  |  | 7,4 | 10,4 |
+| Fin de tour, `Rentals` changé | `strict` | 1 | 81,2 | 160,7 | 7,0 | 11,6 | 10,7 | 50,2 |  | 6,5 | 21,2 |
+| Fin de tour, `Shared/` changé | `standard` | 1 | 39,9 | 83,3 | 9,1 | 16,7 | 12,1 |  |  | 4,5 | 28,5 |
+| Fin de tour, `Shared/` changé | `light` | 1 | 10,4 | 23,7 | 9,4 |  |  |  |  | 5,3 | 22,1 |
+| Fin de tour, `Rentals` et `Shared/` changés | `standard` | 1 | 58,3 | 103,5 | 11,6 | 15,4 | 11,3 | 17,9 |  | 6,5 | 21,5 |
+| Fin de tour, `Rentals` et `Shared/` changés | `standard` | 1 | 51,4 | 91,1 | 8,5 | 11,8 | 12,6 | 16,9 |  | 4,5 | 17,3 |
+| `check --changed`, `Rentals` changé | `standard` | 1 | 55,5 | 89,8 | 7,1 | 10,1 | 9,9 | 26,1 |  | 4,2 | 16,3 |
+| Fin de tour après `check --changed` | `standard` | 1 | 0,7 | 1,1 |  |  |  |  |  | 4,7 | 19,9 |
+| `check --changed`, `Rentals` changé | `standard` | 1 | 52,5 | 88,9 | 8,6 | 11,1 | 10,7 | 20,1 |  | 4,7 | 17,4 |
+| Fin de tour après `check --changed` | `standard` | 1 | 0,6 | 0,9 |  |  |  |  |  | 3,2 | 10,2 |
+| À froid, `Rentals` changé, série 1, fin 1 | `standard` | 2 | 59,9 | 133,5 | 10,3 | 11,1 | 9,3 | 26,5 |  | 8,1 | 14,3 |
+| À froid, `Rentals` changé, série 1, fin 2 | `standard` | 2 | 52,8 | 100,1 | 10,1 | 11,5 | 9,4 | 19,8 |  | 6,7 | 13,7 |
+| À froid, `Rentals` changé, série 1, fin 3 | `standard` | 2 | 55,2 | 102,7 | 12,2 | 11,7 | 9,9 | 19,8 |  | 6,0 | 13,7 |
+| À froid, `Rentals` changé, série 1, fin 4 | `standard` | 2 | 46,8 | 75,5 | 13,5 | 21,1 | 10,6 |  |  | 5,3 | 17,8 |
+| À froid, `Rentals` changé, série 2, fin 1 | `standard` | 2 | 58,1 | 101,7 | 9,3 | 13,7 | 12,9 | 20,3 |  | 5,9 | 20,0 |
+| À froid, `Rentals` changé, série 2, fin 2 | `standard` | 2 | 58,1 | 105,7 | 8,1 | 10,6 | 15,0 | 22,5 |  | 5,7 | 17,5 |
+| À froid, `Rentals` changé, série 2, fin 3 | `standard` | 2 | 54,2 | 97,2 | 9,0 | 10,9 | 12,4 | 20,1 |  | 6,0 | 15,3 |
+| À froid, `Rentals` changé, série 2, fin 4 | `standard` | 2 | 55,4 | 98,8 | 9,0 | 12,0 | 12,8 | 19,7 |  | 4,6 | 16,2 |
+| À froid, `Rentals` changé, série 3, fin 1 | `standard` | 2 | 58,1 | 110,8 | 8,0 | 9,8 | 9,7 | 28,9 |  | 3,7 | 10,1 |
+| À froid, `Rentals` changé, série 3, fin 2 | `standard` | 2 | 49,6 | 86,8 | 7,0 | 10,6 | 9,2 | 21,2 |  | 6,0 | 9,9 |
+| À froid, `Rentals` changé, série 3, fin 3 | `standard` | 2 | 58,3 | 86,3 | 8,3 | 10,7 | 9,8 | 27,8 |  | 5,6 | 12,4 |
+| À froid, `Rentals` changé, série 3, fin 4 | `standard` | 2 | 58,1 | 74,4 | 10,7 | 15,0 | 13,8 | 16,4 |  | 8,5 | 9,0 |
+| À froid, `Shared/` changé, série 1, fin 1 | `standard` | 2 | 58,3 | 104,6 | 9,2 | 11,5 | 9,8 | 26,2 |  | 12,1 | 13,0 |
+| À froid, `Shared/` changé, série 1, fin 2 | `standard` | 2 | 58,2 | 99,9 | 8,9 | 11,0 | 9,7 | 26,5 |  | 10,5 | 8,4 |
+| À froid, `Shared/` changé, série 1, fin 3 | `standard` | 2 | 31,1 | 58,3 | 9,1 | 11,0 | 9,6 |  |  | 7,9 | 9,6 |
+| À froid, `Shared/` changé, série 2, fin 1 | `standard` | 2 | 58,1 | 91,2 | 8,9 | 10,4 | 13,8 | 23,4 |  | 5,8 | 13,8 |
+| À froid, `Shared/` changé, série 2, fin 2 | `standard` | 2 | 58,1 | 77,5 | 9,6 | 14,4 | 14,9 | 17,3 |  | 7,1 | 9,5 |
+| À froid, `Shared/` changé, série 2, fin 3 | `standard` | 2 | 58,2 | 97,3 | 9,5 | 11,0 | 13,1 | 22,8 |  | 9,7 | 12,8 |
+| À froid, `Rentals` changé, série 1, fin 1 | `light` | 2 | 10,0 | 19,4 | 8,4 |  |  |  |  | 9,0 | 6,6 |
+| À froid, `Rentals` changé, série 1, fin 2 | `light` | 2 | 9,0 | 18,9 | 8,1 |  |  |  |  | 9,7 | 4,9 |
+| À froid, `Rentals` changé, série 1, fin 3 | `light` | 2 | 8,8 | 20,2 | 7,9 |  |  |  |  | 10,7 | 8,6 |
+| À froid, `Shared/` changé, série 1, fin 1 | `light` | 2 | 13,8 | 29,8 | 12,2 |  |  |  |  | 9,9 | 26,0 |
+| À froid, `Shared/` changé, série 1, fin 2 | `light` | 2 | 11,6 | 19,7 | 10,7 |  |  |  |  | 9,5 | 7,8 |
+| À froid, `Shared/` changé, série 1, fin 3 | `light` | 2 | 10,4 | 18,9 | 9,5 |  |  |  |  | 9,4 | 4,9 |
+| À froid, `Rentals` changé, série 1, fin 1 | `strict` | 2 | 184,6 | 354,9 | 10,5 | 16,8 | 15,2 | 140,1 |  | 9,4 | 13,3 |
+| À froid, `Shared/` changé, série 1, fin 1 | `strict` | 2 | 186,5 | 348,6 | 9,1 | 14,8 | 11,3 | 149,7 |  | 8,1 | 11,8 |
+| À froid, `Rentals` changé, série 2, fin 1 | `strict` | 2 | 204,2 | 368,6 | 8,9 | 17,2 | 10,6 | 165,9 |  | 10,3 | 14,7 |
+| À froid, `Shared/` changé, série 2, fin 1 | `strict` | 2 | 178,6 | 365,9 | 10,9 | 11,5 | 10,8 | 143,8 |  | 12,1 | 15,0 |
+| Erreur : Marqueur | `light` | 3 | 10,7 | 32,5 | 9,8 |  |  |  | oui | 10,0 | 7,8 |
+| Erreur : Marqueur | `standard` | 3 | 54,5 | 109,5 | 8,2 | 10,6 | 9,7 | 24,2 | oui | 11,7 | 15,2 |
+| Erreur : Marqueur | `strict` | 3 | 72,8 | 151,7 | 8,3 | 10,6 | 10,3 | 42,1 | oui | 7,0 | 15,4 |
+| Erreur : Compilation | `light` | 3 | 6,2 | 16,7 | 5,5 |  |  |  | oui | 5,6 | 8,1 |
+| Erreur : Compilation | `standard` | 3 | 7,0 | 19,4 | 5,7 |  |  |  | oui | 5,8 | 8,0 |
+| Erreur : Compilation | `strict` | 3 | 6,7 | 18,6 | 5,5 |  |  |  | oui | 5,2 | 7,4 |
+| Erreur : Règle | `light` | 3 | 6,1 | 16,7 | 5,4 |  |  |  | oui | 6,0 | 7,1 |
+| Erreur : Règle | `standard` | 3 | 6,8 | 18,3 | 5,5 |  |  |  | oui | 7,4 | 8,4 |
+| Erreur : Règle | `strict` | 3 | 9,8 | 24,6 | 7,4 |  |  |  | oui | 7,4 | 30,2 |
+| Erreur : Test unitaire | `light` | 3 | 9,5 | 24,2 | 8,4 |  |  |  |  | 9,0 | 12,9 |
+| Erreur : Test unitaire, vérification complète | `light` | 3 | 15,2 | 30,4 | 3,1 | 10,4 |  |  | oui | 8,4 | 9,6 |
+| Erreur : Test unitaire | `standard` | 3 | 19,1 | 40,8 | 7,8 | 10,2 |  |  | oui | 7,0 | 7,0 |
+| Erreur : Test unitaire | `strict` | 3 | 28,0 | 58,8 | 14,7 | 11,9 |  |  | oui | 5,9 | 26,9 |
+| Erreur : Slice sans test | `light` | 3 | 11,0 | 30,9 | 9,9 |  |  |  |  | 5,9 | 14,8 |
+| Erreur : Slice sans test, vérification complète | `light` | 3 | 26,9 | 53,0 | 2,9 | 12,1 | 10,5 |  | oui | 7,0 | 16,9 |
+| Erreur : Slice sans test | `standard` | 3 | 36,0 | 76,7 | 11,4 | 11,1 | 10,1 |  | oui | 4,9 | 19,6 |
+| Erreur : Slice sans test | `strict` | 3 | 33,8 | 73,8 | 9,0 | 10,6 | 13,0 |  | oui | 4,7 | 16,6 |
+| Erreur : `Shared/` dépend d'un module | `light` | 3 | 13,3 | 36,0 | 12,3 |  |  |  |  | 4,7 | 8,5 |
+| Erreur : `Shared/` dépend d'un module, vérification complète | `light` | 3 | 14,3 | 28,3 | 2,8 | 9,7 |  |  | oui | 4,1 | 8,0 |
+| Erreur : `Shared/` dépend d'un module | `standard` | 3 | 25,0 | 56,2 | 11,7 | 11,9 |  |  | oui | 4,0 | 12,9 |
+| Erreur : `Shared/` dépend d'un module | `strict` | 3 | 24,0 | 56,0 | 12,7 | 10,2 |  |  | oui | 4,4 | 9,7 |
+| Erreur : Intégration, `Rentals` | `light` | 3 | 11,9 | 32,5 | 11,1 |  |  |  |  | 4,2 | 6,5 |
+| Erreur : Intégration, `Rentals`, vérification complète | `light` | 3 | 152,3 | 356,7 | 2,7 | 10,9 | 11,0 | 126,0 | oui | 4,5 | 16,1 |
+| Erreur : Intégration, `Rentals` | `standard` | 3 | 58,1 | 110,3 | 12,5 | 9,5 | 9,6 | 25,0 | oui | 6,1 | 16,0 |
+| Erreur : Intégration, `Rentals` | `strict` | 3 | 77,1 | 164,8 | 15,5 | 10,5 | 10,3 | 39,1 | oui | 4,5 | 14,3 |
+| Erreur : Intégration, lecteur de `Rentals` | `light` | 3 | 8,1 | 19,6 | 7,2 |  |  |  |  | 5,1 | 7,6 |
+| Erreur : Intégration, lecteur de `Rentals`, vérification complète | `light` | 3 | 154,4 | 360,7 | 3,2 | 11,5 | 12,1 | 125,8 | oui | 5,4 | 18,0 |
+| Erreur : Intégration, lecteur de `Rentals` | `standard` | 3 | 48,1 | 86,2 | 8,3 | 10,2 | 9,2 | 18,5 | oui | 6,5 | 10,5 |
+| Erreur : Intégration, lecteur de `Rentals` | `strict` | 3 | 67,9 | 139,6 | 9,2 | 9,9 | 9,7 | 37,3 | oui | 5,2 | 11,6 |
+| Erreur : Intégration, lecteur de `Fleet` | `light` | 3 | 8,6 | 19,6 | 7,7 |  |  |  |  | 5,5 | 7,4 |
+| Erreur : Intégration, lecteur de `Fleet`, vérification complète | `light` | 3 | 156,9 | 370,9 | 3,0 | 11,0 | 8,7 | 132,6 | oui | 5,7 | 20,0 |
+| Erreur : Intégration, lecteur de `Fleet` | `standard` | 3 | 58,0 | 105,6 | 11,8 | 12,2 | 10,5 | 21,8 | oui | 7,6 | 19,6 |
+| Erreur : Intégration, lecteur de `Fleet` | `strict` | 3 | 80,8 | 170,9 | 9,7 | 16,0 | 10,9 | 42,3 | oui | 6,3 | 20,3 |
+| Erreur : Intégration, `Shared/` | `light` | 3 | 10,4 | 25,2 | 9,6 |  |  |  |  | 5,4 | 23,3 |
+| Erreur : Intégration, `Shared/`, vérification complète | `light` | 3 | 170,0 | 400,8 | 3,5 | 11,2 | 10,2 | 143,5 | oui | 5,4 | 22,7 |
+| Erreur : Intégration, `Shared/` | `standard` | 3 | 31,7 | 62,0 | 8,7 | 11,3 | 10,3 |  |  | 6,6 | 15,3 |
+| Erreur : Intégration, `Shared/`, vérification complète | `standard` | 3 | 157,7 | 368,6 | 3,9 | 14,3 | 12,2 | 125,0 | oui | 5,4 | 21,6 |
+| Erreur : Intégration, `Shared/` | `strict` | 3 | 146,9 | 352,1 | 7,7 | 9,9 | 9,7 | 118,2 | oui | 6,1 | 13,6 |
+| Erreur : Intégration, `Rentals`, à froid, série 1, fin 1 | `standard` | 3 | 57,9 | 110,8 | 7,6 | 14,3 | 11,1 | 23,5 |  | 7,2 | 14,3 |
+| Erreur : Intégration, `Rentals`, à froid, série 1, fin 2 | `standard` | 3 | 57,9 | 111,9 | 7,5 | 12,9 | 10,0 | 26,1 |  | 6,2 | 13,6 |
+| Erreur : Intégration, lecteur de `Rentals`, à froid, série 1, fin 1 | `standard` | 3 | 58,0 | 112,0 | 7,1 | 14,6 | 10,0 | 24,6 |  | 7,3 | 12,0 |
+| Erreur : Intégration, lecteur de `Rentals`, à froid, série 1, fin 2 | `standard` | 3 | 57,9 | 100,6 | 7,5 | 14,4 | 13,8 | 20,2 | oui | 6,0 | 24,8 |
+| Erreur : Intégration, `Rentals` | `standard` | 4 | 53,7 | 118,0 | 13,1 | 11,3 | 9,2 | 18,7 | oui | 6,3 | 12,4 |
+| Erreur : Intégration, lecteur de `Rentals` | `standard` | 4 | 53,5 | 99,1 | 8,1 | 13,2 | 10,6 | 19,9 | oui | 6,3 | 15,4 |
+| Erreur : Intégration, `Rentals` | `standard` | 4 | 51,3 | 93,5 | 8,7 | 12,4 | 10,3 | 18,2 | oui | 5,0 | 13,6 |
+| Erreur : Intégration, lecteur de `Rentals` | `standard` | 4 | 52,7 | 97,4 | 8,3 | 10,1 | 12,9 | 19,9 | oui | 4,8 | 15,5 |
+| Erreur : Intégration, `Rentals` | `standard` | 4 | 50,1 | 86,5 | 7,4 | 10,3 | 9,6 | 21,4 | oui | 4,7 | 11,8 |
+| Erreur : Intégration, lecteur de `Rentals` | `standard` | 4 | 50,0 | 91,2 | 7,4 | 9,8 | 9,2 | 22,1 | oui | 3,7 | 13,0 |
+| Erreur : Intégration, `Rentals` | `standard` | 4 | 46,5 | 82,1 | 7,7 | 10,2 | 8,8 | 18,3 | oui | 3,4 | 7,5 |
+| Erreur : Intégration, lecteur de `Rentals` | `standard` | 4 | 49,8 | 91,6 | 9,7 | 10,2 | 9,1 | 19,2 | oui | 3,1 | 12,4 |
+| Erreur : Intégration, `Rentals`, à froid, série 2, fin 1 | `standard` | 4 | 58,1 | 108,5 | 8,5 | 16,4 | 10,9 | 20,4 |  | 3,7 | 18,0 |
+| Erreur : Intégration, `Rentals`, à froid, série 2, fin 2 | `standard` | 4 | 57,9 | 110,7 | 7,3 | 13,1 | 11,1 | 24,7 |  | 4,3 | 13,4 |
+| Erreur : Intégration, `Rentals`, à froid, série 2, fin 3 | `standard` | 4 | 57,9 | 113,4 | 7,0 | 10,0 | 11,6 | 27,7 | oui | 4,9 | 9,4 |
+| Erreur : Intégration, lecteur de `Rentals`, à froid, série 2, fin 1 | `standard` | 4 | 58,0 | 113,0 | 8,1 | 10,3 | 12,4 | 25,7 |  | 5,2 | 12,4 |
+| Erreur : Intégration, lecteur de `Rentals`, à froid, série 2, fin 2 | `standard` | 4 | 50,2 | 89,3 | 7,5 | 10,2 | 12,1 | 18,8 | oui | 4,3 | 12,4 |
+| Erreur : Intégration, `Rentals`, à froid, série 3, fin 1 | `standard` | 4 | 57,9 | 113,8 | 7,0 | 9,6 | 8,7 | 30,8 | oui | 3,9 | 8,3 |
+| Erreur : Intégration, lecteur de `Rentals`, à froid, série 3, fin 1 | `standard` | 4 | 58,0 | 108,3 | 6,9 | 9,7 | 8,9 | 31,1 |  | 4,2 | 17,1 |
+| Erreur : Intégration, lecteur de `Rentals`, à froid, série 3, fin 2 | `standard` | 4 | 51,1 | 88,2 | 7,7 | 10,6 | 10,5 | 20,9 | oui | 3,8 | 11,7 |
+| Erreur : Intégration, `Rentals`, à froid, série 4, fin 1 | `standard` | 4 | 58,0 | 111,8 | 7,5 | 10,9 | 9,8 | 28,0 |  | 3,9 | 13,6 |
+| Erreur : Intégration, `Rentals`, à froid, série 4, fin 2 | `standard` | 4 | 48,2 | 84,2 | 7,8 | 10,1 | 8,9 | 19,5 | oui | 4,2 | 9,3 |
+| Erreur : Intégration, lecteur de `Rentals`, à froid, série 4, fin 1 | `standard` | 4 | 60,2 | 119,6 | 7,5 | 10,4 | 10,0 | 29,7 |  | 4,9 | 11,3 |
+| Erreur : Intégration, lecteur de `Rentals`, à froid, série 4, fin 2 | `standard` | 4 | 47,2 | 84,5 | 8,1 | 9,9 | 9,4 | 17,9 | oui | 4,8 | 7,4 |
+
+Tests de la vérification complète : 1 208 unitaires, 136 d'architecture et 763 d'intégration.

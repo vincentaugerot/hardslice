@@ -6755,7 +6755,7 @@ Statut : terminé le 17/12/2026, en local. **La CI reste à lancer**, à la fin 
 - Temps de l'arrêt : 3 s sont gardées dans le plafond.
 - Message : il dit le niveau dès que des tests n'ont pas tourné, vérification ciblée comprise. Quand tout a tourné, il reste `HardSlice: the check passed.`
 - Vérifié en local : `dotnet build`, `dotnet test` complet (2 027 tests) et `scripts/test-template.sh --only sample-hooks`, qui crée aussi une solution en `light` et une en `strict` et y passe `check`. Sur l'application d'exemple, la fin de tour en `light` a pris 7 s, et un test trop long a été arrêté en 61 s pour un plafond de 64 s.
-- Non vérifié ici : les durées sur Brenier, que PB-177 mesure, et les autres groupes de `scripts/test-template.sh`, dont `upgrade`, où l'attente sur `endOfTurn` a changé.
+- Vérifié ensuite par PB-177 : les durées sur Brenier et les neuf groupes de `scripts/test-template.sh`, dont `upgrade`, où l'attente sur `endOfTurn` a changé.
 
 **Résultat observable**
 
@@ -6807,7 +6807,25 @@ La CI complète vient à la fin de la série, après PB-177, avec l'accord du ma
 
 ### PB-177 : Mesurer les trois niveaux sur Brenier, puis décider de la préversion
 
-Statut : à faire, après PB-176. Dernier de la série.
+Statut : terminé le 17/12/2026, en local. **Tous les critères de décision sont tenus.** La CI reste à lancer : pousser la série, lancer la CI et préparer `0.3.0-preview.8` attendent l'accord du mainteneur.
+
+Mesures sur trois clones de Brenier, un par niveau, avec les paquets du commit 27ba252. Le détail est dans [check-loop.md](../performance/check-loop.md).
+
+| Critère | Mesure | Tenu |
+|---|---|---|
+| Après un check passé, 5 s au plus | 1,8 s au plus, aux trois niveaux | oui |
+| `light`, 15 s au plus en médiane | 8,0 s pour `Rentals`, 10,4 s pour `Shared/`, 9,0 s et 11,6 s à froid | oui |
+| `standard`, 60 s au plus en médiane | 50,2 s pour `Rentals`, 32,3 s pour `Shared/`, 56,7 s et 58,2 s à froid | oui, de peu à froid |
+| `standard`, 90 s au plus | 60,2 s au plus sur 66 fins de tour | oui |
+| `standard`, `Rentals` changé : erreurs du module et de son lecteur refusées | 10 sur 10 après un check complet passé | oui, pas toujours à froid |
+| Aucune erreur de règle, de compilation ou de marqueur n'échappe | 9 sur 9 refusées, aux trois niveaux | oui |
+| `standard` et `strict` : aucune erreur de test unitaire ou d'architecture n'échappe | 6 sur 6 refusées | oui |
+
+- À froid, sans check complet passé, la première fin de tour en `standard` n'a refusé qu'une erreur d'intégration sur huit. Les suivantes refusent en général, mais une série sur quatre s'est arrêtée à la deuxième fin sans verdict. PB-176 l'annonce, et le critère ne précise pas cet état.
+- Une erreur d'intégration causée par un changement de `Shared/` n'est vue qu'en `strict` et par la vérification complète : en `standard`, aucun test d'intégration n'a tenu dans le plafond après ce changement.
+- `strict` a pris 69,8 s pour `Rentals`, 137,4 s pour `Shared/`, 194,4 s et 182,5 s à froid.
+- Défaut trouvé, non corrigé ici : `TestDurations.KeepStopped` remplace le temps retenu par le dernier, même plus court. Des tests arrêtés à 23 s puis à 17 s sont donc repartis pour 22 s, contre la règle de PB-176. Cela coûte une vingtaine de secondes à une fin de tour à froid, sans dépasser le plafond. Suite proposée : garder le plus long des deux temps, avec un test qui échoue avant la correction.
+- Vérifié en local : `dotnet build`, `dotnet test` complet (2 027 tests) et les neuf groupes de `scripts/test-template.sh`.
 
 **Contenu**
 
