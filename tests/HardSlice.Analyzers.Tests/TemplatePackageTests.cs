@@ -4574,6 +4574,52 @@ public sealed class TemplatePackageTests
             .ShouldBeEmpty("AGENTS.md cites paths that the generated solution does not contain.");
     }
 
+    // PB-173: every instruction that the generated solution gives an agent asks for the targeted check of its hook, never for the full
+    // check, and AGENTS.md, under 150 lines in both variants, says where the full check runs.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AGENTS_asks_an_agent_for_the_check_of_what_changed_and_says_where_the_full_check_runs(bool noSample)
+    {
+        var agents = AgentGuidance(File.ReadAllLines(Path.Combine(TemplateRoot(FindRepositoryRoot()), "AGENTS.md")), noSample);
+        var text = string.Join('\n', agents);
+
+        MarkdownLines(agents).ShouldBeLessThan(150);
+        text.ShouldContain("\nbash scripts/check.sh --changed     # macOS, Linux, Git Bash\npwsh scripts/check.ps1 --changed    # Windows, PowerShell\n");
+        text.ShouldContain("**You are not done until the check script exits 0.**");
+        text.ShouldContain("Do not run the full check, the same script without argument, on top of it: CI runs it, and the pre-commit hook where it is on.");
+        text.ShouldContain("`.githooks/pre-commit` runs `scripts/check.sh --commit`, the full check unless it already passed on the same files");
+        text.ShouldContain("CI, `.github/workflows/hardslice.yml`, runs the full check on every push to `main` and every pull request");
+    }
+
+    [Fact]
+    public void Every_other_instruction_for_an_agent_asks_for_the_check_of_what_changed()
+    {
+        var templateRoot = TemplateRoot(FindRepositoryRoot());
+        var skills = Directory.GetFiles(Path.Combine(templateRoot, ".claude", "skills"), "SKILL.md", SearchOption.AllDirectories);
+        var sheets = Directory.GetFiles(Path.Combine(templateRoot, "docs", "rules"), "HS*.md");
+        string[] instructions = [.. new[] { ".claude/CLAUDE.md", ".github/copilot-instructions.md", "GEMINI.md" }.Select(file => Path.Combine(templateRoot, file)), .. skills];
+
+        skills.Length.ShouldBe(6);
+        foreach (var file in instructions)
+        {
+            var text = File.ReadAllText(file);
+            text.ShouldContain("scripts/check.sh --changed", customMessage: file);
+            Regex.Matches(text, @"scripts/check\.(?:sh|ps1)(?! --(?:changed|build))").ShouldBeEmpty($"{file} asks for the full check.");
+        }
+
+        foreach (var skill in skills)
+            File.ReadAllText(skill).ShouldContain("the full check runs in CI, and before the commit once the pre-commit hook is on.", customMessage: skill);
+        sheets.Length.ShouldBeGreaterThan(20);
+        foreach (var sheet in sheets)
+        {
+            // The steps of the sheet, not the sentence that says what the skill does.
+            var steps = File.ReadAllLines(sheet).Where(line => Regex.IsMatch(line, @"^(?:\d+\. |Then ).*\brun the check script\b", RegexOptions.IgnoreCase)).ToArray();
+            steps.ShouldNotBeEmpty(sheet);
+            steps.ShouldAllBe(line => line.Contains("`--changed`", StringComparison.Ordinal), sheet);
+        }
+    }
+
     // PB-048: the pre-commit hook and the CI of the generated solution run the check script, the CI without argument, always whole, and
     // the hook with --commit, which skips a check that already passed on the same files (PB-172), and the CI uses the
     // actions of the CI of this repository at the same pins, which its generated-workflow job reproduces on the generated solution.

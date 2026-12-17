@@ -132,9 +132,11 @@ Run every command from the root of the solution, the folder of `MyApp.slnx`. If 
 9. Run the check, and fix the code until it exits 0. A HardSlice diagnostic names its rule and its sheet in `docs/rules/`: apply the first fix of the sheet that matches.
 
    ```text
-   bash scripts/check.sh     # macOS, Linux, Git Bash
-   pwsh scripts/check.ps1    # Windows, PowerShell
+   bash scripts/check.sh --changed     # macOS, Linux, Git Bash
+   pwsh scripts/check.ps1 --changed    # Windows, PowerShell
    ```
+
+   It runs the integration tests that your change concerns, as [Verify](../../../AGENTS.md#verify) says: the full check runs in CI, and before the commit once the pre-commit hook is on.
 
 ## Several aggregates in one command
 

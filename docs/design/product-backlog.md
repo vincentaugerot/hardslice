@@ -6647,7 +6647,11 @@ fin de tour après un check passé, sur un clone de Brenier : 5 s au plus
 
 ### PB-173 : Donner à l'agent la vérification ciblée du hook
 
-Statut : à faire, après PB-172. Arbitrage 36, point 5, option C.
+Statut : fait le 17/12/2026, commité en local, rien n'est poussé. **La CI reste à lancer** : seuls `dotnet build`, `dotnet test` et le groupe `sample-hooks` de `scripts/test-template.sh` ont tourné en local, puisque rien ne part avant la publication du benchmark. Arbitrage 36, point 5, option C validée par le mainteneur le 17/12/2026. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
+- `check --changed` et le hook de fin de tour prennent la même décision par le même code (`PassedCheck.Plan`) : rien quand une vérification est déjà passée sur les mêmes fichiers, la vérification ciblée quand seuls des dossiers de module ont changé, la vérification complète sinon, donc aussi hors de git ou tant qu'aucune vérification complète n'est passée. La première ligne dit laquelle tourne.
+- Les consignes générées (`AGENTS.md`, `.claude/CLAUDE.md`, `.github/copilot-instructions.md`, `GEMINI.md`, les six skills et les fiches de règles) demandent `--changed`, et disent à l'agent de ne pas lancer la vérification complète en plus. `check --build` et la vérification ciblée n'affichent plus que seule la vérification complète décide que le travail est fini : ce texte aurait renvoyé l'agent à la vérification complète.
+- Le message dit « The full check runs before the commit. » seulement quand git lancerait `.githooks/pre-commit` de la solution : `core.hooksPath` désigne son dossier `.githooks`, et le fichier est là et exécutable. Sinon il dit « The full check runs in CI. ». Un autre gestionnaire de hooks qui appellerait ce fichier n'est pas reconnu, et le message parle alors de la CI.
+- Ce que cela change pour l'agent : il peut rendre la main sur une vérification ciblée. Une régression d'intégration dans un module qui ne lit pas le module changé n'est vue qu'au commit, quand le hook pre-commit est actif, ou en CI.
 
 **Constat**
 

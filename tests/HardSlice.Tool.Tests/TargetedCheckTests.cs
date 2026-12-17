@@ -12,7 +12,7 @@ public sealed class TargetedCheckTests : IDisposable
 {
     private const string IntegrationTests = "dotnet test --project tests/Demo.IntegrationTests/Demo.IntegrationTests.csproj --no-build";
 
-    private const string Targeted = "HardSlice: targeted check passed for {0}. The full check runs before the commit.";
+    private const string Targeted = "HardSlice: targeted check passed for {0}. The full check runs in CI.";
 
     private readonly HookHarness _hook = new();
 
@@ -113,7 +113,7 @@ public sealed class TargetedCheckTests : IDisposable
         Message(Stop(new FakeRunner()).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
         var unchanged = new FakeRunner();
         Message(Stop(unchanged).Output).ShouldBe(
-            "HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs before the commit.");
+            "HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs in CI.");
         unchanged.Commands.ShouldBeEmpty();
 
         _hook.Solution.Write(module, "// changed again by the agent\n");
@@ -269,6 +269,171 @@ public sealed class TargetedCheckTests : IDisposable
         runner.Commands.ShouldContain(IntegrationTests);
     }
 
+    // PB-173: check --changed, which the agent runs itself, is the check of the end hook: the same steps on the same change, after
+    // which the end hook repeats nothing, the check of a commit stays full and a second --changed has nothing to run.
+    [Theory]
+    [InlineData("src/Demo/Features/Bookings/ConfirmBooking/ConfirmBooking.cs", "modules Bookings, Rooms")]
+    [InlineData("tests/Demo.IntegrationTests/Features/Invoices/InvoiceTests.cs", "module Invoices")]
+    [InlineData("src/Demo/Shared/Http/Problems.cs", null)]
+    [InlineData("src/Demo/Demo.csproj", null)]
+    public void Changed_runs_the_same_steps_as_the_end_hook_which_does_not_repeat_them(string file, string? modules)
+    {
+        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
+        _hook.Solution.Write(file, "<!-- changed by the agent -->\n");
+        var hook = new FakeRunner();
+        Stop(hook).ExitCode.ShouldBe(0);
+        _hook.Solution.Write(file, "<!-- changed again by the agent -->\n");
+
+        var changed = new FakeRunner();
+        var (exitCode, output, error) = _hook.Check(changed, "--changed");
+
+        exitCode.ShouldBe(0, error);
+        // After a full check of the hook on Shared/, the second change of the same file runs the full check again.
+        changed.Commands.ShouldBe(hook.Commands);
+        changed.Commands.Contains(IntegrationTests).ShouldBe(modules is null);
+        if (modules is null)
+        {
+            output.ShouldStartWith(Cli.ChangedRunsFullCheck + Environment.NewLine);
+            output.ShouldEndWith("==> Check passed" + Environment.NewLine);
+        }
+        else
+        {
+            output.ShouldStartWith($"==> check --changed: targeted check for {modules}{Environment.NewLine}");
+            output.ShouldEndWith(
+                $"==> Targeted check passed for {modules}: the integration tests of the other modules did not run.{Environment.NewLine}"
+                + $"==> The full check runs in CI.{Environment.NewLine}");
+        }
+
+        var end = new FakeRunner();
+        var message = Message(Stop(end).Output);
+        end.Commands.ShouldBeEmpty();
+        message.ShouldBe(modules is null ? PassedCheck.NothingChanged : PassedCheck.NothingChangedSinceTargeted + " The full check runs in CI.");
+        var again = new FakeRunner();
+        _hook.Check(again, "--changed").ShouldBe((0, message + Environment.NewLine, ""));
+        again.Commands.ShouldBeEmpty();
+
+        var commit = new FakeRunner();
+        _hook.Check(commit, "--commit").ExitCode.ShouldBe(0);
+        commit.Commands.Contains(IntegrationTests).ShouldBe(modules is not null);
+    }
+
+    // Without a full check that passed, --changed runs it, and its success is the reference of the next one.
+    [Fact]
+    public void Changed_runs_the_full_check_until_one_passed()
+    {
+        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        var failing = new FakeRunner().Failing(IntegrationTests, 2, "failed Demo.IntegrationTests.AppFactoryTests.Starts");
+        _hook.Check(failing, "--changed").ExitCode.ShouldBe(1);
+
+        var full = new FakeRunner();
+        _hook.Check(full, "--changed").ExitCode.ShouldBe(0);
+        full.Commands.ShouldContain(IntegrationTests);
+
+        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed again by the agent\n");
+        var targeted = new FakeRunner();
+        _hook.Check(targeted, "--changed").ExitCode.ShouldBe(0);
+        targeted.Commands.ShouldContain($"{IntegrationTests} --filter-query {Query(["Invoices"])} --ignore-exit-code 8");
+    }
+
+    // A targeted check that fails by --changed exits with code 1, is run again by the end hook, and keeps the scope.
+    [Fact]
+    public void A_failed_changed_is_run_again_at_the_end_with_the_same_scope()
+    {
+        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
+        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// broken by the agent\n");
+        var failing = new FakeRunner().Failing(IntegrationTests, 2, "failed Demo.IntegrationTests.Features.Invoices.InvoiceTests.Bills");
+        var (exitCode, output, _) = _hook.Check(failing, "--changed");
+        exitCode.ShouldBe(1);
+        output.ShouldNotContain("The full check runs");
+
+        var runner = new FakeRunner();
+        Message(Stop(runner).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+        runner.Commands.ShouldContain(FullBuild);
+    }
+
+    [Fact]
+    public void Outside_git_changed_runs_the_full_check_every_time()
+    {
+        using var outside = new HookHarness();
+        for (var run = 0; run < 2; run++)
+        {
+            var runner = new FakeRunner();
+            var (exitCode, output, _) = outside.Check(runner, "--changed");
+
+            exitCode.ShouldBe(0);
+            runner.Commands.ShouldContain(IntegrationTests);
+            output.ShouldStartWith(Cli.ChangedRunsFullCheck);
+        }
+    }
+
+    // PB-173: the message said that the full check runs before the commit in every clone, when nobody had turned the pre-commit hook
+    // on in those of Brenier Demo Location and Ottawa vs Gatineau. {root} stands for the root of the solution.
+    [Theory]
+    [InlineData(null, true, "in CI")]
+    [InlineData(".githooks", true, "before the commit")]
+    [InlineData("./.githooks/", true, "before the commit")]
+    [InlineData("{root}/.githooks", true, "before the commit")]
+    [InlineData(".git/hooks", true, "in CI")]
+    [InlineData(".husky", true, "in CI")]
+    [InlineData("{root}/../.githooks", true, "in CI")]
+    [InlineData(".githooks", false, "in CI")]
+    public void The_message_says_where_the_full_check_runs(string? hooksPath, bool executable, string where)
+    {
+        WritePreCommitHook(executable);
+        if (hooksPath is not null)
+            Git("config", "core.hooksPath", hooksPath.Replace("{root}", _hook.Root, StringComparison.Ordinal));
+        // git for Windows runs a hook without the executable bit.
+        if (!executable && OperatingSystem.IsWindows())
+            where = "before the commit";
+        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
+        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+
+        Message(Stop(new FakeRunner()).Output).ShouldBe($"HardSlice: targeted check passed for module Invoices. The full check runs {where}.");
+        Message(Stop(new FakeRunner()).Output).ShouldBe($"{PassedCheck.NothingChangedSinceTargeted} The full check runs {where}.");
+    }
+
+    [Fact]
+    public void Without_the_file_of_the_pre_commit_hook_the_full_check_runs_in_CI()
+    {
+        Git("config", "core.hooksPath", ".githooks");
+
+        PreCommitHook.IsActive(new ProcessRunner(_ => null), _hook.Root).ShouldBeFalse();
+    }
+
+    // git resolves a relative core.hooksPath from the root of the work tree: in a solution kept in a folder of its repository,
+    // .githooks designates another folder than the one of the solution.
+    [Theory]
+    [InlineData(".githooks", false)]
+    [InlineData("apps/demo/.githooks", true)]
+    public void A_solution_in_a_folder_of_its_repository_reads_the_hooks_path_from_the_root_of_the_work_tree(string hooksPath, bool active)
+    {
+        var repository = Directory.CreateTempSubdirectory("hardslice-hooks-path-").FullName;
+        try
+        {
+            var root = Path.Combine(repository, "apps", "demo");
+            WriteHook(root, executable: true);
+            GitIn(repository, "init", "--quiet");
+            GitIn(repository, "config", "core.hooksPath", hooksPath);
+
+            PreCommitHook.IsActive(new ProcessRunner(_ => null), root).ShouldBe(active);
+        }
+        finally
+        {
+            Directory.Delete(repository, recursive: true);
+        }
+    }
+
+    private void WritePreCommitHook(bool executable) => WriteHook(_hook.Root, executable);
+
+    private static void WriteHook(string root, bool executable)
+    {
+        var hook = Path.Combine(root, ".githooks", "pre-commit");
+        Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
+        File.WriteAllText(hook, "#!/usr/bin/env bash\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | (executable ? UnixFileMode.UserExecute : UnixFileMode.None));
+    }
+
     [Fact]
     public void The_query_runs_the_tested_modules_and_every_namespace_outside_Features()
     {
@@ -285,10 +450,12 @@ public sealed class TargetedCheckTests : IDisposable
     private (int ExitCode, string Output, string Error) Stop(FakeRunner runner) =>
         _hook.Run("claude", "Stop", _hook.Payload("claude/Stop.json"), runner);
 
-    private void Git(params string[] arguments)
+    private void Git(params string[] arguments) => GitIn(_hook.Root, arguments);
+
+    private static void GitIn(string directory, params string[] arguments)
     {
         var result = new ProcessRunner(_ => null).Capture(
-            "git", ["-c", "user.name=HardSlice", "-c", "user.email=hardslice@example.invalid", "-c", "commit.gpgsign=false", .. arguments], _hook.Root);
+            "git", ["-c", "user.name=HardSlice", "-c", "user.email=hardslice@example.invalid", "-c", "commit.gpgsign=false", .. arguments], directory);
         result.ExitCode.ShouldBe(0, $"git {string.Join(' ', arguments)}: {result.Error}");
     }
 }

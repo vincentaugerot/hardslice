@@ -27,9 +27,11 @@ Run every command from the root of the solution, the folder of `MyApp.slnx`.
 5. Run the check again, and read the whole output: a fix may reveal another rule, such as code moved into a slice that now needs its tests. Go back to step 1 until the check exits 0.
 
    ```text
-   bash scripts/check.sh     # macOS, Linux, Git Bash
-   pwsh scripts/check.ps1    # Windows, PowerShell
+   bash scripts/check.sh --changed     # macOS, Linux, Git Bash
+   pwsh scripts/check.ps1 --changed    # Windows, PowerShell
    ```
+
+   It runs the integration tests that your change concerns, as [Verify](../../../AGENTS.md#verify) says: the full check runs in CI, and before the commit once the pre-commit hook is on.
 
 6. Stop and explain the conflict instead of handing back a failing check, when every fix of the sheet needs a forbidden workaround, breaks another rule, or changes a behavior that a test describes: name the rule, the offending code, the fixes you tried and why each one fails.
 

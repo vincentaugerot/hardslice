@@ -15,12 +15,13 @@ namespace HardSlice.Tool;
 // PB-172: the full check writes it whoever runs it, 'dotnet hardslice check', the pre-commit hook or the end hook, so that the end of
 // the agent does not repeat the check that the agent just passed. A targeted check that passed has a record of its own, for its own
 // fingerprint and the full check that it completes: it lets the next end without a change skip it, never the check of a commit.
+// PB-173: 'dotnet hardslice check --changed' and the end hook take the same decision here (Plan), so that the agent runs during its
+// work the check that the end of its turn would run, which is then not repeated.
 internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, string currentDirectory)
 {
     public const string NothingChanged = "HardSlice: nothing that the check reads changed since it last passed.";
 
-    public const string NothingChangedSinceTargeted =
-        "HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs before the commit.";
+    public const string NothingChangedSinceTargeted = "HardSlice: nothing that the check reads changed since the targeted check last passed.";
 
     // Version 2 since PB-150, whose record holds the lines of the fingerprint after it.
     private const string Header = "hardslice-passed-check 2";
@@ -53,6 +54,42 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         try
         {
             return Compute(solution);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    // What the end hook and check --changed run on the state of the solution: nothing when a check already passed on it, the targeted
+    // check when only module folders changed since the full check last passed, and the full check otherwise.
+    public CheckPlan Plan()
+    {
+        var now = Read();
+        if (PassedOn(now))
+            return new CheckPlan(now, Scope: null, NothingChanged);
+
+        return TargetedPassedOn(now)
+            ? new CheckPlan(now, Scope: null, $"{NothingChangedSinceTargeted} {WhereTheFullCheckRuns()}")
+            : new CheckPlan(now, Scope(now), AlreadyPassed: null);
+    }
+
+    // After a targeted check that passed: the full check runs before the commit only once a human turned the pre-commit hook on.
+    public string WhereTheFullCheckRuns() =>
+        _solution is { } solution && PreCommitHook.IsActive(git, solution.Root) ? "The full check runs before the commit." : "The full check runs in CI.";
+
+    // The modules of a targeted check, or null for the full check: outside git, without a full check that passed, or when a file
+    // changed since lies outside every module folder.
+    private ModuleScope? Scope(Snapshot? now) =>
+        _solution is { } solution && now is not null && ChangedSincePassed(now) is { } changed
+            ? ModuleScope.Of(solution, changed, now.Files, path => ReadSource(solution.Root, path))
+            : null;
+
+    private static string? ReadSource(string root, string path)
+    {
+        try
+        {
+            return File.ReadAllText(Path.Combine(root, path));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -185,7 +222,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         if (inWorkTree.ExitCode != 0 || inWorkTree.Output.Trim() != "true")
             return null;
 
-        if (Scope(solution) is not var (folders, whole))
+        if (ScannedFolders(solution) is not var (folders, whole))
             return null;
 
         // Tracked files and untracked files that git does not ignore, relative to the root of the solution.
@@ -239,7 +276,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
     // The top-level folders that the check reads whole: those of HardSlice and every one that holds a project of the .slnx. Whole
     // when a project lies at the root, whose default globs read every folder. Null when the .slnx is not valid XML or a project lies
     // outside the root of the solution.
-    private static (HashSet<string> Folders, bool Whole)? Scope(Solution solution)
+    private static (HashSet<string> Folders, bool Whole)? ScannedFolders(Solution solution)
     {
         if (RestoreState.Projects(solution) is not { } projects)
             return null;
@@ -268,6 +305,10 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 }
+
+// What the end hook and check --changed run, from the state read before: nothing when AlreadyPassed says why, the targeted check of
+// Scope, or the full check without one.
+internal sealed record CheckPlan(Snapshot? Snapshot, ModuleScope? Scope, string? AlreadyPassed);
 
 // The fingerprint of what the full check reads, and the lines it hashed: its version, each build file above the solution, each file
 // of its scope by its path and its content, each marker.

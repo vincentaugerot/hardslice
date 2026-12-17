@@ -37,14 +37,15 @@ public sealed class CliTests
         error.ShouldContain("Rules with a sheet: HS000, HS001");
     }
 
-    // No option skips a step of the full check: --build, the mode of the hook after an edit, and --commit,
-    // that of the pre-commit hook, are the only arguments.
+    // No option skips a step of the full check: --changed, the check of an agent, --build, the mode of the hook after an edit, and
+    // --commit, that of the pre-commit hook, are the only arguments.
     [Theory]
     [InlineData("--skip-integration-tests")]
     [InlineData("--no-build")]
     [InlineData("--affected")]
     [InlineData("--commit", "--build")]
     [InlineData("--Commit")]
+    [InlineData("--changed", "Bookings")]
     [InlineData("--build", "--build")]
     [InlineData("--build", "--no-restore")]
     [InlineData("build")]
@@ -60,7 +61,7 @@ public sealed class CliTests
         exitCode.ShouldBe(2);
         runner.Commands.ShouldBeEmpty();
         error.ToString().ShouldBe(
-            $"error: check takes no argument, --build for the incremental build alone, or --commit for the check of the pre-commit hook. Unknown arguments: '{string.Join(' ', arguments)}'.{Environment.NewLine}");
+            $"error: check takes no argument, --changed for the check of what changed, --build for the incremental build alone, or --commit for the check of the pre-commit hook. Unknown arguments: '{string.Join(' ', arguments)}'.{Environment.NewLine}");
     }
 
     [Theory]
@@ -85,6 +86,7 @@ public sealed class CliTests
         output.ShouldContain("check");
         output.ShouldContain("check --build");
         output.ShouldContain("check --commit");
+        output.ShouldContain("check --changed");
         output.ShouldContain("explain <rule>");
         output.ShouldContain("upgrade");
         output.ShouldContain("Exit codes of upgrade: 0 nothing left to merge (merged files listed, to review), 1 the upgrade failed");
@@ -182,8 +184,14 @@ public sealed class CliTests
 
               check           Builds the solution, then runs its unit, architecture and integration tests,
                               and fails while a TODO(hardslice): marker is left in src/ or tests/.
-                              Stops at the first step that fails, its output left as is. The only verdict on the work.
+                              Stops at the first step that fails, its output left as is. Leaves no step out, ever.
                               Warns, without failing, when the item templates of dotnet new are not at its version.
+              check --changed The check of an agent during its work and before it hands back, the one that the hook runs: when, in a
+                              git work tree, only module folders changed since the full check last passed, the build, the unit
+                              and architecture tests, and the integration tests of those modules, of the modules that read them
+                              and of no module. Runs the full check after any other change, and nothing when a check already
+                              passed on the same files. The full check runs in CI, and before the commit once
+                              .githooks/pre-commit is turned on.
               check --build   The incremental build alone, errors only, then the TODO(hardslice): markers:
                               the verification after an edit. Its success does not mean the work is done.
               check --commit  The full check of the pre-commit hook: it runs nothing when, in a git work tree, nothing that
@@ -239,7 +247,7 @@ public sealed class CliTests
                               agent hands back, unless, in a git work tree, nothing that check reads changed since it last
                               passed, here or run by the agent itself, and answers the way the CLI hands it to its agent. When only module folders changed
                               since, that check runs only the integration tests of those modules, of the modules that read
-                              them and of no module: the full check runs before the commit and in CI.
+                              them and of no module, as check --changed does.
                               hook claude PreToolUse|PostToolUse|Stop     Claude Code, .claude/settings.json: code 2,
                                                                           and code 0 at once under Copilot CLI.
                               hook codex PreToolUse|PostToolUse|Stop      Codex, .codex/hooks.json: code 2.

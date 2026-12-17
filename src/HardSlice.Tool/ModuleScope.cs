@@ -2,15 +2,14 @@ using System.Text.RegularExpressions;
 
 namespace HardSlice.Tool;
 
-// PB-150: the modules whose integration tests the end hook runs when a turn changed only files of modules: the modules changed, and
-// those that read them. A file of a module lies in one of its folders, by
-// the layout that the templates generate: src/<App>/Features/<Module>/, src/<App>.Domain/<Module>/, and the same paths under
+// PB-150: the modules whose integration tests the end hook and check --changed run when only files of modules changed: the modules
+// changed, and those that read them. A file of a module lies in one of its folders, by the layout that the templates generate: src/<App>/Features/<Module>/, src/<App>.Domain/<Module>/, and the same paths under
 // tests/<App>.Tests/ (Features/ and Domain/) and tests/<App>.IntegrationTests/ (Features/). Any other file, such as Shared/,
 // Program.cs, a migration, a build file, hardslice.json or a test outside a module folder, may change every module: no scope, and the
 // full check runs. A module reads another one when one of its C# files names the namespace of its contract or of its domain
 // (<App>.Features.<Module>, <App>.Domain.<Module>, or a shorter form such as Features.<Module> or <Module>.Type), or every module
 // does when a global using of the solution names it. A test that calls another module by a route written as text is not seen: the
-// full check before the commit and in CI runs it.
+// full check, before the commit or in CI, runs it.
 internal sealed partial record ModuleScope(IReadOnlyList<string> Changed, IReadOnlyList<string> Tested)
 {
     // The scope of the files changed since the full check last passed, or null when one of them lies outside every module folder.

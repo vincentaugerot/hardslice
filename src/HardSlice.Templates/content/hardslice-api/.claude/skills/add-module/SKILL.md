@@ -24,9 +24,11 @@ Run every command from the root of the solution, the folder of `MyApp.slnx`. If 
 5. Run the check, and fix the code until it exits 0:
 
    ```text
-   bash scripts/check.sh     # macOS, Linux, Git Bash
-   pwsh scripts/check.ps1    # Windows, PowerShell
+   bash scripts/check.sh --changed     # macOS, Linux, Git Bash
+   pwsh scripts/check.ps1 --changed    # Windows, PowerShell
    ```
+
+   It runs the integration tests that your change concerns, as [Verify](../../../AGENTS.md#verify) says: the full check runs in CI, and before the commit once the pre-commit hook is on.
 
 6. Continue with the `add-aggregate` skill for its first aggregate, then `add-slice` for each use case. A module may start without aggregate, with value objects and enumerations of its domain only (`add-aggregate`, [Value objects](../add-aggregate/SKILL.md#value-objects)): the first `hardslice-value-object` creates its domain folder and its test folder, and the group of `Map<Module>Module` stays unused until its first slice.
 

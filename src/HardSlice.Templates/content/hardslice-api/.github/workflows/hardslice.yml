@@ -1,7 +1,8 @@
 name: HardSlice
 
-# The check of the solution, scripts/check.sh without argument, on every push to main and every pull request: the verdict that
-# AGENTS.md, the hooks of the agents and the pre-commit hook of .githooks/ give before it. A push or a pull request that changes only
+# The full check of the solution, scripts/check.sh without argument, on every push to main and every pull request: an agent and its
+# hooks only run the integration tests of the modules that it changed, and the pre-commit hook of .githooks/ runs it only in a
+# clone where a human turned it on. A push or a pull request that changes only
 # the paths of ci.pathsIgnore in hardslice.json, docs/** by default, passes without it. A pull request also fails while it
 # changes a protected file, listed in "Forbidden" of AGENTS.md, unless a maintainer adds the label hardslice-approved to it.
 on:

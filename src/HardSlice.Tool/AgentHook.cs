@@ -144,7 +144,7 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
         return string.Join(Environment.NewLine, lines.Where(line => !line.Other).Select(line => line.Text)) + Environment.NewLine
             + $"HardSlice: {others.Length} more {(others.Length == 1 ? "error" : "errors")} in {files} other {(files == 1 ? "file" : "files")}, "
             + "not shown here since the next edits of your change may fix them. Once the change is done, run scripts/check.sh --build to see those left: "
-            + "the full check before handing back lists every error." + Environment.NewLine;
+            + "the check before handing back lists every error." + Environment.NewLine;
     }
 
     // The file of an error that the compiler or MSBuild locates, relative to the root of the solution, or null for another line.
@@ -166,23 +166,23 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
     // steps of the check: they run on git itself, even when the runner of the steps is replaced.
     // PB-150: when every file changed since the full check last passed lies in a module folder, the check is targeted: the build,
     // the unit and architecture tests in full, and the integration tests of those modules, of the modules that read them and of no
-    // module (ModuleScope). Its success is never recorded as a full check that passed: the full check runs before the commit and in
-    // CI. Its failure keeps the record of the full check, which still tells what changed since. Anything else, or no full check that
-    // passed yet, runs the full check.
+    // module (ModuleScope). Its success is never recorded as a full check that passed: the full check runs in CI, and before the
+    // commit once the pre-commit hook is on. Its failure keeps the record of the full check, which still tells what changed since.
+    // Anything else, or no full check that passed yet, runs the full check.
     // PB-172: the full check that passed may be the one that the agent ran itself, with scripts/check.sh, and a targeted check that
     // passed does not run again either while nothing changes.
+    // PB-173: the agent runs the same check itself, with scripts/check.sh --changed: both follow PassedCheck.Plan.
     private int BeforeHandingBack(JsonElement payload, string currentDirectory)
     {
         var retries = new StopRetries(stateDirectory, cli.Name, cli.SessionId(payload) ?? "unknown");
         var passedCheck = new PassedCheck(new ProcessRunner(environment), stateDirectory, currentDirectory);
-        var snapshot = passedCheck.Read();
-        if (passedCheck.PassedOn(snapshot) || passedCheck.TargetedPassedOn(snapshot))
+        var (snapshot, scope, alreadyPassed) = passedCheck.Plan();
+        if (alreadyPassed is not null)
         {
             retries.Forget();
-            return cli.LetFinish(passedCheck.PassedOn(snapshot) ? PassedCheck.NothingChanged : PassedCheck.NothingChangedSinceTargeted, output);
+            return cli.LetFinish(alreadyPassed, output);
         }
 
-        var scope = Scope(passedCheck, snapshot, currentDirectory);
         var (exitCode, failure, _, stoppedOnProtectedFile) = Check(currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope);
         passedCheck.Keep(snapshot, targeted: scope is not null, passed: exitCode == 0);
         if (exitCode == 0)
@@ -192,7 +192,7 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
             return cli.LetFinish(
                 scope is null
                     ? "HardSlice: the check passed."
-                    : $"HardSlice: targeted check passed for {CheckCommand.Modules(scope.Tested)}. The full check runs before the commit.",
+                    : $"HardSlice: targeted check passed for {CheckCommand.Modules(scope.Tested)}. {passedCheck.WhereTheFullCheckRuns()}",
                 output);
         }
 
@@ -275,28 +275,6 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
             + "This hook lets you finish: it does not relaunch you for this failure.");
         reason.Write(failure);
         return cli.KeepWorking(reason.ToString(), output, error);
-    }
-
-    // The modules of a targeted check, or null for the full check: outside git, without a full check that passed, or when a file
-    // changed since lies outside every module folder.
-    private static ModuleScope? Scope(PassedCheck passedCheck, Snapshot? snapshot, string currentDirectory)
-    {
-        if (snapshot is null || passedCheck.ChangedSincePassed(snapshot) is not { } changed || Solution.Find(currentDirectory, TextWriter.Null) is not { } solution)
-            return null;
-
-        return ModuleScope.Of(solution, changed, snapshot.Files, path => ReadSource(solution.Root, path));
-    }
-
-    private static string? ReadSource(string root, string path)
-    {
-        try
-        {
-            return File.ReadAllText(Path.Combine(root, path));
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 
     // The solution and the paths of the edited files relative to its root, or null when no edited file is in a generated solution.

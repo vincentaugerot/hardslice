@@ -45,7 +45,7 @@ public sealed class AfterEditErrorsTests : IDisposable
             errors.ShouldNotContain(other);
         errors.ShouldContain(
             "HardSlice: 3 more errors in 2 other files, not shown here since the next edits of your change may fix them. "
-            + "Once the change is done, run scripts/check.sh --build to see those left: the full check before handing back lists every error.");
+            + "Once the change is done, run scripts/check.sh --build to see those left: the check before handing back lists every error.");
     }
 
     // An edit may break a file it did not touch: when no error is in an edited file, every error is shown, as before.

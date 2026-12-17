@@ -144,7 +144,7 @@ public sealed class CheckCommandTests
     }
 
     [Fact]
-    public void Check_build_runs_the_incremental_build_alone_and_says_that_only_the_full_check_decides()
+    public void Check_build_runs_the_incremental_build_alone_and_names_the_check_to_run_before_handing_back()
     {
         using var solution = new TemporarySolution();
         solution.WriteProjects(("src/Demo/Demo.csproj", true), ("tests/Demo.Tests/Demo.Tests.csproj", true));
@@ -160,9 +160,9 @@ public sealed class CheckCommandTests
             "==> Building Demo.slnx",
             AnalyzersReceived,
             "==> Looking for TODO(hardslice): markers in src/ and tests/",
-            "==> Build passed. Tests did not run: only the full check decides that the work is done.",
+            "==> Build passed. Tests did not run: check --changed runs them.",
         ]);
-        output.ShouldContain("Only the full check, 'dotnet hardslice check' or 'scripts/check.sh' without argument, decides that the work is done.");
+        output.ShouldContain("It never decides that the work is done: run 'dotnet hardslice check --changed' or 'scripts/check.sh --changed' before handing back.");
         error.ShouldBeEmpty();
     }
 

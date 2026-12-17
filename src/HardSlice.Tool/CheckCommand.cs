@@ -3,7 +3,7 @@ namespace HardSlice.Tool;
 // The verification of a solution, in one of its modes. Compiler and test output reach the console as is.
 internal enum CheckMode
 {
-    // The single verification for humans, agents, hooks and CI: a task is not done until it exits 0.
+    // The full check, for humans, the pre-commit hook and CI: the only mode that leaves no step out.
     // Builds the solution (restoring if needed), runs unit and architecture tests, the other test projects of the .slnx, then integration tests,
     // which need a Docker-compatible container runtime.
     Full,
@@ -11,8 +11,9 @@ internal enum CheckMode
     // The verification after an edit: the incremental build of the solution, errors only, no test.
     Build,
 
-    // PB-150, for the end hook alone: the full check, but for the integration tests, reduced to those of the modules of a
-    // ModuleScope and to those outside every module. Never the verdict on the work: the full check runs before the commit and in CI.
+    // PB-150, for the end hook and, since PB-173, check --changed: the full check, but for the integration tests, reduced to those of
+    // the modules of a ModuleScope and to those outside every module. An agent may hand back on it: the full check runs in CI, and
+    // before the commit once the pre-commit hook is on.
     Targeted,
 }
 
@@ -24,7 +25,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
 
     public const string BuildModeReduction =
         "==> check --build: incremental build only, errors only, no test. "
-        + "Only the full check, 'dotnet hardslice check' or 'scripts/check.sh' without argument, decides that the work is done.";
+        + "It never decides that the work is done: run 'dotnet hardslice check --changed' or 'scripts/check.sh --changed' before handing back.";
 
     // The MSBuild property of the build of check --build, which the Directory.Build.targets of the template and a solution read to skip
     // what adds nothing to the verdict of an edit, such as an OpenAPI document written at build time (PB-151).
@@ -99,7 +100,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
             ?? Markers(solution)
             ?? Passed(scope is null
                 ? "==> Check passed"
-                : "==> Targeted check passed: the integration tests of the other modules did not run. Only the full check decides that the work is done.");
+                : $"==> Targeted check passed for {Modules(scope.Tested)}: the integration tests of the other modules did not run.");
     }
 
     // PB-159: every other test project of the .slnx, a project whose name ends with Tests, such as packages/Chassis.Tests, in the
@@ -141,7 +142,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
             ?? Step(solution, $"Building {solution.File}", "build", solution.File, "--no-restore", "-nologo", "-tl:off", BuildModeProperty, "-noconsolelogger", ErrorsOnlyLogger)
             ?? AnalyzersReceived(solution)
             ?? Markers(solution)
-            ?? Passed("==> Build passed. Tests did not run: only the full check decides that the work is done.");
+            ?? Passed("==> Build passed. Tests did not run: check --changed runs them.");
     }
 
     // The result of a step that restored the solution, dotnet restore or dotnet build without --no-restore: when it passed, every

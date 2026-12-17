@@ -120,15 +120,15 @@ The second command waits, for at most 60 seconds, until PostgreSQL accepts TCP c
 ## Verify
 
 ```text
-bash scripts/check.sh     # macOS, Linux, Git Bash
-pwsh scripts/check.ps1    # Windows, PowerShell
+bash scripts/check.sh --changed     # macOS, Linux, Git Bash
+pwsh scripts/check.ps1 --changed    # Windows, PowerShell
 ```
 
-Both scripts restore the local tools, then run `dotnet hardslice check`: it builds the solution (restoring if needed), then runs the unit tests, the architecture tests, every other test project of the `.slnx` whose name ends with `Tests`, and the integration tests. Integration tests need a Docker-compatible container runtime: without one, the check stops before them and says so. Last, it fails while a `TODO(hardslice):` marker is left in `src/` or `tests/`, and lists each one. It exits with code 1 on any failure, its output left as is, and 2 on a wrong argument.
+This is the check that this file, the skills and the rule sheets ask for, during the work and before you hand back. Both scripts restore the local tools, then run `dotnet hardslice check --changed`: it builds the solution (restoring if needed), then runs the unit tests, the architecture tests, every other test project of the `.slnx` whose name ends with `Tests`, and the integration tests. When only module folders changed since the full check last passed, these are the ones of those modules, of the modules that read them and of no module. It runs nothing when a check already passed on the same files. Integration tests need a Docker-compatible container runtime: without one, the check stops before them and says so. Last, it fails while a `TODO(hardslice):` marker is left in `src/` or `tests/`, and lists each one. It exits with code 1 on any failure, its output left as is, and 2 on a wrong argument.
 
-**You are not done until the check script exits 0.** Do not hand back, report success or commit while it fails. If it cannot pass without breaking a rule, stop and explain the conflict instead.
+**You are not done until the check script exits 0.** Do not hand back, report success or commit while it fails. If it cannot pass without breaking a rule, stop and explain the conflict instead. Do not run the full check, the same script without argument, on top of it: CI runs it, and the pre-commit hook where it is on. Run it only when the task asks for it or to reproduce a failure that one of them reports.
 
-Once a human turns it on in their clone, with `chmod +x .githooks/pre-commit` (macOS, Linux) then `git config core.hooksPath .githooks`, `.githooks/pre-commit` runs `scripts/check.sh --commit`, the same check unless it already passed on the same files, and refuses a commit while it fails: never turn it on yourself, nor skip it with `--no-verify`. CI, `.github/workflows/hardslice.yml`, runs the same check on every push to `main` and every pull request, but one that changes only the paths of `ci.pathsIgnore` in `hardslice.json`, those of `docs/` by default.
+Once a human turns it on in their clone, with `chmod +x .githooks/pre-commit` (macOS, Linux) then `git config core.hooksPath .githooks`, `.githooks/pre-commit` runs `scripts/check.sh --commit`, the full check unless it already passed on the same files, and refuses a commit while it fails: never turn it on yourself, nor skip it with `--no-verify`. CI, `.github/workflows/hardslice.yml`, runs the full check on every push to `main` and every pull request, but one that changes only the paths of `ci.pathsIgnore` in `hardslice.json`, those of `docs/` by default.
 
 ## Agent kit
 
@@ -138,9 +138,9 @@ Codex reads this file only. Each other agent also reads its own file, which hold
 - `GEMINI.md` for Gemini CLI, which imports this file;
 - `.github/copilot-instructions.md` for GitHub Copilot, which reads this file and `GEMINI.md` too.
 
-Skills, in `.claude/skills/` and their copies in `.agents/skills/`, which every agent reads: `add-module`, `add-aggregate`, `add-slice` and `add-domain-event` generate their element with its template; `extract-to-domain` moves a business rule from the slices into its aggregate; `fix-architecture-violation` fixes a HardSlice failure from the sheet of its rule. Each runs the check.
+Skills, in `.claude/skills/` and their copies in `.agents/skills/`, which every agent reads: `add-module`, `add-aggregate`, `add-slice` and `add-domain-event` generate their element with its template; `extract-to-domain` moves a business rule from the slices into its aggregate; `fix-architecture-violation` fixes a HardSlice failure from the sheet of its rule. Each runs the check of [Verify](#verify).
 
-Hooks: Claude Code (`.claude/settings.json`), Codex (`.codex/hooks.json`) and GitHub Copilot CLI (`.github/hooks/hardslice.json`) run `dotnet hardslice hook`, which refuses the edit of a protected file (see [Forbidden](#forbidden)), builds after each edit of a `.cs` file (budget 10 seconds) and runs the check before the agent hands back (budget 60 seconds), keeping it working while the check fails, three relaunches at most for the same failure and eight in a session. Codex runs them only once a human has approved them in `/hooks`, and skips them silently until then. When only module folders changed since the full check last passed, the check before handing back runs only the integration tests of those modules, of the modules that read them and of no module. Gemini CLI has none. Hooks only shorten the loop: the check script decides, so run it before you finish.
+Hooks: Claude Code (`.claude/settings.json`), Codex (`.codex/hooks.json`) and GitHub Copilot CLI (`.github/hooks/hardslice.json`) run `dotnet hardslice hook`, which refuses the edit of a protected file (see [Forbidden](#forbidden)), builds after each edit of a `.cs` file (budget 10 seconds) and runs the same check as `scripts/check.sh --changed` before the agent hands back, unless it just passed (budget 60 seconds), keeping it working while the check fails, three relaunches at most for the same failure and eight in a session. Codex runs them only once a human has approved them in `/hooks`, and skips them silently until then. Gemini CLI has none. Hooks only shorten the loop: the check script decides, so run it before you finish.
 
 ## Fixing a HardSlice failure
 
@@ -148,7 +148,7 @@ A HardSlice failure starts with its rule: `HS000`, `HS003` to `HS011`, `HS015`, 
 
 1. Read the diagnostic: it names the offending symbol, the rule, the expected fix, the skill to use after `Skill:` and the sheet after `Doc:`. Use that skill.
 2. Open the sheet, or print it with `dotnet hardslice explain <rule>`, and apply the first fix that matches: `docs/rules/HS000.md` (suppressions without justification), `docs/rules/HS001.md` (domain dependencies), `docs/rules/HS003.md` (endpoints), `docs/rules/HS004.md` (shape of a slice), `docs/rules/HS005.md` (command responses), `docs/rules/HS006.md` (query handlers), `docs/rules/HS007.md` (entity state), `docs/rules/HS008.md` (references between aggregates), `docs/rules/HS009.md` (domain events), `docs/rules/HS010.md` (system clock), `docs/rules/HS011.md` (blocking calls and async void), `docs/rules/HS012.md` (modules), `docs/rules/HS013.md` (validators), `docs/rules/HS014.md` (command handler tests), `docs/rules/HS015.md` (slice endpoints), `docs/rules/HS016.md` (slices), `docs/rules/HS017.md` (Shared), `docs/rules/HS018.md` (test folders), `docs/rules/HS019.md` (names of domain events), `docs/rules/HS020.md` (external effects), `docs/rules/HS900.md` (contracts of `hardslice.json`), `docs/rules/HS901.md` (one role per type), `docs/rules/HS902.md` (mapped entities).
-3. Run the check script again.
+3. Run the check script again, with `--changed`.
 
 `HS900`, or a message starting with `hardslice.json:`, means the configuration or one of its contracts is missing or invalid: restore them, never adapt them to the code.
 

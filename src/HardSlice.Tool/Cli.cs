@@ -11,8 +11,14 @@ internal static class Cli
         Commands:
           check           Builds the solution, then runs its unit, architecture and integration tests,
                           and fails while a TODO(hardslice): marker is left in src/ or tests/.
-                          Stops at the first step that fails, its output left as is. The only verdict on the work.
+                          Stops at the first step that fails, its output left as is. Leaves no step out, ever.
                           Warns, without failing, when the item templates of dotnet new are not at its version.
+          check --changed The check of an agent during its work and before it hands back, the one that the hook runs: when, in a
+                          git work tree, only module folders changed since the full check last passed, the build, the unit
+                          and architecture tests, and the integration tests of those modules, of the modules that read them
+                          and of no module. Runs the full check after any other change, and nothing when a check already
+                          passed on the same files. The full check runs in CI, and before the commit once
+                          .githooks/pre-commit is turned on.
           check --build   The incremental build alone, errors only, then the TODO(hardslice): markers:
                           the verification after an edit. Its success does not mean the work is done.
           check --commit  The full check of the pre-commit hook: it runs nothing when, in a git work tree, nothing that
@@ -45,7 +51,7 @@ internal static class Cli
                           agent hands back, unless, in a git work tree, nothing that check reads changed since it last
                           passed, here or run by the agent itself, and answers the way the CLI hands it to its agent. When only module folders changed
                           since, that check runs only the integration tests of those modules, of the modules that read
-                          them and of no module: the full check runs before the commit and in CI.
+                          them and of no module, as check --changed does.
                           hook claude PreToolUse|PostToolUse|Stop     Claude Code, .claude/settings.json: code 2,
                                                                       and code 0 at once under Copilot CLI.
                           hook codex PreToolUse|PostToolUse|Stop      Codex, .codex/hooks.json: code 2.
@@ -133,15 +139,13 @@ internal static class Cli
                 var forms = string.Join(", ", HookCli.All.Select(cli => $"'hook {cli.Name} {string.Join("|", cli.Events)}'"));
                 error.WriteLine($"error: hook takes a CLI and one of its events: {forms}. Unknown arguments: '{string.Join(' ', args[1..])}'.");
                 return CheckCommand.Failure;
-            case ["check"]:
-                return FullCheck(currentDirectory, runner, output, error, environment, hookStateDirectory, unlessPassed: false);
-            case ["check", "--commit"]:
-                return FullCheck(currentDirectory, runner, output, error, environment, hookStateDirectory, unlessPassed: true);
+            case ["check"] or ["check", "--commit" or "--changed"]:
+                return Check(args.ElementAtOrDefault(1), currentDirectory, runner, output, error, environment, hookStateDirectory);
             case ["check", "--build"]:
                 return new CheckCommand(runner, output, error).Run(currentDirectory, CheckMode.Build);
             case ["check", ..]:
-                // Only the modes of the hooks reduce the verification; no option skips a step of the full check.
-                error.WriteLine($"error: check takes no argument, --build for the incremental build alone, or --commit for the check of the pre-commit hook. Unknown arguments: '{string.Join(' ', args[1..])}'.");
+                // Only these modes reduce the verification; no option skips a step of the full check.
+                error.WriteLine($"error: check takes no argument, --changed for the check of what changed, --build for the incremental build alone, or --commit for the check of the pre-commit hook. Unknown arguments: '{string.Join(' ', args[1..])}'.");
                 return UsageError;
             case ["explain", var ruleId]:
                 return Explain(ruleId, output, error);
@@ -178,25 +182,35 @@ internal static class Cli
         }
     }
 
-    // PB-172: the full check, whose result is kept for the end hook and the pre-commit hook. Run by hand or in CI, it always runs
-    // whole: only --commit, of the pre-commit hook, skips it on a state on which it already passed. The record never changes the
-    // verdict nor the exit code: without git or a state directory, there is none.
-    private static int FullCheck(
-        string currentDirectory, ICommandRunner runner, TextWriter output, TextWriter error,
-        Func<string, string?> environment, string stateDirectory, bool unlessPassed)
+    // PB-172: the check, whose result is kept for the end hook and the pre-commit hook. Without a mode, by hand or in CI, it always
+    // runs whole: --commit, of the pre-commit hook, skips it on a state on which the full check already passed. PB-173: --changed runs
+    // what the end hook would run (PassedCheck.Plan). The record never changes the verdict nor the exit code: without git or a state
+    // directory, there is none, and --changed runs the full check.
+    private static int Check(
+        string? mode, string currentDirectory, ICommandRunner runner, TextWriter output, TextWriter error,
+        Func<string, string?> environment, string stateDirectory)
     {
         var passedCheck = new PassedCheck(new ProcessRunner(environment), stateDirectory, currentDirectory);
-        var snapshot = passedCheck.Read();
-        if (unlessPassed && passedCheck.PassedOn(snapshot))
+        var (snapshot, scope, alreadyPassed) = mode == "--changed" ? passedCheck.Plan() : new CheckPlan(passedCheck.Read(), Scope: null, AlreadyPassed: null);
+        if (mode == "--commit" && passedCheck.PassedOn(snapshot))
+            alreadyPassed = PassedCheck.NothingChanged;
+        if (alreadyPassed is not null)
         {
-            output.WriteLine(PassedCheck.NothingChanged);
+            output.WriteLine(alreadyPassed);
             return 0;
         }
 
-        var exitCode = new CheckCommand(runner, output, error).Run(currentDirectory, CheckMode.Full);
-        passedCheck.Keep(snapshot, targeted: false, passed: exitCode == 0);
+        if (mode == "--changed")
+            output.WriteLine(scope is null ? ChangedRunsFullCheck : $"==> check --changed: targeted check for {CheckCommand.Modules(scope.Tested)}");
+        var exitCode = new CheckCommand(runner, output, error).Run(currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope);
+        passedCheck.Keep(snapshot, targeted: scope is not null, passed: exitCode == 0);
+        if (exitCode == 0 && scope is not null)
+            output.WriteLine($"==> {passedCheck.WhereTheFullCheckRuns()}");
         return exitCode;
     }
+
+    public const string ChangedRunsFullCheck =
+        "==> check --changed: full check, since a file outside the module folders changed or no full check is known to have passed";
 
     private static int Upgrade(string currentDirectory, ICommandRunner runner, TextWriter output, TextWriter error, bool? sample) =>
         new UpgradeCommand(runner, new DotnetNewGenerator(runner), output, error).Run(currentDirectory, sample);
