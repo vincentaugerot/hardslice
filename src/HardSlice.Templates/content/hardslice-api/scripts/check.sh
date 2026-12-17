@@ -8,6 +8,8 @@
 #   --changed the check of an agent during its work and before it hands back, the one of its hook: when, in a git work tree, only
 #            module folders changed since the full check last passed, every step but the integration tests of the modules that neither
 #            changed nor read one that did. The full check after any other change, and nothing when a check already passed on the same files.
+#            Held to endOfTurn.maxSeconds of hardslice.json, 60 by default: the integration tests that do not fit in it are left to the
+#            full check, and named.
 #   --build  the verification after an edit: the incremental build alone, errors only, then the TODO(hardslice): markers.
 #            Its success does not mean the work is done: --changed decides.
 #   --commit the full check, for .githooks/pre-commit: it runs nothing when nothing that it reads changed since it last passed.

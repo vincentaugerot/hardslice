@@ -511,6 +511,7 @@ public sealed class ClassificationAnalyzerTests
     [InlineData("{ \"version\": 1, \"styles\": \"slices\" }", "hardslice.json has an unknown key 'styles'")]
     [InlineData("{ \"version\": 1, \"route\": { \"prefix\": \"/api\" } }", "hardslice.json has an unknown key 'route'")]
     [InlineData("{ \"version\": 1, \"cis\": { \"pathsIgnore\": [] } }", "hardslice.json has an unknown key 'cis'")]
+    [InlineData("{ \"version\": 1, \"endOfTurns\": { \"maxSeconds\": 60 } }", "hardslice.json has an unknown key 'endOfTurns'")]
     [InlineData("{ \"version\": 1, \"contracts\": [] }", "'contracts' in hardslice.json must be a JSON object")]
     [InlineData("{ \"version\": 1, \"externalEffects\": {} }", "'externalEffects' in hardslice.json must be a JSON array")]
     [InlineData("{ \"version\": 1, \"contracts\": { \"entities\": \"MyApp.Domain.IEntity, MyApp.Domain\" } }", "hardslice.json has an unknown key 'contracts.entities'")]
@@ -578,6 +579,18 @@ public sealed class ClassificationAnalyzerTests
 
         var configuration = Configuration.Replace("\"shared\"", "\"ci\": { \"pathsIgnore\": [\"docs/**\"] }, \"shared\"");
         configuration.ShouldContain("\"ci\"");
+        (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldBeEmpty();
+    }
+
+    // PB-174: the limit of the check at the end of a turn, optional, a number or "unlimited", validated by the architecture tests.
+    [Theory]
+    [InlineData("60")]
+    [InlineData("\"unlimited\"")]
+    public async Task Accepts_hardslice_json_with_the_limit_of_the_end_of_a_turn(string limit)
+    {
+        var configuration = Configuration.Replace("\"shared\"", $"\"endOfTurn\": {{ \"maxSeconds\": {limit} }}, \"shared\"");
+        configuration.ShouldContain("\"endOfTurn\"");
+
         (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldBeEmpty();
     }
 

@@ -18,7 +18,9 @@ internal static class Cli
                           and architecture tests, and the integration tests of those modules, of the modules that read them
                           and of no module. Runs the full check after any other change, and nothing when a check already
                           passed on the same files. The full check runs in CI, and before the commit once
-                          .githooks/pre-commit is turned on.
+                          .githooks/pre-commit is turned on. Holds in endOfTurn.maxSeconds of hardslice.json, 60 by
+                          default, 0 for no integration test, "unlimited" for no limit: past it, the integration tests
+                          are left to the full check, and named. Every other step always runs.
           check --build   The incremental build alone, errors only, then the TODO(hardslice): markers:
                           the verification after an edit. Its success does not mean the work is done.
           check --commit  The full check of the pre-commit hook: it runs nothing when, in a git work tree, nothing that
@@ -51,7 +53,7 @@ internal static class Cli
                           agent hands back, unless, in a git work tree, nothing that check reads changed since it last
                           passed, here or run by the agent itself, and answers the way the CLI hands it to its agent. When only module folders changed
                           since, that check runs only the integration tests of those modules, of the modules that read
-                          them and of no module, as check --changed does.
+                          them and of no module, as check --changed does, within the same limit.
                           hook claude PreToolUse|PostToolUse|Stop     Claude Code, .claude/settings.json: code 2,
                                                                       and code 0 at once under Copilot CLI.
                           hook codex PreToolUse|PostToolUse|Stop      Codex, .codex/hooks.json: code 2.
@@ -184,14 +186,15 @@ internal static class Cli
 
     // PB-172: the check, whose result is kept for the end hook and the pre-commit hook. Without a mode, by hand or in CI, it always
     // runs whole: --commit, of the pre-commit hook, skips it on a state on which the full check already passed. PB-173: --changed runs
-    // what the end hook would run (PassedCheck.Plan). The record never changes the verdict nor the exit code: without git or a state
+    // what the end hook would run (PassedCheck.Plan), within the same limit (PB-174): only this mode leaves integration tests out. The record never changes the verdict nor the exit code: without git or a state
     // directory, there is none, and --changed runs the full check.
     private static int Check(
         string? mode, string currentDirectory, ICommandRunner runner, TextWriter output, TextWriter error,
         Func<string, string?> environment, string stateDirectory)
     {
         var passedCheck = new PassedCheck(new ProcessRunner(environment), stateDirectory, currentDirectory);
-        var (snapshot, scope, alreadyPassed) = mode == "--changed" ? passedCheck.Plan() : new CheckPlan(passedCheck.Read(), Scope: null, AlreadyPassed: null);
+        var plan = mode == "--changed" ? passedCheck.Plan() : new CheckPlan(passedCheck.Read(), Scope: null, AlreadyPassed: null);
+        var (snapshot, scope, alreadyPassed) = plan;
         if (mode == "--commit" && passedCheck.PassedOn(snapshot))
             alreadyPassed = PassedCheck.NothingChanged;
         if (alreadyPassed is not null)
@@ -202,9 +205,11 @@ internal static class Cli
 
         if (mode == "--changed")
             output.WriteLine(scope is null ? ChangedRunsFullCheck : $"==> check --changed: targeted check for {CheckCommand.Modules(scope.Tested)}");
-        var exitCode = new CheckCommand(runner, output, error).Run(currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope);
-        passedCheck.Keep(snapshot, targeted: scope is not null, passed: exitCode == 0);
-        if (exitCode == 0 && scope is not null)
+        var check = new CheckCommand(runner, output, error, passedCheck.Durations);
+        var exitCode = check.Run(
+            currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope, mode == "--changed" ? passedCheck.Budget(plan) : null);
+        passedCheck.Keep(snapshot, targeted: scope is not null, passed: exitCode == 0, check.Deferred);
+        if (exitCode == 0 && (scope is not null || check.Deferred is not null))
             output.WriteLine($"==> {passedCheck.WhereTheFullCheckRuns()}");
         return exitCode;
     }

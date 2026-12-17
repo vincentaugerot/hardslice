@@ -22,5 +22,8 @@
   },
   "ci": {
     "pathsIgnore": ["docs/**"]
+  },
+  "endOfTurn": {
+    "maxSeconds": 60
   }
 }

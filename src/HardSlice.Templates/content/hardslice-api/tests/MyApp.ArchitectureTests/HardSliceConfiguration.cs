@@ -9,12 +9,17 @@ namespace MyApp.ArchitectureTests;
 // through the property HardSliceRoutePrefix of Directory.Build.targets, and a file without it has none. 'ci' is optional too:
 // 'ci.pathsIgnore' lists the git pathspecs in glob form, such as "docs/**", whose change alone lets the job check of
 // .github/workflows/hardslice.yml pass without running the check, and a file without it runs the check on every change.
+// 'endOfTurn', optional too, holds 'endOfTurn.maxSeconds', how long dotnet hardslice may check before an agent hands back: past it,
+// the integration tests are left to CI. 0 runs none of them then, and "unlimited" always runs them. A file without it allows 60 s.
 // 'externalEffects', optional too, lists the types of packages that HS020 treats as ports of external effects, each as a contract,
 // such as "Chassis.Email.IEmailTransport, Chassis.Email": the analyzers resolve them.
 // A missing or invalid file fails the architecture tests instead of silently falling back to defaults.
-internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDictionary<string, string> Contracts, IReadOnlyList<string> SharedFolders, string RoutePrefix = "", IReadOnlyList<string>? PathsIgnoredByCi = null, IReadOnlyList<string>? ExternalEffects = null)
+internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDictionary<string, string> Contracts, IReadOnlyList<string> SharedFolders, string RoutePrefix = "", IReadOnlyList<string>? PathsIgnoredByCi = null, IReadOnlyList<string>? ExternalEffects = null, string EndOfTurn = HardSliceConfiguration.DefaultEndOfTurn)
 {
     public const string FileName = "hardslice.json";
+
+    // The limit of the check at the end of a turn, in seconds, of a file without 'endOfTurn'.
+    public const string DefaultEndOfTurn = "60";
 
     private const string Fix = "Fix: restore hardslice.json from version control; changing it requires a maintainer decision.";
 
@@ -58,7 +63,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
                 throw Invalid("the root must be a JSON object.");
             // Checked before the keys: a file of a later version may hold keys that this version does not know.
             ReadVersion(root);
-            ExpectObject(root, "the root", "$schema", "version", "style", "contracts", "externalEffects", "routes", "shared", "ci");
+            ExpectObject(root, "the root", "$schema", "version", "style", "contracts", "externalEffects", "routes", "shared", "ci", "endOfTurn");
 
             if (!root.TryGetProperty("style", out var style) || style.ValueKind != JsonValueKind.String || style.GetString() != "slices")
                 throw Invalid("'style' must be \"slices\", the only architecture style these tests check.");
@@ -67,6 +72,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
             var prefix = ReadRoutePrefix(root);
             var pathsIgnore = ReadPathsIgnore(root);
             var externalEffects = ReadExternalEffects(root);
+            var endOfTurn = ReadEndOfTurn(root);
 
             if (!root.TryGetProperty("shared", out var shared))
                 throw Invalid("'shared' is missing: it lists the folders Shared may contain.");
@@ -85,7 +91,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
                 names.Add(folder.GetString()!);
             }
 
-            return new HardSliceConfiguration(style.GetString()!, contracts, names, prefix, pathsIgnore, externalEffects);
+            return new HardSliceConfiguration(style.GetString()!, contracts, names, prefix, pathsIgnore, externalEffects, endOfTurn);
         }
     }
 
@@ -166,6 +172,23 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
         }
 
         return patterns;
+    }
+
+    // The seconds that the check before an agent hands back may take, as written, or "unlimited".
+    private static string ReadEndOfTurn(JsonElement root)
+    {
+        if (!root.TryGetProperty("endOfTurn", out var endOfTurn))
+            return DefaultEndOfTurn;
+        ExpectObject(endOfTurn, "'endOfTurn'", "maxSeconds");
+
+        if (!endOfTurn.TryGetProperty("maxSeconds", out var limit))
+            throw Invalid("'endOfTurn.maxSeconds' is missing: it holds the seconds that the check at the end of a turn may take, such as 60, 0 to run no integration test then, or \"unlimited\".");
+        if (limit.ValueKind == JsonValueKind.String && limit.GetString() == "unlimited")
+            return "unlimited";
+        if (limit.ValueKind != JsonValueKind.Number || !limit.TryGetInt32(out var seconds) || seconds < 0 || limit.GetRawText() != $"{seconds}")
+            throw Invalid($"'endOfTurn.maxSeconds' is {limit.GetRawText()}, not a whole number of seconds such as 60, 0 to run no integration test at the end of a turn, nor \"unlimited\".");
+
+        return limit.GetRawText();
     }
 
     // The types of packages that HS020 treats as ports of external effects, each '<metadata name>, <assembly>' as a contract.

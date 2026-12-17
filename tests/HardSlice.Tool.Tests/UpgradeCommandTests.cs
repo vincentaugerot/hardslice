@@ -230,6 +230,24 @@ public sealed class UpgradeCommandTests : IDisposable
         SettingsMerge.Merge(template.Replace(",\n  \"ci\": {\n    \"pathsIgnore\": [\"docs/**\"]\n  }", ""), template)!.Text.ShouldBe(template);
     }
 
+    // PB-174: a solution without the limit of the end of a turn gains the default one of the template, and the one that a maintainer
+    // wrote is kept and listed.
+    [Fact]
+    public void A_solution_without_the_limit_of_the_end_of_a_turn_gains_the_default_one()
+    {
+        const string limit = ",\n  \"endOfTurn\": {\n    \"maxSeconds\": 60\n  }";
+        var template = File.ReadAllText(Path.Combine(Repository.Template, "hardslice.json"));
+        template.ShouldContain(limit);
+
+        var gained = SettingsMerge.Merge(template.Replace(limit, ""), template)!;
+        gained.Text.ShouldBe(template);
+        gained.Kept.ShouldBeEmpty();
+
+        var kept = SettingsMerge.Merge(template.Replace("\"maxSeconds\": 60", "\"maxSeconds\": \"unlimited\""), template)!;
+        kept.Text.ShouldBe(template.Replace("\"maxSeconds\": 60", "\"maxSeconds\": \"unlimited\""));
+        kept.Kept.ShouldBe(["endOfTurn.maxSeconds: \"unlimited\", where the template has 60"]);
+    }
+
     // A file that the template writes as is, its own hardslice.json among them, is left unchanged and not listed.
     [Fact]
     public void Hardslice_json_as_the_template_writes_it_is_not_listed()

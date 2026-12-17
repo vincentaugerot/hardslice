@@ -57,7 +57,7 @@
 # restore a package added and build with it, and say that a project without obj/ has never been restored.
 # Then, in a temporary git repository of the solution, the pre-commit hook of .githooks/, turned on as AGENTS.md says, refuses a commit
 # that breaks HS010, accepts a compliant one and skips a check that already passed, the end hook does not repeat the check that
-# scripts/check.sh just passed, and the job protected-files of .github/workflows/hardslice.yml fails on a change of
+# scripts/check.sh just passed and stops the integration tests at endOfTurn.maxSeconds of hardslice.json, and the job protected-files of .github/workflows/hardslice.yml fails on a change of
 # scripts/check.sh until the label hardslice-approved is set. In both variants, actionlint validates that workflow.
 # In both variants, it checks the modes of both scripts: any argument but --changed, --build and --commit exits with code 2, --build prints the errors of dotnet build alone
 # and runs no test, and both modes fail on TODO(hardslice): markers left in the code and in a test, naming each file and line.
@@ -2346,6 +2346,138 @@ expect_hook_commands() {
   done
 }
 
+# Writes <limit>, a number of seconds or "unlimited" with its quotes, in endOfTurn.maxSeconds of the hardslice.json of $app_name.
+set_end_of_turn_limit() {
+  jq --argjson limit "$1" '.endOfTurn.maxSeconds = $limit' "$app/hardslice.json" > "$work/hardslice.json.limit"
+  mv "$work/hardslice.json.limit" "$app/hardslice.json"
+}
+
+# PB-174: the check at the end of a turn holds in endOfTurn.maxSeconds of hardslice.json, in the git repository of $app_name, with a
+# state of the hooks of its own, so that no earlier check measured the integration tests. With 0, none runs, the user reads which
+# ones, and HS010 still keeps the agent working. With a slow test that ignores its cancellation, the run is stopped at the limit: the
+# agent finishes, nothing is recorded as passed, no process of the tests is left and Testcontainers removes their containers. A test
+# that failed before the limit keeps the agent working. Last, a run that passes measures the module from the report of xUnit v3.
+probe_end_of_turn_limit() {
+  local module="$1" state="$work/end-of-turn-state" limit started steps session left attempt
+  local domain_file="src/$app_name.Domain/$module/RoomOpening.cs" slow_test="tests/$app_name.IntegrationTests/Features/$module/SlowProbeTests.cs"
+  local passed="The build, the unit tests and the architecture tests passed. The integration tests of module $module and those outside every module"
+  mkdir -p "$state"
+
+  set_end_of_turn_limit 0
+  started=$SECONDS
+  run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state"
+  steps=$((SECONDS - started))
+  if [[ "$hook_status" != 0 || -n "$hook_error" ||
+    "$(cat "$work/hook-output")" != "{\"systemMessage\":\"HardSlice: $passed did not run: endOfTurn.maxSeconds of hardslice.json is 0. Run scripts/check.sh to run them. The full check runs before the commit.\"}" ]]; then
+    printf '%s\n' "$hook_error" >&2
+    cat "$work/hook-output" >&2
+    echo "error: the Stop hook of Codex did not let the agent finish without the integration tests with endOfTurn.maxSeconds at 0, naming them (code $hook_status)." >&2
+    exit 1
+  fi
+  cat > "$app/$domain_file" <<CODE
+namespace $app_name.Domain.$module;
+
+public static class RoomOpening
+{
+    public static bool IsOpenToday() => DateTime.Today.DayOfWeek != DayOfWeek.Sunday;
+}
+CODE
+  run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state"
+  if [[ "$hook_status" != 2 || "$hook_error" != *"error HS010: 'RoomOpening.IsOpenToday'"* ]]; then
+    printf '%s\n' "$hook_error" >&2
+    echo "error: the Stop hook of Codex let the agent finish on HS010 with endOfTurn.maxSeconds at 0 (code $hook_status)." >&2
+    exit 1
+  fi
+  rm "${app:?}/${domain_file:?}"
+  echo "    end of a turn limited to 0 s: no integration test runs, the message names them, and HS010 still blocks"
+
+  # The other steps took $steps s: twice as long and 25 s more leave the integration tests the time to start their container.
+  limit=$((steps * 2 + 25))
+  set_end_of_turn_limit "$limit"
+  cat > "$app/$slow_test" <<CODE
+namespace $app_name.IntegrationTests.Features.$module;
+
+public sealed class SlowProbeTests
+{
+    [Fact]
+    public async Task Ignores_its_cancellation()
+    {
+        await File.WriteAllTextAsync("$work/slow-probe-session", DotNet.Testcontainers.Containers.ResourceReaper.DefaultSessionId.ToString("D"), CancellationToken.None);
+        await Task.Delay(TimeSpan.FromMinutes(30), CancellationToken.None);
+    }
+}
+CODE
+  rm -f "$work/slow-probe-session"
+  started=$SECONDS
+  run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state"
+  left=$((SECONDS - started))
+  if [[ "$hook_status" != 0 || -n "$hook_error" || ! -s "$work/slow-probe-session" ]] || ((left > limit + 20)) ||
+    [[ "$(cat "$work/hook-output")" != "{\"systemMessage\":\"HardSlice: $passed were stopped before their end: the check at the end of a turn is limited to $limit s (endOfTurn.maxSeconds of hardslice.json). Run scripts/check.sh to run them. The full check runs before the commit.\"}" ]]; then
+    printf '%s\n' "$hook_error" >&2
+    cat "$work/hook-output" >&2
+    echo "error: the Stop hook of Codex did not stop the integration tests at the limit of $limit s and let the agent finish (code $hook_status, $left s)." >&2
+    exit 1
+  fi
+  if pgrep -f "$app/tests/$app_name.IntegrationTests/bin/.*$app_name.IntegrationTests" > /dev/null; then
+    echo "error: the integration tests of $app_name still run after the Stop hook stopped them at its limit." >&2
+    exit 1
+  fi
+  session="$(cat "$work/slow-probe-session")"
+  for attempt in $(seq 60); do
+    [[ -n "$(docker ps --all --quiet --filter "label=org.testcontainers.session-id=$session")" ]] || break
+    if [[ "$attempt" == 60 ]]; then
+      docker ps --all --filter "label=org.testcontainers.session-id=$session" >&2
+      echo "error: the containers of the integration tests stopped at the limit are still there after 60 s." >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  if compgen -G "$state/hardslice/hooks/passed-*" > /dev/null || compgen -G "$state/hardslice/hooks/targeted-*" > /dev/null; then
+    echo "error: a check whose integration tests were stopped at the limit is recorded as passed." >&2
+    exit 1
+  fi
+  run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state"
+  if [[ "$hook_status" != 0 ]] || ! grep -Fq "{\"systemMessage\":\"HardSlice: nothing that the check reads changed since it last ran. $passed were stopped before their end" "$work/hook-output"; then
+    printf '%s\n' "$hook_error" >&2
+    cat "$work/hook-output" >&2
+    echo "error: the Stop hook of Codex ran the same steps again after a check limited by endOfTurn.maxSeconds, or no longer named what did not run (code $hook_status)." >&2
+    exit 1
+  fi
+  echo "    end of a turn limited to $limit s: a slow run stopped after $left s, the agent finishes, its processes and containers are gone, nothing is recorded as passed"
+
+  cat >> "$app/$slow_test" <<CODE
+
+public sealed class FailingProbeTests
+{
+    [Fact]
+    public void Fails_at_once() => Assert.Fail("The failing probe ran before the limit.");
+}
+CODE
+  run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state"
+  if [[ "$hook_status" != 2 || "$hook_error" != *"The failing probe ran before the limit."* ||
+    "$hook_error" != *"error: 1 integration test failed before the run was stopped at the limit of the end of a turn, $limit s"* ]]; then
+    printf '%s\n' "$hook_error" >&2
+    cat "$work/hook-output" >&2
+    echo "error: the Stop hook of Codex let the agent finish although an integration test failed before the limit (code $hook_status)." >&2
+    exit 1
+  fi
+  rm "${app:?}/${slow_test:?}"
+  echo "    end of a turn limited to $limit s: a test that failed before the limit blocks"
+
+  set_end_of_turn_limit 1800
+  run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state"
+  if [[ "$hook_status" != 0 || "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: the check passed."}' ]] ||
+    ! grep -Eq "^module [0-9.]+ $module\$" "$state"/hardslice/hooks/durations-*.txt; then
+    printf '%s\n' "$hook_error" >&2
+    cat "$work/hook-output" "$state"/hardslice/hooks/durations-*.txt >&2
+    echo "error: the Stop hook of Codex did not pass within 1800 s, or did not measure the integration tests of $module (code $hook_status)." >&2
+    exit 1
+  fi
+  echo "    end of a turn limited to 1800 s: the check passes and measures the integration tests of $module: $(tr '\n' ' ' < <(tail -n +2 "$state"/hardslice/hooks/durations-*.txt))"
+  app_git checkout --quiet -- hardslice.json
+  rm -rf "${state:?}"
+}
+
 # The hooks of Codex and Copilot CLI (PB-047), with a domain type of module <module> for HS010. Codex reads the files of an
 # apply_patch in its patch and answers with code 2, as Claude Code; Copilot CLI reads JSON on the standard output with code 0:
 # a denial before an edit, additionalContext after it, a block decision at the end of the turn, and nothing on a passing check.
@@ -2758,6 +2890,7 @@ CODE
   fi
   rm "${app:?}/${probe_test:?}"
   echo "    end hook in git: a change of the test folder of $module alone runs a targeted check, which leaves out a test in the namespace of another module and runs one outside Features, and the pre-commit hook still refuses the commit on the full check"
+  probe_end_of_turn_limit "$module"
 
   printf '# A change of the check\n' >> "$app/scripts/check.sh"
   app_git commit --quiet --no-verify --all --message "Change the check"
@@ -8770,6 +8903,14 @@ probe_blocking_call Bookings
 
 # Group sample-hooks: the modes of the check scripts, the hooks of the agents, the pre-commit hook and the generated CI.
 group_sample_hooks() {
+# PB-174: the probes of the end hook expect the integration tests whatever the load of the machine, but for probe_end_of_turn_limit.
+if [[ "$(jq '.endOfTurn.maxSeconds' "$app/hardslice.json")" != 60 ]]; then
+  echo "error: the hardslice.json of $app_name does not set endOfTurn.maxSeconds to 60." >&2
+  exit 1
+fi
+cp "$app/hardslice.json" "$work/hardslice.json.end-of-turn"
+set_end_of_turn_limit '"unlimited"'
+
 echo "==> Checking the modes of both check scripts: arguments, --build and the TODO(hardslice): markers"
 probe_check_modes Bookings "src/$app_name/Features/Bookings/ConfirmBooking/ConfirmBooking.cs" "tests/$app_name.IntegrationTests/Features/Bookings/ConfirmBooking/ConfirmBookingTests.cs"
 
@@ -8790,6 +8931,8 @@ probe_analyzer_settings_hooks
 
 echo "==> Checking the pre-commit hook and the CI of $app_name in a git repository: a commit that breaks a rule refused, a compliant one accepted, protected files"
 probe_pre_commit_and_ci Bookings
+
+mv "$work/hardslice.json.end-of-turn" "$app/hardslice.json"
 }
 
 # Group sample-rules, last part: HS000, HS901, HS902, hardslice.json and the analysis modes.
@@ -9608,7 +9751,7 @@ import json, sys
 fresh, upgraded, before = (json.load(open(path, encoding="utf-8")) for path in sys.argv[1:4])
 folders = before["shared"]["allowedFolders"]
 fresh["shared"]["allowedFolders"] = folders + [folder for folder in fresh["shared"]["allowedFolders"] if folder not in folders]
-sys.exit(0 if upgraded == fresh and "routes" in upgraded and upgraded["ci"]["pathsIgnore"] == ["docs/**"] and "Monitoring" in upgraded["shared"]["allowedFolders"] else 1)
+sys.exit(0 if upgraded == fresh and "routes" in upgraded and upgraded["ci"]["pathsIgnore"] == ["docs/**"] and upgraded["endOfTurn"]["maxSeconds"] == 60 and "Monitoring" in upgraded["shared"]["allowedFolders"] else 1)
 PY
   then
     diff "$fresh/hardslice.json" "$app/hardslice.json" >&2 || true

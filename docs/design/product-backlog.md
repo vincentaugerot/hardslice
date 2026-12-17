@@ -6679,7 +6679,15 @@ CI de ci/pb-173, chaque groupe vert
 
 ### PB-174 : Tenir un plafond de durée en fin de tour
 
-Statut : à faire, après PB-173. Arbitrage 36, points 5 et 6.
+Statut : fait le 17/12/2026, commité en local, rien n'est poussé. **La CI reste à lancer** : seuls `dotnet build`, `dotnet test` et le groupe `sample-hooks` de `scripts/test-template.sh` ont tourné en local, puisque rien ne part avant la publication du benchmark. La sonde du groupe `upgrade` vérifie maintenant que la mise à niveau apporte le réglage, et n'a pas tourné. Arbitrage 36, points 5 et 6, option C validée par le mainteneur le 17/12/2026 avec un plafond de 60 s par défaut. Livré par la prochaine préversion, sans étiquette ni changement de version ici :
+- Le réglage est `endOfTurn.maxSeconds` de `hardslice.json` : un nombre de secondes, `0` pour ne lancer aucun test d'intégration en fin de tour, `"unlimited"` pour les lancer toujours. Absent, il vaut 60. Les analyseurs acceptent la clé, les tests d'architecture refusent toute autre valeur.
+- Le plafond vaut aussi pour `check --changed`, qui prend la décision du hook (PB-173) : sinon l'agent attendrait lui-même les minutes que le hook ne prend plus. `check`, `check --commit` et la CI n'ont pas de plafond.
+- La durée de chaque module vient du rapport TRX de xUnit v3, demandé à chaque passage qui réussit. Un projet qui donne ses propres `TestingPlatformCommandLineArguments` à ses tests n'est pas mesuré, pour ne pas passer deux fois la même option.
+- La réduction aux modules changés vaut aussi quand la vérification complète est prévue, par exemple pour une slice et sa migration. Sans vérification complète passée, git dit quels modules ont changé depuis le dernier commit : sans cela, un clone sans hook pre-commit, comme Brenier, n'aurait plus lancé aucun test d'intégration jusqu'au bout.
+- Ajouté au ticket : des tests arrêtés au plafond laissent la place, la fois suivante, à ceux des seuls modules changés, qui démarrent toujours faute de mesure. Une première exécution lente ne les écarte donc pas pour de bon.
+- Ajouté au ticket : une vérification réduite par le plafond n'est jamais enregistrée comme passée, mais elle est retenue à part. La fin suivante sans changement ne refait pas les mêmes étapes et redit quels tests n'ont pas tourné.
+- L'arrêt tue l'arbre de processus. Le `--timeout` de la plateforme de test a été essayé et écarté : il attend un test qui ignore son annulation, 127 s pour une limite de 25 s. Ryuk retire ensuite les conteneurs, en une quinzaine de secondes. Limite : là où Ryuk est désactivé, ils restent.
+- Limite : Copilot CLI n'a pas de message pour l'utilisateur. Seul `check --changed` y nomme les tests laissés de côté.
 
 **Résultat observable**
 

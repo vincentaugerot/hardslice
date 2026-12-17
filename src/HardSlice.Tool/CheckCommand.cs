@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+
 namespace HardSlice.Tool;
 
 // The verification of a solution, in one of its modes. Compiler and test output reach the console as is.
@@ -17,7 +20,7 @@ internal enum CheckMode
     Targeted,
 }
 
-internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, TextWriter error)
+internal sealed partial class CheckCommand(ICommandRunner runner, TextWriter output, TextWriter error, TestDurations? durations = null)
 {
     public const string ContainerRuntimeMissing =
         "error: integration tests need a Docker-compatible container runtime reachable by the 'docker' CLI (Docker Desktop, Docker Engine, Podman, Colima...). "
@@ -46,7 +49,12 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
     // the agent for it once only.
     public bool StoppedOnProtectedFile { get; private set; }
 
-    public int Run(string currentDirectory, CheckMode mode, ModuleScope? scope = null)
+    // PB-174: set when the check passed without every integration test that it planned, which the limit of the end of a turn left to
+    // the full check: such a check never counts as one that passed.
+    public DeferredTests? Deferred { get; private set; }
+
+    // budget holds the integration tests to the limit of the end of a turn, for the end hook and check --changed only.
+    public int Run(string currentDirectory, CheckMode mode, ModuleScope? scope = null, EndOfTurnBudget? budget = null)
     {
         if (mode == CheckMode.Targeted && scope is null)
             throw new ArgumentNullException(nameof(scope), "The targeted check runs the integration tests of a scope of modules.");
@@ -65,7 +73,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
             return RunBuild(solution);
 
         var installed = InstalledTemplates.Version(runner, solution.Root);
-        var exitCode = RunFull(solution, mode == CheckMode.Targeted ? scope : null);
+        var exitCode = RunFull(solution, mode == CheckMode.Targeted ? scope : null, budget);
         TemplatesWarning(installed);
         return exitCode;
     }
@@ -82,7 +90,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
     // The suffixes of the test projects that the full check runs with --no-build, after the build of the .slnx.
     private static readonly string[] TestSuffixes = ["Tests", "ArchitectureTests", "IntegrationTests"];
 
-    private int RunFull(Solution solution, ModuleScope? scope)
+    private int RunFull(Solution solution, ModuleScope? scope, EndOfTurnBudget? budget)
     {
         var restore = RestoreState.Read(solution);
         return TestProjectsInSolution(solution)
@@ -91,17 +99,96 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
             ?? Step(solution, "Running unit tests", "test", "--project", solution.TestProject("Tests"), "--no-build")
             ?? Step(solution, "Running architecture tests", "test", "--project", solution.TestProject("ArchitectureTests"), "--no-build")
             ?? OtherTestProjects(solution)
-            ?? ContainerRuntime(solution)
-            ?? (scope is null
-                ? Step(solution, "Running integration tests", "test", "--project", solution.TestProject("IntegrationTests"), "--no-build")
-                : Step(solution, $"Running the integration tests of {Modules(scope.Tested)} and those outside every module",
-                    "test", "--project", solution.TestProject("IntegrationTests"), "--no-build",
-                    "--filter-query", scope.IntegrationTestsQuery(solution.Name), "--ignore-exit-code", NoTestRan))
+            ?? IntegrationTests(solution, scope, budget)
             ?? Markers(solution)
-            ?? Passed(scope is null
-                ? "==> Check passed"
-                : $"==> Targeted check passed for {Modules(scope.Tested)}: the integration tests of the other modules did not run.");
+            ?? Passed(Deferred is not null
+                ? $"==> {Deferred.Message}"
+                : scope is null
+                    ? "==> Check passed"
+                    : $"==> Targeted check passed for {Modules(scope.Tested)}: the integration tests of the other modules did not run.");
     }
+
+    // PB-174: at the end of a turn, only the integration tests that hold in what is left of its limit (EndOfTurnBudget), stopped when
+    // they reach it. A test that failed before fails the check, as any step. The container runtime is needed by the tests that run only.
+    private int? IntegrationTests(Solution solution, ModuleScope? planned, EndOfTurnBudget? budget)
+    {
+        var scope = planned;
+        IReadOnlyList<string> modules = [];
+        if (budget is not null)
+        {
+            modules = planned?.Tested ?? ModuleScope.WithIntegrationTests(solution);
+            (var run, scope) = budget.Choose(planned, modules);
+            if (!run)
+            {
+                Deferred = new DeferredTests([], modules, Stopped: false, budget.Limit);
+                return null;
+            }
+        }
+
+        if (ContainerRuntime(solution) is { } missing)
+            return missing;
+
+        output.WriteLine(scope is null
+            ? "==> Running integration tests"
+            : $"==> Running the integration tests of {Modules(scope.Tested)} and those outside every module");
+        List<string> arguments = ["test", "--project", solution.TestProject("IntegrationTests"), "--no-build"];
+        if (scope is not null)
+            arguments.AddRange(["--filter-query", scope.IntegrationTestsQuery(solution.Name), "--ignore-exit-code", NoTestRan]);
+
+        using var report = TestReport.Create(solution, durations);
+        arguments.AddRange(report.Arguments);
+        var started = Stopwatch.GetTimestamp();
+        if (budget is null)
+        {
+            if (runner.Run("dotnet", arguments, solution.Root) != 0)
+                return Failure;
+        }
+        else
+        {
+            // Reading the state of Docker may have taken what was left.
+            var left = budget.Left > TimeSpan.Zero ? budget.Left : TimeSpan.Zero;
+            var result = runner.RunWithin("dotnet", arguments, solution.Root, left);
+            if (result.ExitCode is null)
+                return StoppedAtTheLimit(scope, modules, budget, left, result.Lines);
+            if (result.ExitCode != 0)
+                return Failure;
+        }
+
+        report.Keep(scope?.Tested, Stopwatch.GetElapsedTime(started));
+        if (budget is not null && scope != planned)
+            Deferred = new DeferredTests(scope!.Tested, [.. modules.Except(scope.Tested, StringComparer.Ordinal)], Stopped: false, budget.Limit);
+        return null;
+    }
+
+    private int? StoppedAtTheLimit(ModuleScope? scope, IReadOnlyList<string> modules, EndOfTurnBudget budget, TimeSpan after, IReadOnlyList<string> lines)
+    {
+        if (lines.Count(IsFailedTest) is > 0 and var failed)
+        {
+            error.WriteLine(
+                $"error: {failed} integration {(failed == 1 ? "test" : "tests")} failed before the run was stopped at the limit of the end of a turn, "
+                + $"{budget.Limit.TotalSeconds:0} s ({EndOfTurnLimit.Setting} of hardslice.json): the failures are above, and the tests that had not run yet may fail too.");
+            return Failure;
+        }
+
+        durations?.KeepStopped(scope?.Tested, after);
+        Deferred = new DeferredTests([], modules, Stopped: true, budget.Limit);
+        return null;
+    }
+
+    // The line of a failed test, as dotnet test writes it at once: 'failed <test> (12ms)', its first word in the language of the SDK.
+    // It writes no line for a test that passed, and no duration after a test skipped. The line of the whole project, which ends with a
+    // duration too, names its assembly. DOTNET_CLI_UI_LANGUAGE is not set to read English: it would change the culture of the tests.
+    private static bool IsFailedTest(string line)
+    {
+        var text = AnsiSequence().Replace(line, "");
+        return text.StartsWith("failed ", StringComparison.Ordinal) || (TimedLine().IsMatch(text) && !text.Contains(".dll (", StringComparison.Ordinal));
+    }
+
+    [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
+    private static partial Regex AnsiSequence();
+
+    [GeneratedRegex(@"^\S.* \(\d+(?:ms|s|m|h|d)(?: \d+(?:ms|s|m|h))*\)\s*$")]
+    private static partial Regex TimedLine();
 
     // PB-159: every other test project of the .slnx, a project whose name ends with Tests, such as packages/Chassis.Tests, in the
     // order of the .slnx, after the architecture tests and before the integration tests, in full in the targeted check too: the

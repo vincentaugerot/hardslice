@@ -106,12 +106,15 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
         if (sources.Length == 0)
             return 0;
 
-        var (exitCode, failure, markersLeft, _) = Check(currentDirectory, CheckMode.Build);
+        var captured = new StringWriter();
+        var check = new CheckCommand(runner.WithOutput(captured), captured, captured);
+        var exitCode = check.Run(currentDirectory, CheckMode.Build);
         if (exitCode == 0)
             return 0;
 
+        var failure = captured.ToString();
         var edited = string.Join(", ", sources.Select(path => $"'{path}'"));
-        if (markersLeft is { } markers)
+        if (check.MarkersLeft is { } markers)
         {
             // The build passes: the markers left by a generated element are work to finish, not errors of this edit.
             return cli.ReportAfterEdit(
@@ -172,32 +175,40 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
     // PB-172: the full check that passed may be the one that the agent ran itself, with scripts/check.sh, and a targeted check that
     // passed does not run again either while nothing changes.
     // PB-173: the agent runs the same check itself, with scripts/check.sh --changed: both follow PassedCheck.Plan.
+    // PB-174: both hold in the limit of the end of a turn (EndOfTurnBudget). The integration tests that do not hold in it are left to
+    // the full check, and the user reads which ones: every other step always runs, and its failure keeps the agent working.
     private int BeforeHandingBack(JsonElement payload, string currentDirectory)
     {
         var retries = new StopRetries(stateDirectory, cli.Name, cli.SessionId(payload) ?? "unknown");
         var passedCheck = new PassedCheck(new ProcessRunner(environment), stateDirectory, currentDirectory);
-        var (snapshot, scope, alreadyPassed) = passedCheck.Plan();
+        var plan = passedCheck.Plan();
+        var (snapshot, scope, alreadyPassed) = plan;
         if (alreadyPassed is not null)
         {
             retries.Forget();
             return cli.LetFinish(alreadyPassed, output);
         }
 
-        var (exitCode, failure, _, stoppedOnProtectedFile) = Check(currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope);
-        passedCheck.Keep(snapshot, targeted: scope is not null, passed: exitCode == 0);
+        var captured = new StringWriter();
+        var check = new CheckCommand(runner.WithOutput(captured), captured, captured, passedCheck.Durations);
+        var exitCode = check.Run(currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope, passedCheck.Budget(plan));
+        var failure = captured.ToString();
+        passedCheck.Keep(snapshot, targeted: scope is not null, passed: exitCode == 0, check.Deferred);
         if (exitCode == 0)
         {
             // The agent wrote its last message before this check: only the user can learn that it passed.
             retries.Forget();
             return cli.LetFinish(
-                scope is null
-                    ? "HardSlice: the check passed."
-                    : $"HardSlice: targeted check passed for {CheckCommand.Modules(scope.Tested)}. {passedCheck.WhereTheFullCheckRuns()}",
+                check.Deferred is { } deferred
+                    ? $"HardSlice: {deferred.Message} {passedCheck.WhereTheFullCheckRuns()}"
+                    : scope is null
+                        ? "HardSlice: the check passed."
+                        : $"HardSlice: targeted check passed for {CheckCommand.Modules(scope.Tested)}. {passedCheck.WhereTheFullCheckRuns()}",
                 output);
         }
 
         var stopHookActive = StopHookActive(payload);
-        if (stoppedOnProtectedFile)
+        if (check.StoppedOnProtectedFile)
             return ForAMaintainer(retries, failure, stopHookActive);
 
         var (made, inSession) = retries.Made(failure, stopHookActive);
@@ -294,15 +305,5 @@ internal sealed partial class AgentHook(HookCli cli, ICommandRunner runner, Text
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         return paths.Length == 0 ? null : (solution, paths);
-    }
-
-    // Runs the check in the given mode with every line it and its commands print kept for the agent, the number of
-    // TODO(hardslice): markers when they are its only failure, and whether it stopped on what only a maintainer can fix.
-    private (int ExitCode, string Output, int? MarkersLeft, bool StoppedOnProtectedFile) Check(string currentDirectory, CheckMode mode, ModuleScope? scope = null)
-    {
-        var captured = new StringWriter();
-        var check = new CheckCommand(runner.WithOutput(captured), captured, captured);
-        var exitCode = check.Run(currentDirectory, mode, scope);
-        return (exitCode, captured.ToString(), check.MarkersLeft, check.StoppedOnProtectedFile);
     }
 }

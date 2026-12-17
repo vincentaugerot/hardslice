@@ -75,6 +75,24 @@ internal sealed partial record ModuleScope(IReadOnlyList<string> Changed, IReadO
         return new ModuleScope([.. changedModules], [.. tested]);
     }
 
+    // The modules of the files in a module folder, whatever the others are.
+    public static IReadOnlyList<string> ModulesOf(Solution solution, IEnumerable<string> paths)
+    {
+        var folders = Folders(solution.Name);
+        return [.. paths.Select(path => ModuleOf(path, folders)).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+    }
+
+    // The modules that have integration tests: those whose folder in tests/<App>.IntegrationTests/Features/ holds a C# file.
+    public static IReadOnlyList<string> WithIntegrationTests(Solution solution)
+    {
+        var features = new DirectoryInfo(Path.Combine(solution.Root, "tests", $"{solution.Name}.IntegrationTests", "Features"));
+        return features.Exists
+            ? [.. features.EnumerateDirectories()
+                .Where(module => Identifier().IsMatch(module.Name) && module.EnumerateFiles("*.cs", SearchOption.AllDirectories).Any())
+                .Select(module => module.Name).Order(StringComparer.Ordinal)]
+            : [];
+    }
+
     // The filter of xUnit v3 that runs the integration tests of the tested modules, in the namespace of their folder, and every
     // integration test outside the namespace of Features.
     public string IntegrationTestsQuery(string applicationName)

@@ -4587,6 +4587,8 @@ public sealed class TemplatePackageTests
         MarkdownLines(agents).ShouldBeLessThan(150);
         text.ShouldContain("\nbash scripts/check.sh --changed     # macOS, Linux, Git Bash\npwsh scripts/check.ps1 --changed    # Windows, PowerShell\n");
         text.ShouldContain("**You are not done until the check script exits 0.**");
+        // PB-174: the integration tests that do not fit in the limit are left to CI, and the agent says so.
+        text.ShouldContain("The whole check is held to `endOfTurn.maxSeconds` of `hardslice.json`, 60 seconds by default: the integration tests that do not fit in it are left to CI, and the last lines name their modules. Say so when you hand back.");
         text.ShouldContain("Do not run the full check, the same script without argument, on top of it: CI runs it, and the pre-commit hook where it is on.");
         text.ShouldContain("`.githooks/pre-commit` runs `scripts/check.sh --commit`, the full check unless it already passed on the same files");
         text.ShouldContain("CI, `.github/workflows/hardslice.yml`, runs the full check on every push to `main` and every pull request");
@@ -5541,6 +5543,8 @@ public sealed class TemplatePackageTests
         configuration.RootElement.GetProperty("routes").GetProperty("prefix").GetString().ShouldBe("");
         // PB-159: a push or a pull request that changes docs/ alone passes the job check of the CI without the check.
         configuration.RootElement.GetProperty("ci").GetProperty("pathsIgnore").EnumerateArray().Select(path => path.GetString()).ShouldBe(["docs/**"]);
+        // PB-174: the check at the end of a turn holds in 60 s.
+        configuration.RootElement.GetProperty("endOfTurn").GetProperty("maxSeconds").GetInt32().ShouldBe(60);
     }
 
     // PB-159, Brenier 19: the solution ships a .github/dependabot.yml, which it owns, that proposes only what passes the check and
