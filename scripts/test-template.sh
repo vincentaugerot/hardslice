@@ -10086,7 +10086,7 @@ probe_outbox_upgrade() {
   run_upgrade
   printf '%s\n' "$upgrade_output"
   if [[ "$upgrade_status" != 3 ]]; then
-    echo "error: dotnet hardslice upgrade exited with code $upgrade_status on $name instead of 3, the instructions of Copilot left to merge." >&2
+    echo "error: dotnet hardslice upgrade exited with code $upgrade_status on $name instead of 3, the instructions of Copilot and Gemini CLI left to merge." >&2
     exit 1
   fi
   for path in "Files added from the template|src/$name/Shared/Messaging/OutboxPublisher.cs" \
@@ -10110,14 +10110,14 @@ probe_outbox_upgrade() {
     echo "error: after the upgrade, hardslice.json of $name lacks the contracts of the outbox, or Program.cs lacks AddOutbox or the module of the application." >&2
     exit 1
   fi
-  # Only the instructions of Copilot are left, which the generation never records (GEMINI.md is the same as in
-  # $outbox_upgrade_version): listed with their diff since PB-150 changed them.
+  # Only the instructions of Copilot and of Gemini CLI are left, which the generation never records: listed with their diff,
+  # since PB-150 changed the first and PB-173 both.
   left="$( (upgrade_list "Conflicts to resolve"; upgrade_list "Files of the application that differ from the template"; upgrade_list "EF Core model snapshots that the upgrade could not merge") | LC_ALL=C sort)"
-  if [[ "$left" != .github/copilot-instructions.md ]] || grep -q '^<<<<<<< \|^=======$\|^>>>>>>> ' "$app/$snapshot" ||
+  if [[ "$left" != $'.github/copilot-instructions.md\nGEMINI.md' ]] || grep -q '^<<<<<<< \|^=======$\|^>>>>>>> ' "$app/$snapshot" ||
     [[ "$(grep -cFx -- "$entity" "$app/$snapshot")" != 1 || "$(grep -c '^            modelBuilder\.Entity("'"$name"'\.Domain\.Fleet\.Vehicle", b =>$' "$app/$snapshot")" != 1 ]] ||
     [[ -d "$app_src/Features/Bookings" && "$(grep -c '^            modelBuilder\.Entity("'"$name"'\.Domain\.Bookings\.Booking", b =>$' "$app/$snapshot")" != 1 ]] ||
     ! grep -Fxq -- "==> In $snapshot, the template $hardslice_version adds $name.Shared.Persistence.OutboxMessage. Check it with 'dotnet tool restore', then 'dotnet ef migrations has-pending-model-changes --project src/$name', which finds no pending model change." <<< "$upgrade_output"; then
-    echo "error: dotnet hardslice upgrade left on $name ${left//$'\n'/, } to resolve instead of .github/copilot-instructions.md alone, or did not merge OutboxMessage into its snapshot beside its entities, with the command of dotnet ef that checks it." >&2
+    echo "error: dotnet hardslice upgrade left on $name ${left//$'\n'/, } to resolve instead of .github/copilot-instructions.md and GEMINI.md alone, or did not merge OutboxMessage into its snapshot beside its entities, with the command of dotnet ef that checks it." >&2
     exit 1
   fi
   echo "    the files of the outbox added, hardslice.json merged with its contracts, Program.cs merged, OutboxMessage merged into the snapshot beside the entities of $name"
