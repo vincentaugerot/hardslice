@@ -19,15 +19,12 @@ public sealed class AnalysisModeTests
         ("HS006", "none", "error", "error"),
         ("HS007", "error", "error", "error"),
         ("HS008", "none", "error", "error"),
-        ("HS009", "none", "error", "error"),
         ("HS010", "error", "error", "error"),
         ("HS011", "error", "error", "error"),
         ("HS015", "none", "error", "error"),
         ("HS016", "error", "error", "error"),
-        ("HS019", "none", "none", "suggestion"),
         ("HS020", "none", "error", "error"),
         ("HS900", "error", "error", "error"),
-        ("HS901", "error", "error", "error"),
         ("HS902", "error", "error", "error")
     ];
 
@@ -102,15 +99,12 @@ public sealed class AnalysisModeTests
         ["HS006"] = ([("Domain/Bookings/Booking.cs", Aggregate), ("Features/Bookings/ListBookings/ListBookings.cs", QueryHandlerThatWrites)], Configuration),
         ["HS007"] = ([("Domain/Bookings/Booking.cs", AggregateWithAPublicSetter)], Configuration),
         ["HS008"] = ([("Domain/Bookings/Booking.cs", AggregateThatHoldsAnotherAggregate)], Configuration),
-        ["HS009"] = ([("Domain/Bookings/Events/BookingConfirmed.cs", EventDeclaredAsAClass)], Configuration),
         ["HS010"] = ([("Domain/Bookings/BookingClock.cs", SystemClockRead)], Configuration),
         ["HS011"] = ([("Domain/Bookings/BookingCounter.cs", BlockingCall)], Configuration),
         ["HS015"] = ([("Features/Bookings/ListBookings/ListBookings.cs", SliceEndpointOutsideItsGroup)], Configuration),
         ["HS016"] = (CrossSliceReference(), Configuration),
-        ["HS019"] = ([("Domain/Bookings/Events/ConfirmBooking.cs", EventNamedAsACommand)], Configuration),
         ["HS020"] = ([("Features/Bookings/ConfirmBooking/ConfirmBooking.cs", CommandHandlerThatSendsAnEmail)], Configuration),
         ["HS900"] = ([], null),
-        ["HS901"] = ([AmbiguousType()], Configuration),
         ["HS902"] = ([("Features/Rooms/RoomConfiguration.cs", UnclassifiedEntity)], Configuration)
     };
 
@@ -222,24 +216,6 @@ public sealed class AnalysisModeTests
             {
                 private Room _room = new();
             }
-        }
-        """;
-
-    // A domain event declared as a class instead of a record.
-    private const string EventDeclaredAsAClass =
-        """
-        namespace MyApp.Domain.Bookings.Events
-        {
-            public sealed class BookingConfirmed : IDomainEvent;
-        }
-        """;
-
-    // A domain event named as the command that raises it, not as the fact it records.
-    private const string EventNamedAsACommand =
-        """
-        namespace MyApp.Domain.Bookings.Events
-        {
-            public sealed record ConfirmBooking(Guid BookingId) : IDomainEvent;
         }
         """;
 
@@ -374,7 +350,7 @@ public sealed class AnalysisModeTests
             Matrix.ShouldContain(row => SeverityIn(row, mode) != "none", $"{mode} turns every rule off.");
     }
 
-    // HS019 is a heuristic: in a solution that treats warnings as errors, no mode makes a heuristic rule blocking.
+    // A rule blocks the build or is off: nobody reads a warning that stays.
     [Fact]
     public void No_mode_reports_a_rule_as_a_warning()
     {
@@ -414,7 +390,7 @@ public sealed class AnalysisModeTests
     }
 
     // A solution with its own messaging declares no command nor query: the Minimum mode, which assumes no messaging,
-    // never requires them, while the modes whose rules check requests do, through HS901 among others.
+    // never requires them, while the modes whose rules check requests do.
     [Theory]
     [InlineData("Minimum", false)]
     [InlineData("Recommended", true)]
@@ -433,10 +409,10 @@ public sealed class AnalysisModeTests
             !required
                 ? []
                 : [
-                    "hardslice.json declares no contract 'contracts.command'. The contracts of hardslice.json classify the types checked by HS004, HS005 and HS901. "
+                    "hardslice.json declares no contract 'contracts.command'. The contracts of hardslice.json classify the types checked by HS004 and HS005. "
                         + "Fix: restore hardslice.json from version control; it declares \"command\": \"MyApp.Shared.Messaging.ICommand`1, MyApp\". "
                         + "Skill: fix-architecture-violation. Doc: 'docs/rules/HS900.md'.",
-                    "hardslice.json declares no contract 'contracts.query'. The contracts of hardslice.json classify the types checked by HS004, HS006 and HS901. "
+                    "hardslice.json declares no contract 'contracts.query'. The contracts of hardslice.json classify the types checked by HS004 and HS006. "
                         + "Fix: restore hardslice.json from version control; it declares \"query\": \"MyApp.Shared.Messaging.IQuery`1, MyApp\". "
                         + "Skill: fix-architecture-violation. Doc: 'docs/rules/HS900.md'."
                 ],
@@ -445,14 +421,14 @@ public sealed class AnalysisModeTests
 
     // A suppression in source, justified for HS000, acts on the rule it names only: the other HardSlice rule of the same compilation stays.
     [Theory]
-    [InlineData("HS016", "pragma", "HS901")]
-    [InlineData("HS016", "attribute", "HS901")]
-    [InlineData("HS901", "pragma", "HS016")]
-    [InlineData("HS901", "attribute", "HS016")]
+    [InlineData("HS016", "pragma", "HS007")]
+    [InlineData("HS016", "attribute", "HS007")]
+    [InlineData("HS007", "pragma", "HS016")]
+    [InlineData("HS007", "attribute", "HS016")]
     public async Task Pragma_and_SuppressMessage_turn_off_a_single_HardSlice_rule(string suppressed, string suppression, string kept)
     {
         var compilation = CompileProbe(
-            [.. CrossSliceReference(suppressed == "HS016" ? suppression : null), AmbiguousType(suppressed == "HS901" ? suppression : null)]);
+            [.. CrossSliceReference(suppressed == "HS016" ? suppression : null), StateWithAPublicSetter(suppressed == "HS007" ? suppression : null)]);
 
         var diagnostics = await AnalyzeAllAsync(compilation, Configuration, [(ModePath("All"), ModeFile("All"))]);
 
@@ -509,14 +485,17 @@ public sealed class AnalysisModeTests
 
     private const string Justification = "// hardslice-justification: approved by the maintainer in review #42";
 
-    // HS901: a domain type that is both an aggregate root and a domain event.
-    private static (string Path, string Source) AmbiguousType(string? suppression = null) =>
+    // HS007: an aggregate root whose state has a public setter.
+    private static (string Path, string Source) StateWithAPublicSetter(string? suppression = null) =>
         ("Domain/Bookings/BookingSnapshot.cs", $$"""
-        {{(suppression == "pragma" ? $"{Justification}\n#pragma warning disable HS901" : "")}}
+        {{(suppression == "pragma" ? $"{Justification}\n#pragma warning disable HS007" : "")}}
         namespace MyApp.Domain.Bookings
         {
-            {{(suppression == "attribute" ? $"{Justification}\n[System.Diagnostics.CodeAnalysis.SuppressMessage(\"HardSlice.Configuration\", \"HS901\")]" : "")}}
-            public sealed class BookingSnapshot : IAggregateRoot, IDomainEvent;
+            public sealed class BookingSnapshot : IAggregateRoot
+            {
+                {{(suppression == "attribute" ? $"{Justification}\n[System.Diagnostics.CodeAnalysis.SuppressMessage(\"HardSlice.Architecture\", \"HS007\")]" : "")}}
+                public int Status { get; set; }
+            }
         }
         """);
 

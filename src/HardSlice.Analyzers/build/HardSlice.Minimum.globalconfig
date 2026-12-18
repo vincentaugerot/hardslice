@@ -33,10 +33,6 @@ dotnet_diagnostic.HS007.severity = error
 # Off: it assumes the aggregates of the template, which reference each other by identifier.
 dotnet_diagnostic.HS008.severity = none
 
-# HS009: a domain event is a record, a record class or a record struct, wherever it is declared.
-# Off: it assumes the domain events of the template, declared as records.
-dotnet_diagnostic.HS009.severity = none
-
 # HS010: the domain and the slices never read the system clock.
 dotnet_diagnostic.HS010.severity = error
 
@@ -50,16 +46,11 @@ dotnet_diagnostic.HS015.severity = none
 # HS016: a slice never uses a type of another slice.
 dotnet_diagnostic.HS016.severity = error
 
-# HS019: a domain event is named as a past fact. A naming convention, never blocking.
-# Off: a heuristic, which only the All mode turns on, as a suggestion.
-dotnet_diagnostic.HS019.severity = none
-
 # HS020: a handler inside the transaction of a command, or a query handler, never receives the port of an external effect.
 # Off: it assumes the messaging of the template.
 dotnet_diagnostic.HS020.severity = none
 
-# HS900 to HS902: the contracts that classify types are usable, unambiguous and cover every mapped entity.
+# HS900 and HS902: the contracts that classify types are usable and cover every mapped entity.
 # Reported only when an active rule depends on the classification.
 dotnet_diagnostic.HS900.severity = error
-dotnet_diagnostic.HS901.severity = error
 dotnet_diagnostic.HS902.severity = error

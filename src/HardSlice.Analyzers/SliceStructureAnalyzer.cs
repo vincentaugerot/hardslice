@@ -645,7 +645,7 @@ public sealed class SliceStructureAnalyzer : DiagnosticAnalyzer
                 ? new Messaging(model, command, query, handler, eventHandler, compilation.GetTypeByMetadataName("FluentValidation.IValidator`1"), compilation)
                 : null;
 
-        // "command" or "query" for a class or a struct that can be sent; a type both is reported by HS901 and named as a command.
+        // "command" or "query" for a class or a struct that can be sent; a type that is both is named as a command.
         public string? RequestKind(INamedTypeSymbol type)
         {
             if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) || type.IsAbstract || type.IsStatic)

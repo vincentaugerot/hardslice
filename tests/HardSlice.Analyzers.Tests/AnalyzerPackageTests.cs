@@ -142,12 +142,12 @@ public sealed class AnalyzerPackageTests
             File.Delete(editorConfig);
 
             await File.WriteAllTextAsync(consumerSource, CompliantSource, cancellationToken);
-            await File.WriteAllTextAsync(domainSource, AmbiguousSource, cancellationToken);
-            var ambiguousBuild = await BuildConsumerAsync();
-            ambiguousBuild.ExitCode.ShouldNotBe(0, ambiguousBuild.Output);
-            ambiguousBuild.Output.ShouldContain("error HS901: 'BookingSnapshot' is both an entity and a domain event");
+            await File.WriteAllTextAsync(domainSource, WritableStateSource, cancellationToken);
+            var writableBuild = await BuildConsumerAsync();
+            writableBuild.ExitCode.ShouldNotBe(0, writableBuild.Output);
+            writableBuild.Output.ShouldContain("error HS007: ");
 
-            // HS900 to HS902 do not apply to test projects.
+            // HS007 and HS900 do not apply to test projects.
             var testProjectBuild = await BuildConsumerAsync("-p:IsTestProject=true");
             testProjectBuild.ExitCode.ShouldBe(0, testProjectBuild.Output);
 
@@ -280,11 +280,14 @@ public sealed class AnalyzerPackageTests
         }
         """;
 
-    private const string AmbiguousSource =
+    private const string WritableStateSource =
         """
         namespace MyApp.Domain.Bookings
         {
-            public sealed class BookingSnapshot : IAggregateRoot, IDomainEvent;
+            public sealed class BookingSnapshot : IAggregateRoot
+            {
+                public int Status { get; set; }
+            }
         }
         """;
 

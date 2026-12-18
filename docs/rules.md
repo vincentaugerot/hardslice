@@ -4,9 +4,9 @@ The [table of the rules](../README.md#rules) says what each rule checks and what
 
 ## How a rule is reported
 
-- **Analyzer rules** (HS000, HS003 to HS011, HS015, HS016, HS019, HS020, HS900 to HS902) come from the `HardSlice.Analyzers` package. They fail `dotnet build`, and show in the IDE as you type. HS019 is a suggestion only: the build output does not show it, the IDE and the compiler log (`ErrorLog`) do.
-- **Architecture tests** (HS001, HS012 to HS014, HS016 to HS018) live in `tests/<App>.ArchitectureTests/` of every generated solution. They fail `dotnet test` and the check scripts, not `dotnet build`, and do not depend on the analysis mode.
-- HS900 to HS902 report a `hardslice.json` that the analyzers cannot use, or a domain type mapped by EF Core that it does not classify. They are reported only when an active rule depends on the classification of types.
+- **Analyzer rules** (HS000, HS003 to HS008, HS010, HS011, HS015, HS016, HS020, HS900 and HS902) come from the `HardSlice.Analyzers` package. They fail `dotnet build`, and show in the IDE as you type.
+- **Architecture tests** (HS001, HS012, HS013, HS016 to HS018) live in `tests/<App>.ArchitectureTests/` of every generated solution. They fail `dotnet test` and the check scripts, not `dotnet build`, and do not depend on the analysis mode.
+- HS900 and HS902 report a `hardslice.json` that the analyzers cannot use, or a domain type mapped by EF Core that it does not classify. They are reported only when an active rule depends on the classification of types.
 
 Every message names the offending symbol, the rule in one sentence, the expected fix, the [skill](agent-loop.md#skills) that fixes it and the sheet of the rule:
 
@@ -29,16 +29,30 @@ The MSBuild property `HardSliceAnalysisMode` chooses which analyzer rules are on
 | HS006 | – | error | error |
 | HS007 | error | error | error |
 | HS008 | – | error | error |
-| HS009 | – | error | error |
 | HS010 | error | error | error |
 | HS011 | error | error | error |
 | HS015 | – | error | error |
 | HS016 | error | error | error |
-| HS019 | – | – | suggestion |
 | HS020 | – | error | error |
-| HS900 to HS902 | error | error | error |
+| HS900, HS902 | error | error | error |
 
-A dash means the mode turns the rule off: `Minimum` keeps the rules that assume neither the shape of a slice, the messaging of the template, its aggregates referenced by identifier nor its domain events declared as records, plus HS016. HS019, a heuristic, is a suggestion of the `All` mode only: it never blocks the build, even with `TreatWarningsAsErrors`. In `Minimum`, HS901 never requires the `command` and `query` contracts. HS000 is not configurable: no mode, `.editorconfig` line or `<NoWarn>` turns it off.
+A dash means the mode turns the rule off: `Minimum` keeps the rules that assume neither the shape of a slice, the messaging of the template nor its aggregates referenced by identifier, plus HS016. `All` and `Recommended` hold the same rules today: a rule that does not suit every solution would be in `All` alone. HS000 is not configurable: no mode, `.editorconfig` line or `<NoWarn>` turns it off.
+
+## Why each rule is here
+
+A rule costs friction to every agent and every developer, so it stays only when what it catches would break the application or the isolation of its modules, or when another rule cannot work without it. The evidence comes from the [benchmark](../bench/), where two models each wrote the same features in 15 runs without guidance, and from the sessions of agents on three real applications. With the guidance, with or without the checks of the time, none of the 60 other runs broke a rule: the rules are there for the day when the guidance is not followed.
+
+| Rules | What they prevent |
+|---|---|
+| HS016, HS012 | slices and modules that depend on each other, the first design violation of the agents without guidance, new in 6 runs with Claude Sonnet 5.5 and 5 with Claude Haiku 5.5 |
+| HS018 | a use case without a test, new in 4 and 2 runs |
+| HS004 | a slice whose request, handler or endpoint is named or placed another way, new in 3 and 3 runs: the registration, the tests and the other rules find each piece by its place |
+| HS015 | an endpoint written and never mapped, met 41 times during real work, which nothing else reports before a client calls it |
+| HS001, HS003, HS005, HS007, HS008, HS017 | business rules that leave the domain, and entities that leave it through a response, a setter or another aggregate |
+| HS006, HS010, HS011, HS013, HS020 | defects at run time that the tests often miss: a query that writes, a clock that no test controls, a thread blocked, an input without validation, an e-mail sent by a command that then fails |
+| HS902, HS900, HS000 | rules that go silent: an entity mapped without its contract, met in 1 run with Haiku, a broken `hardslice.json` and a suppression that nobody justified hide the violations of the others |
+
+Four rules of the first previews are gone. HS009 (a domain event is a record), HS019 (the name of an event) and HS901 (a type has one role) caught nothing in any of these runs nor sessions. HS014 (each handler has a test) reported the missing tests that HS018 reports, which now asks for a test and no longer for a file alone. Their numbers are never used again.
 
 ## Known limitations, rule by rule
 
@@ -51,12 +65,10 @@ A dash means the mode turns the rule off: `Minimum` keeps the rules that assume 
 - **HS006** analyzes only the code of the query handlers, and of the hosted services and the conditions of recurring commands declared in a slice, without control flow. A hosted service or a condition declared in `Shared` or at the root of a module is not examined, and a condition is recognized only through the `IRecurringCommandCondition<TCommand>` declared beside the `requestHandler` contract. In that code, a query obtained from a field, a parameter or a helper that receives no query, a local reassigned other than as `query = query.<operators>`, a compiled query and a write made in a helper or through another library are not analyzed. A composition, such as a rule of the domain from `IQueryable<T>` to `IQueryable<TResult>`, is followed through the queries the handler passes to it, never through its body: one that creates its own source or ignores the queries it receives is not detected. An `AsNoTracking()` added by a conditional reassignment guarantees nothing, and the global `UseQueryTrackingBehavior` is not read.
 - **HS007** checks each entity in the project that declares it, by the accessibility of its accessors and fields: a write by reflection, through a public mutable collection the entity exposes, or by a public method that only assigns its parameter is not detected.
 - **HS008** checks each entity in the project that declares it, by the declared types of its properties and fields: a root held through `object`, an unclassified interface, a type parameter or the members of another type is not detected. The owners of a child entity are the roots of the same project that reach its type: a child that no root reaches, or a reference from a child to a root of another project, is not reported, and the rule reads types, not instances.
-- **HS009** checks that each domain event is a record, in the project that declares it, not that it is immutable: a record with a public setter is accepted.
 - **HS010** checks the domain project, recognized by its entity contract in `hardslice.json`, and the slices only, and reports a `Task.Delay` or a `new PeriodicTimer` without `TimeProvider` in the slices only: the module, `Shared` and `Program.cs` are not checked, and the methods they declare that a slice calls are not followed. `TimeProvider.System` is not reported.
 - **HS011** recognizes the blocking members of tasks and their awaiters only: `Thread.Sleep`, `SemaphoreSlim.Wait`, synchronous APIs and the methods the code calls in other assemblies are not followed, and a task never awaited is not reported.
 - **HS015** checks the endpoints mapped under `Features` only, and accepts the result types of `Microsoft.AspNetCore.Http.HttpResults` only: a custom `IResult` is reported. The module must call the method of the slice that maps the endpoint, not a helper of it.
 - **HS016** is analyzed within one assembly: slices and modules are folders of the web project.
-- **HS019** reads the form of the name only: `RoomSeed` passes although it is no past fact, an irregular past participle missing from the list of the sheet is reported, and no exception can be configured. Abstract events and event interfaces are not checked.
 - **HS020** reads the parameters of the constructors of the command, query and domain event handlers only. An effect that goes through no port marked `IExternalEffect` is not detected, such as a `POST` by an `HttpClient`, which is never reported since a command may read from outside, and neither is a port resolved from a service provider or received through another service. Without the contract `externalEffect` in `hardslice.json`, only `SmtpClient` is reported.
 
 ## Limitations of the generated application

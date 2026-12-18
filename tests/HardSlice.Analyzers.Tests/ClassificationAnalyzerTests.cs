@@ -195,7 +195,7 @@ public sealed class ClassificationAnalyzerTests
             diagnostic.Id.ShouldBe(ClassificationAnalyzer.ConfigurationId);
             diagnostic.GetMessage().ShouldBe(
                 "contract 'contracts.entity' of hardslice.json, 'MyApp.Domain.IEntity', is not declared by assembly 'MyApp.Domain'. "
-                + "The contracts of hardslice.json classify the types checked by HS005, HS006, HS007, HS008, HS010, HS901 and HS902. "
+                + "The contracts of hardslice.json classify the types checked by HS005, HS006, HS007, HS008, HS010 and HS902. "
                 + "Fix: restore the contract type 'MyApp.Domain.IEntity' in project 'MyApp.Domain', or hardslice.json, from version control. "
                 + "Skill: fix-architecture-violation. Doc: 'docs/rules/HS900.md'.");
             var position = diagnostic.Location.GetLineSpan();
@@ -216,7 +216,7 @@ public sealed class ClassificationAnalyzerTests
         diagnostic.Id.ShouldBe(ClassificationAnalyzer.ConfigurationId);
         diagnostic.GetMessage().ShouldStartWith(
             "contract 'contracts.command' of hardslice.json, 'MyApp.Shared.Messaging.ICommandX`1', is not declared by assembly 'MyApp'. "
-            + "The contracts of hardslice.json classify the types checked by HS004, HS005 and HS901.");
+            + "The contracts of hardslice.json classify the types checked by HS004 and HS005.");
     }
 
     // PB-075: the fix also covers a type that became a value object while still mapped, and names the mapping to remove: the
@@ -436,61 +436,6 @@ public sealed class ClassificationAnalyzerTests
     }
 
     [Fact]
-    public async Task Reports_HS901_on_a_domain_type_that_is_both_an_entity_and_a_domain_event()
-    {
-        var domain = CompileDomain(
-            """
-            namespace MyApp.Domain.Bookings;
-
-            public sealed class BookingSnapshot : IAggregateRoot, IDomainEvent;
-            """);
-
-        var diagnostic = (await AnalyzeAllAsync(domain, Configuration)).ShouldHaveSingleItem();
-
-        Located([diagnostic]).ShouldBe(["HS901 BookingSnapshot"]);
-        diagnostic.GetMessage().ShouldBe(
-            "'BookingSnapshot' is both an entity and a domain event: it implements 'IAggregateRoot' and 'IDomainEvent'. "
-            + "A type is either an entity, which has an identity and changes through its methods, or a domain event, an immutable fact an entity records. "
-            + "Fix: keep 'BookingSnapshot' as the entity and declare the event as a separate record that it records. Skill: fix-architecture-violation. Doc: 'docs/rules/HS901.md'.");
-    }
-
-    [Fact]
-    public async Task Reports_HS901_on_a_request_that_is_both_a_command_and_a_query_or_an_entity()
-    {
-        var domain = CompileDomain();
-        var application = CompileApplication(
-            domain.ToMetadataReference(),
-            """
-            namespace MyApp.Features.Rooms.BookRoom;
-
-            public sealed record BookOrRead(Guid RoomId) : ICommand<bool>, IQuery<bool>;
-
-            public sealed record BookOrReadAny<T>(T Value) : ICommand<T>, IQuery<T>;
-
-            public sealed class RoomRequest : IEntity, IQuery<bool>;
-
-            public abstract record CommandBase<T> : ICommand<T>;
-
-            public sealed record InheritedBoth(Guid RoomId) : CommandBase<bool>, IQuery<bool>;
-            """);
-
-        // HS004 would report the shape of the slice BookRoom, which holds these requests only.
-        var diagnostics = await AnalyzeAllAsync(WithSeverities(application, ("HS004", ReportDiagnostic.Suppress)), Configuration);
-
-        Located(diagnostics).ShouldBe(
-            ["HS901 BookOrRead", "HS901 BookOrReadAny", "HS901 InheritedBoth", "HS901 RoomRequest"],
-            ignoreOrder: true);
-        diagnostics.Single(diagnostic => diagnostic.GetMessage().StartsWith("'BookOrRead' ")).GetMessage().ShouldBe(
-            "'BookOrRead' is both a command and a query: it implements 'ICommand<TResponse>' and 'IQuery<TResponse>'. "
-            + "A request either changes state, as a command, or only reads, as a query. "
-            + "Fix: split it into a command that changes state and a query that reads. Skill: fix-architecture-violation. Doc: 'docs/rules/HS901.md'.");
-        diagnostics.Single(diagnostic => diagnostic.GetMessage().StartsWith("'RoomRequest' ")).GetMessage().ShouldBe(
-            "'RoomRequest' is both an entity and a query: it implements 'IEntity' and 'IQuery<TResponse>'. "
-            + "A request is a message sent through the mediator, never a domain entity. "
-            + "Fix: declare the request as its own record in its slice, carrying the values 'RoomRequest' needs. Skill: fix-architecture-violation. Doc: 'docs/rules/HS901.md'.");
-    }
-
-    [Fact]
     public async Task Reports_HS900_when_hardslice_json_is_missing()
     {
         var diagnostic = (await AnalyzeAllAsync(CompileDomain(), configuration: null)).ShouldHaveSingleItem();
@@ -499,7 +444,7 @@ public sealed class ClassificationAnalyzerTests
         diagnostic.Location.ShouldBe(Location.None);
         diagnostic.GetMessage().ShouldBe(
             "hardslice.json was not found in '/solution/src/MyApp' or above it. "
-            + "The contracts of hardslice.json classify the types checked by HS004, HS005, HS006, HS007, HS008, HS009, HS010, HS020, HS901 and HS902. "
+            + "The contracts of hardslice.json classify the types checked by HS004, HS005, HS006, HS007, HS008, HS010, HS020 and HS902. "
             + "Fix: restore hardslice.json at the solution root from version control. Skill: fix-architecture-violation. Doc: 'docs/rules/HS900.md'.");
     }
 
@@ -629,7 +574,7 @@ public sealed class ClassificationAnalyzerTests
 
         diagnostic.GetMessage().ShouldStartWith(
             "'contracts.entity' in hardslice.json is not '<metadata name>, <assembly>'. "
-            + "The contracts of hardslice.json classify the types checked by HS005, HS006, HS007, HS008, HS010, HS901 and HS902. "
+            + "The contracts of hardslice.json classify the types checked by HS005, HS006, HS007, HS008, HS010 and HS902. "
             + "Fix: restore hardslice.json from version control; it expects the metadata name of the contract type then its declaring assembly, "
             + "such as \"MyApp.Domain.IEntity, MyApp.Domain\". Skill: fix-architecture-violation. Doc: 'docs/rules/HS900.md'.");
         diagnostic.Location.GetLineSpan().StartLinePosition.Line.ShouldBe(4);
@@ -659,7 +604,7 @@ public sealed class ClassificationAnalyzerTests
     }
 
     // The project that holds the slices classifies with every contract: one of an assembly it neither is nor references,
-    // such as after a rename, would silence HS004 to HS006 and HS901.
+    // such as after a rename, would silence HS004 to HS006.
     [Fact]
     public async Task Reports_HS900_in_the_project_of_the_slices_when_a_contract_names_an_assembly_it_does_not_see()
     {
@@ -697,13 +642,13 @@ public sealed class ClassificationAnalyzerTests
     [Fact]
     public async Task Reports_HS900_when_a_contract_key_is_missing()
     {
-        var configuration = Configuration.Replace("\"domainEvent\": \"MyApp.Domain.IDomainEvent, MyApp.Domain\",", "");
+        var configuration = Configuration.Replace("\"aggregateRoot\": \"MyApp.Domain.IAggregateRoot, MyApp.Domain\",", "");
 
         var diagnostic = (await AnalyzeAllAsync(CompileDomain(), configuration)).ShouldHaveSingleItem();
 
         diagnostic.GetMessage().ShouldStartWith(
-            "hardslice.json declares no contract 'contracts.domainEvent'. The contracts of hardslice.json classify the types checked by HS009 and HS901. "
-            + "Fix: restore hardslice.json from version control; it declares \"domainEvent\": \"MyApp.Domain.IDomainEvent, MyApp.Domain\".");
+            "hardslice.json declares no contract 'contracts.aggregateRoot'. The contracts of hardslice.json classify the types checked by HS008 and HS902. "
+            + "Fix: restore hardslice.json from version control; it declares \"aggregateRoot\": \"MyApp.Domain.IAggregateRoot, MyApp.Domain\".");
     }
 
     [Fact]
@@ -715,7 +660,7 @@ public sealed class ClassificationAnalyzerTests
 
         diagnostic.GetMessage().ShouldStartWith(
             "contracts 'contracts.command' and 'contracts.query' of hardslice.json both designate 'MyApp.Shared.Messaging.ICommand`1, MyApp'. "
-            + "The contracts of hardslice.json classify the types checked by HS004, HS005, HS006 and HS901.");
+            + "The contracts of hardslice.json classify the types checked by HS004, HS005 and HS006.");
     }
 
     [Fact]
@@ -729,7 +674,7 @@ public sealed class ClassificationAnalyzerTests
 
         diagnostic.GetMessage().ShouldBe(
             "contract 'contracts.aggregateRoot', 'IAggregateRoot', does not derive from contract 'contracts.entity', 'IEntity'. "
-            + "The contracts of hardslice.json classify the types checked by HS005, HS006, HS007, HS008, HS010, HS901 and HS902. "
+            + "The contracts of hardslice.json classify the types checked by HS005, HS006, HS007, HS008, HS010 and HS902. "
             + "Fix: declare 'IAggregateRoot' as deriving from 'IEntity': an aggregate root is an entity. Skill: fix-architecture-violation. Doc: 'docs/rules/HS900.md'.");
     }
 
@@ -822,10 +767,8 @@ public sealed class ClassificationAnalyzerTests
                     ("HS006", ReportDiagnostic.Suppress),
                     ("HS007", ReportDiagnostic.Suppress),
                     ("HS008", ReportDiagnostic.Suppress),
-                    ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
                     ("HS020", ReportDiagnostic.Suppress),
-                    ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
             .ShouldBeEmpty();
@@ -837,23 +780,7 @@ public sealed class ClassificationAnalyzerTests
                     ("HS006", ReportDiagnostic.Suppress),
                     ("HS007", ReportDiagnostic.Suppress),
                     ("HS008", ReportDiagnostic.Suppress),
-                    ("HS009", ReportDiagnostic.Suppress),
-                    ("HS010", ReportDiagnostic.Suppress),
                     ("HS020", ReportDiagnostic.Suppress),
-                    ("HS902", ReportDiagnostic.Suppress)),
-                configuration: null))
-            .ShouldHaveSingleItem().GetMessage().ShouldContain("checked by HS901.");
-        (await AnalyzeAllAsync(
-                WithSeverities(
-                    domain,
-                    ("HS004", ReportDiagnostic.Suppress),
-                    ("HS005", ReportDiagnostic.Suppress),
-                    ("HS006", ReportDiagnostic.Suppress),
-                    ("HS007", ReportDiagnostic.Suppress),
-                    ("HS008", ReportDiagnostic.Suppress),
-                    ("HS009", ReportDiagnostic.Suppress),
-                    ("HS020", ReportDiagnostic.Suppress),
-                    ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
             .ShouldHaveSingleItem().GetMessage().ShouldContain("checked by HS010.");
@@ -864,10 +791,8 @@ public sealed class ClassificationAnalyzerTests
                     ("HS006", ReportDiagnostic.Suppress),
                     ("HS007", ReportDiagnostic.Suppress),
                     ("HS008", ReportDiagnostic.Suppress),
-                    ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
                     ("HS020", ReportDiagnostic.Suppress),
-                    ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
             .ShouldHaveSingleItem().GetMessage().ShouldContain("checked by HS004.");
@@ -878,10 +803,8 @@ public sealed class ClassificationAnalyzerTests
                     ("HS006", ReportDiagnostic.Suppress),
                     ("HS007", ReportDiagnostic.Suppress),
                     ("HS008", ReportDiagnostic.Suppress),
-                    ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
                     ("HS020", ReportDiagnostic.Suppress),
-                    ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
             .ShouldHaveSingleItem().GetMessage().ShouldContain("checked by HS005.");
@@ -892,10 +815,8 @@ public sealed class ClassificationAnalyzerTests
                     ("HS005", ReportDiagnostic.Suppress),
                     ("HS007", ReportDiagnostic.Suppress),
                     ("HS008", ReportDiagnostic.Suppress),
-                    ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
                     ("HS020", ReportDiagnostic.Suppress),
-                    ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
             .ShouldHaveSingleItem().GetMessage().ShouldContain("checked by HS006.");
@@ -906,10 +827,8 @@ public sealed class ClassificationAnalyzerTests
                     ("HS005", ReportDiagnostic.Suppress),
                     ("HS006", ReportDiagnostic.Suppress),
                     ("HS008", ReportDiagnostic.Suppress),
-                    ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
                     ("HS020", ReportDiagnostic.Suppress),
-                    ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
             .ShouldHaveSingleItem().GetMessage().ShouldContain("checked by HS007.");
@@ -920,44 +839,11 @@ public sealed class ClassificationAnalyzerTests
                     ("HS005", ReportDiagnostic.Suppress),
                     ("HS006", ReportDiagnostic.Suppress),
                     ("HS007", ReportDiagnostic.Suppress),
-                    ("HS009", ReportDiagnostic.Suppress),
                     ("HS010", ReportDiagnostic.Suppress),
                     ("HS020", ReportDiagnostic.Suppress),
-                    ("HS901", ReportDiagnostic.Suppress),
                     ("HS902", ReportDiagnostic.Suppress)),
                 configuration: null))
             .ShouldHaveSingleItem().GetMessage().ShouldContain("checked by HS008.");
-        (await AnalyzeAllAsync(
-                WithSeverities(
-                    domain,
-                    ("HS004", ReportDiagnostic.Suppress),
-                    ("HS005", ReportDiagnostic.Suppress),
-                    ("HS006", ReportDiagnostic.Suppress),
-                    ("HS007", ReportDiagnostic.Suppress),
-                    ("HS008", ReportDiagnostic.Suppress),
-                    ("HS010", ReportDiagnostic.Suppress),
-                    ("HS020", ReportDiagnostic.Suppress),
-                    ("HS901", ReportDiagnostic.Suppress),
-                    ("HS902", ReportDiagnostic.Suppress)),
-                configuration: null))
-            .ShouldHaveSingleItem().GetMessage().ShouldContain("checked by HS009.");
-        // HS019 is off by default: it needs its contract only where a setting, such as the All mode, turns it on.
-        (await AnalyzeAllAsync(
-                WithSeverities(
-                    domain,
-                    ("HS004", ReportDiagnostic.Suppress),
-                    ("HS005", ReportDiagnostic.Suppress),
-                    ("HS006", ReportDiagnostic.Suppress),
-                    ("HS007", ReportDiagnostic.Suppress),
-                    ("HS008", ReportDiagnostic.Suppress),
-                    ("HS009", ReportDiagnostic.Suppress),
-                    ("HS010", ReportDiagnostic.Suppress),
-                    ("HS020", ReportDiagnostic.Suppress),
-                    ("HS019", ReportDiagnostic.Info),
-                    ("HS901", ReportDiagnostic.Suppress),
-                    ("HS902", ReportDiagnostic.Suppress)),
-                configuration: null))
-            .ShouldHaveSingleItem().GetMessage().ShouldContain("checked by HS019.");
     }
 
     [Fact]

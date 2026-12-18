@@ -11,4 +11,4 @@ public enum InterpretationLevel
 }
 ```
 
-A value object or an entity that holds one refuses a value that it does not define, cast from a number such as `(InterpretationLevel)7`, with `Enum.IsDefined` and a `DomainException`, and its test builds it with that value. `hardslice-value-object` writes both for a field of an enumeration, its test with `(InterpretationLevel)(-1)`: write them by hand in an entity, or for a field added later. An enumeration implements no contract: no rule gives it a role (HS901).
+A value object or an entity that holds one refuses a value that it does not define, cast from a number such as `(InterpretationLevel)7`, with `Enum.IsDefined` and a `DomainException`, and its test builds it with that value. `hardslice-value-object` writes both for a field of an enumeration, its test with `(InterpretationLevel)(-1)`: write them by hand in an entity, or for a field added later. An enumeration implements no contract.

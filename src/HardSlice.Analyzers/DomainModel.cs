@@ -40,8 +40,6 @@ internal sealed class DomainModel
 
     public bool IsAggregateRoot(ITypeSymbol? type) => Implements(type, ContractKeys.AggregateRoot);
 
-    public bool IsDomainEvent(ITypeSymbol? type) => Implements(type, ContractKeys.DomainEvent);
-
     public bool IsCommand(ITypeSymbol? type) => Implements(type, ContractKeys.Command);
 
     // A command that only the application sends, such as a job: a command too, since its contract derives from the command contract.

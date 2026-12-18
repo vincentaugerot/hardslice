@@ -15,13 +15,12 @@ public sealed class RequestTypesTests
         RequestTypes.IsCommand(typeof(AbstractProbeCommand)).ShouldBeFalse();
     }
 
-    // HS013 and HS014 apply to a system command as to any command.
+    // HS013 applies to a system command as to any command.
     [Fact]
     public void A_system_command_is_a_command()
     {
         RequestTypes.IsCommand(typeof(ProbeSystemCommand)).ShouldBeTrue();
         RequestTypes.ParametersOf(typeof(ProbeSystemCommand)).ShouldBe(["Batch"]);
-        RequestTypes.CommandHandledBy(typeof(ProbeSystemCommandHandler)).ShouldBe(typeof(ProbeSystemCommand));
     }
 
     [Fact]
@@ -30,23 +29,6 @@ public sealed class RequestTypesTests
         RequestTypes.ParametersOf(typeof(ProbeCommand)).ShouldBe(["OrderId", "Reason"], ignoreOrder: true);
         RequestTypes.ParametersOf(typeof(ProbeStructCommand)).ShouldBe(["Count"]);
         RequestTypes.ParametersOf(typeof(ParameterlessProbeCommand)).ShouldBeEmpty();
-    }
-
-    [Fact]
-    public void A_domain_event_handler_is_a_concrete_IDomainEventHandler()
-    {
-        RequestTypes.EventHandledBy(typeof(ProbeEventHandler)).ShouldBe(typeof(ProbeEvent));
-        RequestTypes.EventHandledBy(typeof(AbstractProbeEventHandler)).ShouldBeNull();
-        RequestTypes.EventHandledBy(typeof(ProbeCommandHandler)).ShouldBeNull();
-    }
-
-    [Fact]
-    public void A_handler_handles_a_command_only_when_its_request_is_one()
-    {
-        RequestTypes.CommandHandledBy(typeof(ProbeCommandHandler)).ShouldBe(typeof(ProbeCommand));
-        RequestTypes.CommandHandledBy(typeof(GenericProbeCommandHandler<>)).ShouldNotBeNull().IsGenericParameter.ShouldBeTrue();
-        RequestTypes.CommandHandledBy(typeof(ProbeQueryHandler)).ShouldBeNull();
-        RequestTypes.CommandHandledBy(typeof(ProbeCommand)).ShouldBeNull();
     }
 
     [Fact]
@@ -175,26 +157,6 @@ public sealed class RequestTypesTests
 
     private sealed record ProbeSystemCommand(int Batch) : ISystemCommand<int>;
 
-    private sealed class ProbeSystemCommandHandler : IRequestHandler<ProbeSystemCommand, int>
-    {
-        public Task<int> Handle(ProbeSystemCommand command, CancellationToken cancellationToken) => Task.FromResult(command.Batch);
-    }
-
-    private sealed class ProbeCommandHandler : IRequestHandler<ProbeCommand, bool>
-    {
-        public Task<bool> Handle(ProbeCommand command, CancellationToken cancellationToken) => Task.FromResult(true);
-    }
-
-    private sealed class GenericProbeCommandHandler<TCommand> : IRequestHandler<TCommand, bool> where TCommand : ICommand<bool>
-    {
-        public Task<bool> Handle(TCommand command, CancellationToken cancellationToken) => Task.FromResult(true);
-    }
-
-    private sealed class ProbeQueryHandler : IRequestHandler<ProbeQuery, bool>
-    {
-        public Task<bool> Handle(ProbeQuery query, CancellationToken cancellationToken) => Task.FromResult(true);
-    }
-
     private sealed class ProbeCommandValidator : AbstractValidator<ProbeCommand>;
 
     private sealed class GenericProbeCommandValidator<T> : AbstractValidator<GenericProbeCommand<T>>;
@@ -239,16 +201,4 @@ public sealed class RequestTypesTests
     private sealed class ListProbeCommandValidator<T> : AbstractValidator<GenericProbeCommand<List<T>>>;
 
     private abstract class AbstractProbeValidator : AbstractValidator<ProbeStructCommand>;
-
-    private sealed record ProbeEvent : IDomainEvent;
-
-    private sealed class ProbeEventHandler : IDomainEventHandler<ProbeEvent>
-    {
-        public Task Handle(ProbeEvent domainEvent, CancellationToken cancellationToken) => Task.CompletedTask;
-    }
-
-    private abstract class AbstractProbeEventHandler : IDomainEventHandler<ProbeEvent>
-    {
-        public abstract Task Handle(ProbeEvent domainEvent, CancellationToken cancellationToken);
-    }
 }

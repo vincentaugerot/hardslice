@@ -161,7 +161,7 @@ fail_on_protected_paths() {
   fi
 }
 
-# No forbidden construct in a changed C# file, no empty validator (HS013) and no test that asserts nothing (HS014, HS018).
+# No forbidden construct in a changed C# file, no empty validator (HS013) and no test that asserts nothing (HS018).
 # The only directives allowed are those dotnet ef writes in a migration, its designer and the model snapshot: #nullable disable,
 # and the #pragma warning disable and restore of the obsolete warnings CS0612 and CS0618, never a HardSlice rule.
 validate_changed_sources() {

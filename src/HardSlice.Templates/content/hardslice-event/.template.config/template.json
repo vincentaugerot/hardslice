@@ -315,15 +315,6 @@
         "pattern": "^[A-Z][A-Za-z0-9]*$"
       }
     },
-    "NameIsPastFact": {
-      "type": "generated",
-      "generator": "regexMatch",
-      "datatype": "bool",
-      "parameters": {
-        "source": "name",
-        "pattern": "(?:[Ee]d|ED)(?:[Vv]?[0-9]+)?$|(?:^|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))(?i:Arisen|Awoken|Begun|Bent|Bitten|Blown|Bought|Bound|Broadcast|Broken|Brought|Built|Burnt|Caught|Chosen|Dealt|Done|Drawn|Driven|Dug|Eaten|Fallen|Felt|Flown|Forbidden|Forgiven|Forgotten|Fought|Found|Frozen|Given|Gone|Got|Gotten|Grown|Held|Hidden|Hung|Kept|Known|Laid|Left|Lent|Lit|Lost|Made|Meant|Met|Mistaken|Overdrawn|Overpaid|Overridden|Overtaken|Paid|Prepaid|Quit|Read|Rebuilt|Redone|Remade|Repaid|Reset|Resent|Resold|Retaken|Rewritten|Ridden|Risen|Rung|Said|Seen|Sent|Set|Shaken|Shot|Shown|Shut|Slept|Sold|Sought|Spent|Split|Spoken|Spread|Spun|Stolen|Stood|Struck|Stuck|Sung|Sunk|Swept|Sworn|Taken|Taught|Thrown|Told|Torn|Undergone|Underpaid|Undertaken|Understood|Undone|Upheld|Withdrawn|Withheld|Woken|Won|Worn|Wound|Written)(?:[Vv]?[0-9]+)?$"
-      }
-    },
     "ModuleIsPascalCase": {
       "type": "generated",
       "generator": "regexMatch",
@@ -726,19 +717,6 @@
         }
       ],
       "continueOnError": false
-    },
-    {
-      "id": "warnNotPastFact",
-      "condition": "(Accepted && !NameIsPastFact && !ReactionOnly)",
-      "description": "Warns about a name that HS019 does not read as a past fact.",
-      "actionId": "AC1156F7-BB77-4DB8-B28F-24EEBCCA1E5C",
-      "applyFileRenamesToManualInstructions": true,
-      "manualInstructions": [
-        {
-          "text": "warning: EventName is not named as a past fact: HS019 suggests the past tense, such as RoomRenamed rather than RenameRoom or RoomRenaming. The event was created: if it records a fact, rename it with its file and its uses before you raise it."
-        }
-      ],
-      "continueOnError": true
     },
     {
       "id": "raiseEvent",

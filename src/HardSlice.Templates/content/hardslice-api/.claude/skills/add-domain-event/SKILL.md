@@ -1,6 +1,6 @@
 ---
 name: add-domain-event
-description: Adds a domain event to this HardSlice solution with dotnet new hardslice-event, raises it from the method of the aggregate where the fact happens, and adds the reaction slice that handles it with its tests, or the effect slice that produces its external effect after the commit of the command, then runs the check. Use when asked to react to something that happened in the domain, to publish or raise an event, or to update another aggregate or module when a fact occurs, such as when a product is renamed. Also use to send an e-mail, call another system or produce any external effect after a command, and when a message names `Skill: add-domain-event` (HS009, HS012, HS019, HS020).
+description: Adds a domain event to this HardSlice solution with dotnet new hardslice-event, raises it from the method of the aggregate where the fact happens, and adds the reaction slice that handles it with its tests, or the effect slice that produces its external effect after the commit of the command, then runs the check. Use when asked to react to something that happened in the domain, to publish or raise an event, or to update another aggregate or module when a fact occurs, such as when a product is renamed. Also use to send an e-mail, call another system or produce any external effect after a command, and when a message names `Skill: add-domain-event` (HS012, HS020).
 ---
 
 # Add a domain event

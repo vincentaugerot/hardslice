@@ -5,30 +5,12 @@ using MyApp.Shared.Messaging;
 
 namespace MyApp.ArchitectureTests;
 
-// Commands, command handlers, domain event handlers, after-commit handlers and validators, identified by the contracts of Shared/Messaging and FluentValidation.
+// Commands and their validators, identified by the contracts of Shared/Messaging and FluentValidation.
 // A generic validator must accept the command's actual arguments and constraints, including an open command's parameters.
 internal static class RequestTypes
 {
     // A concrete type that implements ICommand<TResponse>. A query (IQuery<TResponse>) is never a command.
     public static bool IsCommand(Type type) => IsConcrete(type) && Implements(type, typeof(ICommand<>));
-
-    // The command a concrete handler handles, or null when it handles a query or is no handler.
-    public static Type? CommandHandledBy(Type type) =>
-        IsConcrete(type)
-            ? GenericArguments(type, typeof(IRequestHandler<,>)).Select(arguments => arguments[0]).FirstOrDefault(IsCommandContract)
-            : null;
-
-    // The first domain event a concrete domain event handler handles, or null when it is no domain event handler.
-    public static Type? EventHandledBy(Type type) =>
-        IsConcrete(type)
-            ? GenericArguments(type, typeof(IDomainEventHandler<>)).Select(arguments => arguments[0]).FirstOrDefault()
-            : null;
-
-    // The first domain event a concrete after-commit handler handles, or null when it is no after-commit handler.
-    public static Type? EventHandledAfterCommitBy(Type type) =>
-        IsConcrete(type)
-            ? GenericArguments(type, typeof(IAfterCommitHandler<>)).Select(arguments => arguments[0]).FirstOrDefault()
-            : null;
 
     public static IReadOnlyList<Type> ValidatorsIn(IEnumerable<Type> types) =>
         types.Where(type => IsConcrete(type) && Implements(type, typeof(IValidator<>))).ToArray();
@@ -123,9 +105,6 @@ internal static class RequestTypes
     private static bool IsConcrete(Type type) =>
         type is { IsClass: true, IsAbstract: false } or { IsValueType: true, IsEnum: false }
         && !type.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false);
-
-    // A generic parameter constrained to ICommand<T> counts: 'Handler<TCommand> where TCommand : ICommand<bool>'.
-    private static bool IsCommandContract(Type type) => Implements(type, typeof(ICommand<>));
 
     private static bool Implements(Type type, Type genericInterface) => GenericArguments(type, genericInterface).Any();
 

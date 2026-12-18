@@ -230,7 +230,7 @@ With `--port none` too, the effect is idempotent by nature, such as the deletion
 
 Without `--reaction`, it prints how to raise the event from the aggregate instead. With `--reaction-only` too, it creates the reaction slice alone, for an event that already exists, and leaves the event as it is. It never edits the aggregate: the method where the fact happens adds the event to its list.
 
-The handler throws `NotImplementedException`, and its test, which calls it with an event as the pipeline does, then saves, ends with `TODO(hardslice):`. A reaction its module does not register fails the check twice: its test, and the test of the host, which also resolves every domain event handler. A name that HS019 does not read as a past fact, such as `ExtendBooking`, is created with a warning.
+The handler throws `NotImplementedException`, and its test, which calls it with an event as the pipeline does, then saves, ends with `TODO(hardslice):`. A reaction its module does not register fails the check twice: its test, and the test of the host, which also resolves every domain event handler.
 
 Without `--project`, before the first restore, with a name or a module that is not PascalCase, for a module without `Features/<Module>/<Module>Module.cs` (the module of the event or of the reaction), with a reaction that is not `<Module>/<Slice>` in PascalCase, ends with `Handler` or is named as the event, with `--reaction-only` or `--after-commit` without `--reaction`, or with `--port` other than `none` or without `--after-commit`, it exits with an error and creates nothing. It refuses to overwrite an existing event without `--force`.
 

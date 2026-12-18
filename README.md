@@ -92,10 +92,10 @@ These are demonstrations, not a benchmark: each agent ran once. A public benchma
 
 ## Rules
 
-Twenty-two rules keep the slices apart, the domain pure and the handlers honest. Each generated solution carries their sheets in `docs/rules/`, and `dotnet hardslice explain <rule>` prints them. [Rules](docs/rules.md) explains the analysis modes and the known limits of each rule.
+Nineteen rules keep the slices apart, the domain pure and the handlers honest. Each generated solution carries their sheets in `docs/rules/`, and `dotnet hardslice explain <rule>` prints them. [Rules](docs/rules.md) explains the analysis modes and the known limits of each rule.
 
 <details>
-<summary>The twenty-two rules</summary>
+<summary>The nineteen rules</summary>
 
 | Rule | Checks | Reported by |
 |---|---|---|
@@ -107,20 +107,16 @@ Twenty-two rules keep the slices apart, the domain pure and the handlers honest.
 | [HS006](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS006.md) | A query handler never writes through EF Core, never turns tracking back on nor reconfigures it, never calls `Find`, and starts each query that materializes an entity with `AsNoTracking()` in the handler itself, the queries it passes to a rule of the domain included. The hosted services of a slice and the conditions of a recurring command follow the same rule. | Analyzer at build time |
 | [HS007](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS007.md) | An entity, root or child, has no `set` or `init` accessor reachable from outside its assembly, not even through a public interface, and no public field that is not `readonly`: its state changes through its methods. | Analyzer at build time |
 | [HS008](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS008.md) | An aggregate references another aggregate by its identifier only: neither its root nor its child entities hold another root, directly, in a collection, an array or a generic type, not even another instance of the same type. A child entity may reference the roots that reach it and any child entity. | Analyzer at build time |
-| [HS009](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS009.md) | A domain event, a type that implements `IDomainEvent` in any project, is a `record` or a `record struct`. | Analyzer at build time |
 | [HS010](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS010.md) | The domain and the slices never read the system clock (`DateTime.Now`, `DateTime.UtcNow`, `DateTime.Today`, `DateTimeOffset.Now`, `DateTimeOffset.UtcNow`): handlers inject `TimeProvider` and pass the instant to the domain. A slice never waits with `Task.Delay` nor times with `new PeriodicTimer` without `TimeProvider`. | Analyzer at build time |
 | [HS011](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS011.md) | Code never blocks on asynchronous work (`.Result`, `.Wait()`, `GetAwaiter().GetResult()`) and never declares `async void`, lambdas converted to `void` delegates included. | Analyzer at build time |
 | [HS012](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS012.md) | A module uses another module only through its public contract. | Architecture tests |
 | [HS013](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS013.md) | Every command with parameters has a validator. | Architecture tests |
-| [HS014](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS014.md) | Every command handler, every domain event handler and every after-commit handler has a test at the path of its slice. | Architecture tests |
 | [HS015](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS015.md) | The endpoint of a slice is mapped in its slice, on the group of its module, by a method its module calls, and returns `TypedResults`. | Analyzer at build time |
 | [HS016](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS016.md) | A slice never uses a type of another slice, and its handlers, validator and endpoint stay `internal`. | Analyzer at build time, and architecture tests |
 | [HS017](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS017.md) | `Shared` stays cross-cutting: it never depends on `Features`, and holds only the folders `hardslice.json` allows. | Architecture tests |
 | [HS018](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS018.md) | The tests of a slice are at the same path under `tests/`, and every slice has some. | Architecture tests |
-| [HS019](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS019.md) | A domain event is named as a past fact: the last word of its name ends with `ed` or is an irregular past participle of the sheet's list (`BookingPaid`). A naming convention, never blocking. | Analyzer suggestion in the `All` mode |
 | [HS020](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS020.md) | Only an after-commit handler receives the port of an external effect: a command handler, a query handler or a domain event handler never takes in its constructor a type that implements `IExternalEffect`, nor `SmtpClient`, directly or held by a generic type or an array. | Analyzer at build time |
 | [HS900](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS900.md) | `hardslice.json` is usable: it declares `"version": 1`, the version of its format, and the contracts `IEntity`, `IAggregateRoot`, `IDomainEvent`, `ICommand<T>`, `IQuery<T>` and `IRequestHandler<,>`, and each one exists in its declaring assembly. | Analyzer at build time |
-| [HS901](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS901.md) | A type has one role: never both an entity and a domain event, a command and a query, or an entity and a request. | Analyzer at build time |
 | [HS902](src/HardSlice.Templates/content/hardslice-api/docs/rules/HS902.md) | Every domain type EF Core maps as an entity implements `IEntity` or `IAggregateRoot`. | Analyzer at build time |
 
 </details>

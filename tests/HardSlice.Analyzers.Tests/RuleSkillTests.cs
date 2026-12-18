@@ -17,25 +17,21 @@ public sealed partial class RuleSkillTests
         ["HS006"] = "fix-architecture-violation",
         ["HS007"] = "extract-to-domain",
         ["HS008"] = "add-aggregate",
-        ["HS009"] = "add-domain-event",
         ["HS010"] = "fix-architecture-violation",
         ["HS011"] = "fix-architecture-violation",
         ["HS012"] = "add-domain-event",
         ["HS013"] = "add-slice",
-        ["HS014"] = "add-slice",
         ["HS015"] = "add-slice",
         ["HS016"] = "extract-to-domain",
         ["HS017"] = "fix-architecture-violation",
         ["HS018"] = "add-slice",
-        ["HS019"] = "add-domain-event",
         ["HS020"] = "add-domain-event",
         ["HS900"] = "fix-architecture-violation",
-        ["HS901"] = "fix-architecture-violation",
         ["HS902"] = "add-aggregate",
     };
 
     // The rules that the architecture tests check, and the configuration they read (HS900).
-    private static readonly string[] ArchitectureTestRules = ["HS001", "HS012", "HS013", "HS014", "HS016", "HS017", "HS018", "HS900"];
+    private static readonly string[] ArchitectureTestRules = ["HS001", "HS012", "HS013", "HS016", "HS017", "HS018", "HS900"];
 
     [Fact]
     public void Every_rule_of_the_template_has_one_skill_that_the_template_ships()

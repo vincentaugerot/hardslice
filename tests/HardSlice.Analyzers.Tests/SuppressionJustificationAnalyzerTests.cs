@@ -265,7 +265,7 @@ public sealed class SuppressionJustificationAnalyzerTests
                         return Local() + room.GetHashCode() + now.Second;
                     }
 
-                    [SuppressMessage("HardSlice.Architecture", [|"HS009"|], Justification = "The record is generated elsewhere.")]
+                    [SuppressMessage("HardSlice.Architecture", [|"HS010"|], Justification = "The record is generated elsewhere.")]
                     public event EventHandler? Changed;
                 }
             }

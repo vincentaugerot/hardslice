@@ -3107,7 +3107,7 @@ public sealed class TemplatePackageTests
         symbols.GetProperty("TableOrDefault").GetProperty("replaces").GetString().ShouldBe("AggregateTable");
     }
 
-    // The aggregate has the shape of Booking, which HS007, HS008, HS901 and HS902 accept, and its mapping the shape of BookingConfiguration.
+    // The aggregate has the shape of Booking, which HS007, HS008 and HS902 accept, and its mapping the shape of BookingConfiguration.
     [Fact]
     public void Aggregate_item_template_encapsulates_its_state_and_maps_it_in_the_module()
     {
@@ -3181,7 +3181,7 @@ public sealed class TemplatePackageTests
         modifiers[1].GetProperty("exclude").EnumerateArray().Select(glob => glob.GetString()).ShouldBe(["src/MyApp/**/*", "tests/**/*"]);
     }
 
-    // The event is a sealed record (HS009); the reaction holds its handler alone (HS004), internal (HS016), which reaches neither
+    // The event is a sealed record; the reaction holds its handler alone (HS004), internal (HS016), which reaches neither
     // IMediator nor SaveChanges, and its test calls it through the container that must register it.
     [Fact]
     public void Event_item_template_declares_a_record_and_a_reaction_that_stays_in_the_transaction()
@@ -3375,10 +3375,9 @@ public sealed class TemplatePackageTests
             && !text.Contains("IExternalEffect", StringComparison.Ordinal));
     }
 
-    // Every refusal fails the generation, after excluding every file, and says that nothing was created. A name that is not a past
-    // fact only warns: HS019 is a suggestion. The last action prints the registration of the reaction, or how to raise the event.
+    // Every refusal fails the generation, after excluding every file, and says that nothing was created. The last action prints the registration of the reaction, or how to raise the event.
     [Fact]
-    public void Event_item_template_refuses_with_an_error_that_creates_nothing_and_warns_about_a_name_that_is_not_a_past_fact()
+    public void Event_item_template_refuses_with_an_error_that_creates_nothing()
     {
         using var template = JsonDocument.Parse(
             File.ReadAllText(Path.Combine(EventTemplateRoot(FindRepositoryRoot()), ".template.config", "template.json")));
@@ -3390,10 +3389,6 @@ public sealed class TemplatePackageTests
         refusals.Select(action => action.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!)
             .ShouldAllBe(text => text.StartsWith("error: ") && text.EndsWith(" Nothing was created."));
         template.RootElement.GetProperty("sources")[0].GetProperty("modifiers")[0].GetProperty("condition").GetString().ShouldBe("(!Accepted)");
-        var warning = postActions.Single(action => action.GetProperty("id").GetString() == "warnNotPastFact");
-        warning.GetProperty("condition").GetString().ShouldBe("(Accepted && !NameIsPastFact && !ReactionOnly)");
-        warning.GetProperty("continueOnError").GetBoolean().ShouldBeTrue();
-        warning.GetProperty("manualInstructions")[0].GetProperty("text").GetString()!.ShouldStartWith("warning: EventName is not named as a past fact: HS019 ");
         postActions.Last().GetProperty("condition").GetString().ShouldBe("(Accepted)");
         postActions.Last().GetProperty("manualInstructions").EnumerateArray()
             .Select(instruction => instruction.GetProperty("text").GetString()!)
@@ -4428,8 +4423,6 @@ public sealed class TemplatePackageTests
         modifier.GetProperty("exclude").EnumerateArray().Select(glob => glob.GetString()).ShouldBe(["src/MyApp.Domain/**/*"]);
         var postActions = config.GetProperty("postActions").EnumerateArray().ToArray();
         postActions.ShouldContain(action => action.GetProperty("id").GetString() == "refuseReactionOnlyWithoutReaction");
-        postActions.Single(action => action.GetProperty("id").GetString() == "warnNotPastFact")
-            .GetProperty("condition").GetString()!.ShouldContain("!ReactionOnly");
         File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ReactionModule", "ReactionSlice", "ReactionSliceTests.cs"))
             .ShouldContain("#if (ReactionOnly)");
         SkillText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", "add-domain-event"))
@@ -4624,7 +4617,7 @@ public sealed class TemplatePackageTests
 
         foreach (var skill in skills)
             File.ReadAllText(skill).ShouldContain("(../../../AGENTS.md#verify) says", customMessage: skill);
-        sheets.Length.ShouldBeGreaterThan(20);
+        sheets.Length.ShouldBeGreaterThan(15);
         foreach (var sheet in sheets)
         {
             // The steps of the sheet, not the sentence that says what the skill does.
@@ -5133,7 +5126,6 @@ public sealed class TemplatePackageTests
         var guidance = new List<(string File, string[] Lines)>
         {
             ("AGENTS.md", AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample)),
-            ("docs/rules/HS014.md", File.ReadAllLines(Path.Combine(templateRoot, "docs", "rules", "HS014.md"))),
             ("docs/rules/HS018.md", File.ReadAllLines(Path.Combine(templateRoot, "docs", "rules", "HS018.md"))),
         };
         guidance.AddRange(Directory.EnumerateFiles(Path.Combine(templateRoot, ".claude", "skills"), "SKILL.md", SearchOption.AllDirectories)

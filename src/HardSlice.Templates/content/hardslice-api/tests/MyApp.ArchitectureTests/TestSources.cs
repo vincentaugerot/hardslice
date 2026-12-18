@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace MyApp.ArchitectureTests;
 
 // The tests of the solution as they sit on disk. 'tests/<App>.Tests/' and 'tests/<App>.IntegrationTests/' mirror 'src/<App>/':
-// the tests of slice 'Orders/PlaceOrder' are in 'Features/Orders/PlaceOrder/' of either project (HS014, HS018).
+// the tests of slice 'Orders/PlaceOrder' are in 'Features/Orders/PlaceOrder/' of either project (HS018).
 // Read from the C# files rather than the compiled test assemblies, which the architecture tests neither build nor reference.
 internal sealed class TestSources(
     string solutionRoot,
@@ -30,27 +30,27 @@ internal sealed class TestSources(
     // "'tests/MyApp.Tests/Features/Orders/PlaceOrder/' or 'tests/MyApp.IntegrationTests/Features/Orders/PlaceOrder/'".
     public string Describe(string folder) => string.Join(" or ", Projects.Select(project => $"'{PathOf(project, folder)}'"));
 
-    // Whether a test project holds a C# file in that folder of 'src/<App>/', such as 'Features/Orders/PlaceOrder', or below it.
-    public bool HasFilesIn(string folder) => FilesIn(folder, SearchOption.AllDirectories).Any();
+    // The slices, such as 'Orders/PlaceOrder', whose folder in a test project declares a test method, in it or below it. A folder that
+    // holds a helper alone has none. Each project is read once.
+    public IReadOnlySet<string> SlicesWithTests() => Projects.SelectMany(SlicesWithTestsIn).ToHashSet(PathComparer);
 
-    // Whether a test project declares a test method in that folder, or below it when 'recursive'.
-    public bool HasTestsIn(string folder, bool recursive) =>
-        FilesIn(folder, recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
-            .GroupBy(file => file.Project)
-            .Any(group => HasCompiledTests(group.Key, group.Select(file => Path.GetFullPath(file.Path)).ToHashSet(PathComparer)));
-
-    private bool HasCompiledTests(string project, HashSet<string> candidates)
+    private IEnumerable<string> SlicesWithTestsIn(string project)
     {
+        var directory = Path.GetFullPath(Path.Combine(solutionRoot, "tests", project));
         var files = projectSources is not null
             ? projectSources[project]
-            : Directory.EnumerateFiles(Path.Combine(solutionRoot, "tests", project), "*.cs", SearchOption.AllDirectories);
+            : Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories) : [];
         var options = new CSharpParseOptions(preprocessorSymbols: projectSymbols?[project]);
         var sources = files.Where(File.Exists)
-            .Select(path => (Path: Path.GetFullPath(path), Root: CSharpSyntaxTree.ParseText(File.ReadAllText(path), options).GetCompilationUnitRoot()))
+            .Select(path => (Path: Path.GetRelativePath(directory, path), Root: CSharpSyntaxTree.ParseText(File.ReadAllText(path), options).GetCompilationUnitRoot()))
             .ToArray();
         var globalUsings = sources.SelectMany(source => source.Root.Usings).Where(usingDirective => usingDirective.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword)).ToArray();
 
-        return sources.Any(source => candidates.Contains(source.Path) && TestMethodsIn(source.Root, globalUsings).Any());
+        return
+            from source in sources
+            let folders = source.Path.Split(Path.DirectorySeparatorChar)
+            where folders is ["Features", _, _, _, ..] && TestMethodsIn(source.Root, globalUsings).Any()
+            select $"{folders[1]}/{folders[2]}";
     }
 
     // The module and slice folders of 'Features' in each test project, 'Orders' and 'Orders/PlaceOrder', that hold C# files.
@@ -77,13 +77,6 @@ internal sealed class TestSources(
             .Concat(root.Usings).Concat(globalUsings)
         where method.AttributeLists.SelectMany(list => list.Attributes).Any(attribute => IsTestAttribute(attribute, usings))
         select method.Identifier.Text;
-
-    private IEnumerable<(string Project, string Path)> FilesIn(string folder, SearchOption search) =>
-        from project in Projects
-        let directory = Path.Combine([solutionRoot, "tests", project, .. folder.Split('/', StringSplitOptions.RemoveEmptyEntries)])
-        where Directory.Exists(directory)
-        from file in Directory.EnumerateFiles(directory, "*.cs", search)
-        select (project, file);
 
     private static IReadOnlyDictionary<string, string[]> InputsFromBuild(string prefix, char[] separators) =>
         typeof(TestSources).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()

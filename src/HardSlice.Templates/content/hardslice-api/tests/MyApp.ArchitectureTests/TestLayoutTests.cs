@@ -1,7 +1,7 @@
 namespace MyApp.ArchitectureTests;
 
 // HS018: the tests mirror the slices. The tests of 'src/<App>/Features/<Module>/<Slice>/' are at the same path under
-// 'tests/<App>.Tests/' or 'tests/<App>.IntegrationTests/': every slice has one, and every test folder of 'Features' has its slice.
+// 'tests/<App>.Tests/' or 'tests/<App>.IntegrationTests/': every slice has a test there, and every test folder of 'Features' has its slice.
 public sealed class TestLayoutTests
 {
     private const string Doc = "Skill: add-slice. Doc: 'docs/rules/HS018.md'.";
@@ -17,10 +17,11 @@ public sealed class TestLayoutTests
     public void Every_slice_has_tests_at_its_path()
     {
         var slices = SourceFolders().Where(folder => folder.Contains('/'));
+        var tested = Tests.SlicesWithTests();
 
         Violations.ShouldBeNone(
             from slice in slices
-            where !Tests.HasFilesIn($"Features/{slice}")
+            where !tested.Contains(slice)
             select $"HS018: slice '{slice}' has no tests in {Tests.Describe($"Features/{slice}")}. {Rule} "
                 + $"Fix: add the tests of slice '{slice}' at that path: integration tests in '{TestSources.PathOf(Tests.IntegrationTests, $"Features/{slice}")}', "
                 + $"unit tests in '{TestSources.PathOf(Tests.UnitTests, $"Features/{slice}")}'; move any existing test of the slice there. {Doc}");

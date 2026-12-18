@@ -73,7 +73,7 @@ public sealed class TestSourcesTests : IDisposable
     [Fact]
     public void Only_compiled_sources_count_and_deleted_files_do_not_survive_in_the_build_inventory()
     {
-        const string folder = "Features/Orders/CancelOrder";
+        const string slice = "Orders/CancelOrder";
         const string testFile = "tests/App.Tests/Features/Orders/CancelOrder/Test.cs";
         Write(testFile, "class Tests { [Fact] public void A() { } }");
         var inputs = new Dictionary<string, string[]>
@@ -83,18 +83,17 @@ public sealed class TestSourcesTests : IDisposable
         };
         var sources = new TestSources(_root, "App", projectSources: inputs);
 
-        sources.HasFilesIn(folder).ShouldBeTrue(); // HS018 checks the folder, HS014 the compiled tests.
-        sources.HasTestsIn(folder, recursive: true).ShouldBeFalse();
+        sources.SlicesWithTests().ShouldNotContain(slice);
         inputs["App.Tests"] = [Path.Combine(_root, testFile)];
-        sources.HasTestsIn(folder, recursive: true).ShouldBeTrue();
+        sources.SlicesWithTests().ShouldContain(slice);
         File.Delete(Path.Combine(_root, testFile));
-        sources.HasTestsIn(folder, recursive: true).ShouldBeFalse();
+        sources.SlicesWithTests().ShouldNotContain(slice);
     }
 
     [Fact]
     public void Global_aliases_come_only_from_active_compiled_sources_of_the_same_project()
     {
-        const string folder = "Features/Orders/CancelOrder";
+        const string slice = "Orders/CancelOrder";
         const string testFile = "tests/App.Tests/Features/Orders/CancelOrder/Test.cs";
         const string aliasesFile = "tests/App.Tests/Aliases.cs";
         Write(testFile, "class Tests { [Test] public void A() { } }");
@@ -108,15 +107,15 @@ public sealed class TestSourcesTests : IDisposable
         var symbols = new Dictionary<string, string[]> { ["App.Tests"] = ["ALIASES"], ["App.IntegrationTests"] = [] };
         var sources = new TestSources(_root, "App", symbols, inputs);
 
-        sources.HasTestsIn(folder, recursive: true).ShouldBeFalse();
+        sources.SlicesWithTests().ShouldNotContain(slice);
         symbols["App.Tests"] = [];
         inputs["App.Tests"] = [Path.Combine(_root, testFile), Path.Combine(_root, aliasesFile)];
-        sources.HasTestsIn(folder, recursive: true).ShouldBeFalse();
+        sources.SlicesWithTests().ShouldNotContain(slice);
         symbols["App.Tests"] = ["ALIASES"];
-        sources.HasTestsIn(folder, recursive: true).ShouldBeTrue();
+        sources.SlicesWithTests().ShouldContain(slice);
         Write(testFile, "namespace Local { using Test = Xunit.TraitAttribute; class Tests { [Test] public void A() { } } }");
         inputs["App.IntegrationTests"] = [Path.Combine(_root, "tests/App.IntegrationTests/Features/Orders/CancelOrder/Test.cs")];
-        sources.HasTestsIn(folder, recursive: true).ShouldBeFalse();
+        sources.SlicesWithTests().ShouldNotContain(slice);
     }
 
     [Fact]
@@ -170,10 +169,10 @@ public sealed class TestSourcesTests : IDisposable
             ["App.IntegrationTests"] = ["NET10_0", "DEBUG", "INTEGRATION_TESTS"]
         });
 
-        sources.HasTestsIn("Features/Orders/UnitEnabled", recursive: true).ShouldBeFalse();
-        sources.HasTestsIn("Features/Orders/UnitDisabled", recursive: true).ShouldBeTrue();
-        sources.HasTestsIn("Features/Orders/IntegrationEnabled", recursive: true).ShouldBeTrue();
-        sources.HasTestsIn("Features/Orders/IntegrationDisabled", recursive: true).ShouldBeFalse();
+        sources.SlicesWithTests().ShouldNotContain("Orders/UnitEnabled");
+        sources.SlicesWithTests().ShouldContain("Orders/UnitDisabled");
+        sources.SlicesWithTests().ShouldContain("Orders/IntegrationEnabled");
+        sources.SlicesWithTests().ShouldNotContain("Orders/IntegrationDisabled");
     }
 
     [Fact]
@@ -183,9 +182,9 @@ public sealed class TestSourcesTests : IDisposable
         Write("tests/App.IntegrationTests/Features/Orders/CancelOrder/CancelOrderTests.cs", "class T { [Fact] public void A() { } }");
         var sources = new TestSources(_root, "App");
 
-        sources.HasTestsIn("Features/Orders/PlaceOrder", recursive: true).ShouldBeTrue();
-        sources.HasTestsIn("Features/Orders/CancelOrder", recursive: true).ShouldBeTrue();
-        sources.HasTestsIn("Features/Orders/GetOrder", recursive: true).ShouldBeFalse();
+        sources.SlicesWithTests().ShouldContain("Orders/PlaceOrder");
+        sources.SlicesWithTests().ShouldContain("Orders/CancelOrder");
+        sources.SlicesWithTests().ShouldNotContain("Orders/GetOrder");
     }
 
     [Fact]
@@ -194,18 +193,17 @@ public sealed class TestSourcesTests : IDisposable
         Write("tests/App.Tests/Features/Orders/ArchiveOrder/ArchiveOrderFixture.cs", "class Fixture { }");
         var sources = new TestSources(_root, "App");
 
-        sources.HasFilesIn("Features/Orders/ArchiveOrder").ShouldBeTrue();
-        sources.HasTestsIn("Features/Orders/ArchiveOrder", recursive: true).ShouldBeFalse();
+        sources.SlicesWithTests().ShouldNotContain("Orders/ArchiveOrder");
     }
 
     [Fact]
-    public void Tests_of_subfolders_count_only_when_recursive()
+    public void Tests_of_subfolders_count_for_their_slice_and_those_of_the_module_for_none()
     {
         Write("tests/App.IntegrationTests/Features/Orders/PlaceOrder/Conflicts/ConflictTests.cs", "class T { [Fact] public void A() { } }");
-        var sources = new TestSources(_root, "App");
+        Write("tests/App.IntegrationTests/Features/Orders/OrderConfigurationTests.cs", "class T { [Fact] public void A() { } }");
+        Write("tests/App.IntegrationTests/Shared/Http/ProblemsTests.cs", "class T { [Fact] public void A() { } }");
 
-        sources.HasTestsIn("Features/Orders/PlaceOrder", recursive: true).ShouldBeTrue();
-        sources.HasTestsIn("Features/Orders/PlaceOrder", recursive: false).ShouldBeFalse();
+        new TestSources(_root, "App").SlicesWithTests().ShouldBe(["Orders/PlaceOrder"]);
     }
 
     [Fact]

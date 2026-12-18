@@ -54,7 +54,7 @@ public sealed class BookingsReferenceTests
         (await AnalyzeAllAsync(CompileApplication(), Configuration)).ShouldBeEmpty();
     }
 
-    // The template compiles in the All mode, where HS019 suggests a name: BookingConfirmed is a past fact.
+    // The template compiles in the All mode.
     [Fact]
     public async Task Reports_no_HardSlice_diagnostic_on_the_Bookings_reference_in_the_All_mode()
     {
@@ -273,31 +273,6 @@ public sealed class BookingsReferenceTests
     }
 
     [Fact]
-    public async Task Reports_HS009_when_BookingConfirmed_is_a_class()
-    {
-        var diagnostic = (await AnalyzeAllAsync(BookingConfirmedAsAClass(), Configuration)).ShouldHaveSingleItem();
-
-        diagnostic.Id.ShouldBe(DomainEventRecordAnalyzer.DiagnosticId);
-        diagnostic.GetMessage().ShouldBe(
-            "domain event 'BookingConfirmed' is a class. Domain events are records. "
-            + "Fix: declare it as 'public sealed record BookingConfirmed(...) : IDomainEvent'. Skill: add-domain-event. Doc: 'docs/rules/HS009.md'.");
-    }
-
-    // A suggestion of the All mode only: the Recommended mode, the default, does not report it.
-    [Fact]
-    public async Task Suggests_HS019_in_the_All_mode_when_BookingConfirmed_is_named_ConfirmBooking()
-    {
-        (await AnalyzeAllAsync(BookingConfirmedNamedConfirmBooking(), Configuration)).ShouldBeEmpty();
-
-        var diagnostic = (await AnalyzeAllAsync(BookingConfirmedNamedConfirmBooking(), Configuration, AllMode)).ShouldHaveSingleItem();
-        diagnostic.Id.ShouldBe(DomainEventNameAnalyzer.DiagnosticId);
-        diagnostic.Severity.ShouldBe(DiagnosticSeverity.Info);
-        diagnostic.GetMessage().ShouldBe(
-            "domain event 'ConfirmBooking' is not named as a past fact. Domain events are named in the past tense. "
-            + "Fix: rename it after the fact that happened, with a past participle as its last word. Skill: add-domain-event. Doc: 'docs/rules/HS019.md'.");
-    }
-
-    [Fact]
     public async Task Reports_HS000_when_CancelBooking_suppresses_HS016_without_justification()
     {
         var diagnostic = (await AnalyzeAllAsync(CancelBookingThatSuppressesHS016(), Configuration)).ShouldHaveSingleItem();
@@ -328,13 +303,10 @@ public sealed class BookingsReferenceTests
     [InlineData(QueryHandlerTrackingAnalyzer.DiagnosticId)]
     [InlineData(EntityStateAnalyzer.DiagnosticId)]
     [InlineData(AggregateReferenceAnalyzer.DiagnosticId)]
-    [InlineData(DomainEventRecordAnalyzer.DiagnosticId)]
     [InlineData(SystemClockAnalyzer.DiagnosticId)]
     [InlineData(AsyncUsageAnalyzer.DiagnosticId)]
     [InlineData(SliceEndpointAnalyzer.DiagnosticId)]
-    [InlineData(DomainEventNameAnalyzer.DiagnosticId)]
     [InlineData(ClassificationAnalyzer.ConfigurationId)]
-    [InlineData(ClassificationAnalyzer.AmbiguityId)]
     [InlineData(ClassificationAnalyzer.UnclassifiedEntityId)]
     public async Task Points_to_a_rule_sheet_that_quotes_the_diagnostic(string ruleId)
     {
@@ -347,17 +319,12 @@ public sealed class BookingsReferenceTests
             QueryHandlerTrackingAnalyzer.DiagnosticId => await AnalyzeAllAsync(GetBookingThatTracksTheBooking(), Configuration),
             EntityStateAnalyzer.DiagnosticId => await AnalyzeAllAsync(BookingWithAStatusSetter(), Configuration),
             AggregateReferenceAnalyzer.DiagnosticId => await AnalyzeAllAsync(BookingWhoseLinesHoldTheirRoom(), Configuration),
-            DomainEventRecordAnalyzer.DiagnosticId => await AnalyzeAllAsync(BookingConfirmedAsAClass(), Configuration),
-            DomainEventNameAnalyzer.DiagnosticId => await AnalyzeAllAsync(BookingConfirmedNamedConfirmBooking(), Configuration, AllMode),
             SystemClockAnalyzer.DiagnosticId => await AnalyzeAllAsync(ConfirmBookingThatReadsTheClock(), Configuration),
             AsyncUsageAnalyzer.DiagnosticId => await AnalyzeAllAsync(ConfirmBookingThatBlocks(), Configuration),
             SliceEndpointAnalyzer.DiagnosticId => await AnalyzeAllAsync(GetBookingWithResults(), Configuration),
             ClassificationAnalyzer.ConfigurationId => await AnalyzeAllAsync(
                 CompileDomain(),
                 Configuration.Replace("\"MyApp.Domain.IEntity, MyApp.Domain\"", "\"MyApp.Domain.Entity, MyApp.Domain\"")),
-            ClassificationAnalyzer.AmbiguityId => await AnalyzeAllAsync(
-                CompileDomain(("Bookings/BookingSnapshot.cs", "namespace MyApp.Domain.Bookings; public sealed class BookingSnapshot : IAggregateRoot, IDomainEvent { public IReadOnlyList<IDomainEvent> DequeueDomainEvents() => []; }")),
-                Configuration),
             _ => await AnalyzeAllAsync(MapRoomWithoutContract(), Configuration)
         };
         var diagnostic = diagnostics.ShouldHaveSingleItem();
@@ -587,42 +554,6 @@ public sealed class BookingsReferenceTests
             (path, booking.Replace(status, status + "\n    private readonly List<BookingLine> _lines = [];")),
             ("Bookings/BookingLine.cs", "namespace MyApp.Domain.Bookings; public sealed class BookingLine : IEntity { public Room Room { get; private set; } = null!; }"),
             ("Bookings/Room.cs", "namespace MyApp.Domain.Bookings; public sealed class Room : IAggregateRoot { public Guid Id { get; } public IReadOnlyList<IDomainEvent> DequeueDomainEvents() => []; }"));
-    }
-
-    // BookingConfirmed becomes a sealed class with the same constructor and properties.
-    private static CSharpCompilation BookingConfirmedAsAClass()
-    {
-        var path = "Bookings/Events/BookingConfirmed.cs";
-        var record = "public sealed record BookingConfirmed(BookingId BookingId, Guid RoomId, BookingPeriod Period) : IDomainEvent;";
-        var bookingConfirmed = File.ReadAllText(Path.Combine(ReferenceDirectory, "MyApp.Domain", path)).ReplaceLineEndings("\n");
-        bookingConfirmed.ShouldContain(record);
-
-        return CompileDomain((path, bookingConfirmed.Replace(
-            record,
-            """
-            public sealed class BookingConfirmed(BookingId bookingId, Guid roomId, BookingPeriod period) : IDomainEvent
-            {
-                public BookingId BookingId { get; } = bookingId;
-
-                public Guid RoomId { get; } = roomId;
-
-                public BookingPeriod Period { get; } = period;
-            }
-            """)));
-    }
-
-    // BookingConfirmed is renamed after the command that raises it.
-    private static CSharpCompilation BookingConfirmedNamedConfirmBooking()
-    {
-        string[] paths = ["Bookings/Events/BookingConfirmed.cs", "Bookings/Booking.cs"];
-        return CompileDomain(paths
-            .Select(path => File.ReadAllText(Path.Combine(ReferenceDirectory, "MyApp.Domain", path)).ReplaceLineEndings("\n"))
-            .Select((source, index) =>
-            {
-                source.ShouldContain("BookingConfirmed(");
-                return (paths[index], source.Replace("BookingConfirmed(", "ConfirmBooking("));
-            })
-            .ToArray());
     }
 
     // ConfirmBooking, whose handler compares the start of the booking with the system clock.
