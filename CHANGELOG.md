@@ -13,7 +13,7 @@ HardSlice gets out of the way of the agent: no hook runs after its edits nor at 
 
 - Four rules, after a count of what each one caught in 30 runs of the benchmark without guidance and in the sessions of agents on three real projects ([why each rule is here](docs/rules.md#why-each-rule-is-here)). HS009 (a domain event is a record), HS019 (the name of a domain event) and HS901 (a type has one role) had caught nothing. HS014 (each handler has a test) reported the same missing tests as HS018, which now asks for a test method in the folder of each slice, where a file was enough. Nineteen rules remain. `dotnet new hardslice-event` no longer warns about a name that is not a past fact: the skill `add-domain-event` says it.
 
-  `dotnet hardslice upgrade` deletes their sheets. A suppression of one of them in your code has no effect any longer: remove it.
+  `dotnet hardslice upgrade` lists their sheets in `docs/rules/` among the files that the template no longer generates: delete them. A suppression of one of them in your code has no effect any longer: remove it.
 
 ### Added
 
