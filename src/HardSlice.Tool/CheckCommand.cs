@@ -83,13 +83,13 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
             ?? ContainerRuntime(solution)
             ?? (scope is null
                 ? Step(solution, "Running integration tests", "test", "--project", solution.TestProject("IntegrationTests"), "--no-build")
-                : Step(solution, $"Running the integration tests of {Modules(scope.Tested)} and those outside every module",
+                : Step(solution, $"Running the integration tests {(scope.Tested.Count == 0 ? "" : $"of {Modules(scope.Tested)} and those ")}outside every module",
                     "test", "--project", solution.TestProject("IntegrationTests"), "--no-build",
                     "--filter-query", scope.IntegrationTestsQuery(solution.Name), "--ignore-exit-code", NoTestRan))
             ?? Markers(solution)
             ?? Passed(scope is null
                 ? "==> Check passed"
-                : $"==> Targeted check passed for {Modules(scope.Tested)}: the integration tests of the other modules did not run.");
+                : $"==> Targeted check passed for {Modules(scope.Tested)}: the integration tests of the {(scope.Tested.Count == 0 ? "" : "other ")}modules did not run.");
     }
 
     // PB-159: every other test project of the .slnx, a project whose name ends with Tests, such as packages/Chassis.Tests, in the
@@ -114,9 +114,9 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
     // The exit code of Microsoft.Testing.Platform when no test ran, as a filter that matches none: a module without integration test.
     private const string NoTestRan = "8";
 
-    // 'module Bookings' or 'modules Bookings, Rooms'.
+    // 'module Bookings', 'modules Bookings, Rooms', or 'no module' when only tests that always run changed.
     public static string Modules(IReadOnlyList<string> modules) =>
-        $"{(modules.Count == 1 ? "module" : "modules")} {string.Join(", ", modules)}";
+        modules.Count == 0 ? "no module" : $"{(modules.Count == 1 ? "module" : "modules")} {string.Join(", ", modules)}";
 
     // dotnet build --no-restore, after a restore only when a project has never been restored or a file its restore reads
     // changed since its last restore (RestoreState).

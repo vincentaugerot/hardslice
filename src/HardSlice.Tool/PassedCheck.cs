@@ -10,19 +10,23 @@ namespace HardSlice.Tool;
 // ignores. Its record, one file per solution, holds the fingerprint on which the full check last
 // passed, then each line that the fingerprint hashed, and is removed as soon as the full check fails. Conservative: without git, with
 // an unreadable file or any doubt, there is no fingerprint, and the check runs.
-// PB-150: those lines tell which files changed since the full check last passed, from which check --changed picks the integration tests
-// of a targeted check (ModuleScope). A targeted check never writes the record: only a full check that passed does.
+// PB-150: those lines tell which files changed since then, from which check --changed picks the integration tests of a targeted check
+// (ModuleScope).
 // PB-172: the full check writes it whoever runs it, an agent, a human or the pre-commit hook. A targeted check that passed has a record
-// of its own, for its own fingerprint and the full check that it completes: it lets the next check --changed without a change skip
-// it, never the check of a commit.
+// of its own, with its own lines: it lets the next check --changed without a change skip it, never the check of a commit.
+// PB-182: three states may tell what changed, the one of the last targeted check, the one of the last full check and the commit of the
+// main branch that the CI checked (CheckedBranch). check --changed compares with the one that leaves the fewest modules to test. Once
+// a full check fails, none does until a full check passes: the failure may lie in a module that a targeted check would leave out.
 internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, string currentDirectory)
 {
     public const string NothingChanged = "HardSlice: nothing that the check reads changed since it last passed.";
 
     public const string NothingChangedSinceTargeted = "HardSlice: nothing that the check reads changed since the targeted check last passed.";
 
-    // Version 2 since PB-150, whose record holds the lines of the fingerprint after it.
-    private const string Header = "hardslice-passed-check 2";
+    // Version 3 since PB-182, whose record holds the text of Program.cs between the fingerprint and its lines.
+    private const string Header = "hardslice-passed-check 3";
+
+    private const string ProgramPrefix = "program ";
 
     private const string FilePrefix = "file ";
 
@@ -59,29 +63,57 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         }
     }
 
-    // What check --changed runs on the state of the solution: nothing when a check already passed on it, the targeted
-    // check when only module folders changed since the full check last passed, and the full check otherwise.
+    // What check --changed runs on the state of the solution: nothing when a check already passed on it, the targeted check when
+    // what changed since a state that passed is known to reach some modules only, and the full check otherwise.
     public CheckPlan Plan()
     {
         var now = Read();
+        if (now is null || _solution is not { } solution)
+            return CheckPlan.Full(now, "git does not tell what changed");
         if (PassedOn(now))
-            return new CheckPlan(now, Scope: null, NothingChanged);
+            return CheckPlan.Nothing(now, NothingChanged);
+        if (TargetedPassedOn(now))
+            return CheckPlan.Nothing(now, $"{NothingChangedSinceTargeted} {WhereTheFullCheckRuns()}");
+        if (File.Exists(StateFile("failed")))
+            return CheckPlan.Full(now, "the last full check failed");
 
-        return TargetedPassedOn(now)
-            ? new CheckPlan(now, Scope: null, $"{NothingChangedSinceTargeted} {WhereTheFullCheckRuns()}")
-            : new CheckPlan(now, Scope(now), AlreadyPassed: null);
+        CheckPlan? best = null;
+        string? reason = null;
+        foreach (var (since, changed, program) in References(solution, now))
+        {
+            // Nothing that the check reads changed since the commit that the CI checked, as in a worktree just created.
+            if (changed.Count == 0 && !now.HasMarkers)
+                return CheckPlan.Nothing(now, $"HardSlice: nothing that the check reads changed since {since}, which CI checks.");
+
+            var scope = ModuleScope.Of(solution, changed, now.Files, path => ReadSource(solution.Root, path), program, out var outside);
+            if (scope is null)
+                reason ??= outside is null ? null : $"{outside} may change every module";
+            else if (best?.Scope is not { } chosen || scope.Tested.Count < chosen.Tested.Count)
+                best = new CheckPlan(now, scope, since, AlreadyPassed: null, WhyFull: null);
+        }
+
+        return best ?? CheckPlan.Full(now, reason ?? "no check is known to have passed");
+    }
+
+    // The states that passed a check, from the nearest one, each with what it is called, the files that changed since and the text that
+    // Program.cs had.
+    private IEnumerable<(string Since, IReadOnlyList<string> Changed, string? Program)> References(Solution solution, Snapshot now)
+    {
+        foreach (var file in new[] { TargetedRecordFile, RecordFile })
+        {
+            if (ChangedSince(file, now) is { Count: > 0 } changed)
+                yield return ("the last check that passed", changed, RecordedProgram(file));
+        }
+
+        if (CheckedBranch.Find(git, solution.Root) is { } branch
+            && branch.Changed(BuildFilesAbove.Contains) is { } inBranch
+            && ScannedFolders(solution) is var (folders, whole))
+            yield return (branch.Description, [.. inBranch.Where(path => IsRead(path, folders, whole))], branch.Read(ModuleScope.Program(solution)));
     }
 
     // After a targeted check that passed: the full check runs before the commit only once a human turned the pre-commit hook on.
     public string WhereTheFullCheckRuns() =>
         _solution is { } solution && PreCommitHook.IsActive(git, solution.Root) ? "The full check runs before the commit." : "The full check runs in CI.";
-
-    // The modules of a targeted check, or null for the full check: outside git, without a full check that passed, or when a file
-    // changed since lies outside every module folder.
-    private ModuleScope? Scope(Snapshot? now) =>
-        _solution is { } solution && now is not null && ChangedSincePassed(now) is { } changed
-            ? ModuleScope.Of(solution, changed, now.Files, path => ReadSource(solution.Root, path))
-            : null;
 
     private static string? ReadSource(string root, string path)
     {
@@ -98,14 +130,12 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
     // Whether the full check last passed on this state. Never when the state is unknown.
     public bool PassedOn(Snapshot? now) => now is not null && Recorded(RecordFile) is [var recorded, ..] && recorded == now.Fingerprint;
 
-    // Whether a targeted check last passed on this state, since the full check that it completes: once a full check fails, or passes
-    // on another state, what it left out is no longer known to pass.
-    public bool TargetedPassedOn(Snapshot? now) =>
-        now is not null && Recorded(TargetedRecordFile) is [var targeted, var full] && targeted == now.Fingerprint
-        && Recorded(RecordFile) is [var recorded, ..] && recorded == full;
+    // Whether a targeted check last passed on this state. A full check that ends, whatever its verdict, forgets it.
+    public bool TargetedPassedOn(Snapshot? now) => now is not null && Recorded(TargetedRecordFile) is [var targeted, ..] && targeted == now.Fingerprint;
 
     // Keeps the result of a check that ran from the state read before it: the full check, or a targeted one, which never changes the
-    // record of the full check.
+    // record of the full check. A targeted check that fails changes nothing: the modules that it tested changed since the states that
+    // the next one compares with.
     public void Keep(Snapshot? before, bool targeted, bool passed)
     {
         // A fingerprint read after the check, so that a file that the build writes in the scope does not run the next check again, but
@@ -116,27 +146,41 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
 
         if (targeted)
         {
-            if (seen is not null && Recorded(RecordFile) is [var full, ..])
-                Write(TargetedRecordFile, [seen.Fingerprint, full]);
-            else
-                Delete(TargetedRecordFile);
+            if (seen is not null)
+                WriteRecord(TargetedRecordFile, seen);
             return;
         }
 
         Delete(TargetedRecordFile);
         if (seen is not null)
-            Write(RecordFile, [seen.Fingerprint, .. seen.Lines]);
+            WriteRecord(RecordFile, seen);
         else
             Delete(RecordFile);
+
+        // Outside git, every check is full: there is nothing to keep.
+        if (!passed && before is not null)
+            Write(StateFile("failed"), []);
+        else if (seen is not null)
+            Delete(StateFile("failed"));
     }
 
-    // The files, relative to the root of the solution, that were added, changed or deleted since the full check last passed, from
-    // the lines of both fingerprints. Null when no full check passed, or when what changed is not a file of the solution, such as
+    private void WriteRecord(string? file, Snapshot state) =>
+        Write(file, [state.Fingerprint, ProgramPrefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(Program() ?? "")), .. state.Lines]);
+
+    private string? Program() => _solution is { } solution ? ReadSource(solution.Root, ModuleScope.Program(solution)) : null;
+
+    private static string? RecordedProgram(string? file) =>
+        Recorded(file) is [_, var program, ..] && program.StartsWith(ProgramPrefix, StringComparison.Ordinal)
+            ? Encoding.UTF8.GetString(Convert.FromBase64String(program[ProgramPrefix.Length..]))
+            : null;
+
+    // The files, relative to the root of the solution, that were added, changed or deleted since the check of a record passed, from
+    // the lines of both fingerprints. Null when there is none, or when what changed is not a file of the solution, such as
     // the version of the tool or a build file above it: then only a full check can tell. The TODO(hardslice): markers are left
     // out, since every mode of the check looks for them in the whole solution.
-    public IReadOnlyList<string>? ChangedSincePassed(Snapshot now)
+    private static IReadOnlyList<string>? ChangedSince(string? file, Snapshot now)
     {
-        if (Recorded(RecordFile) is not [_, .. var lines] || lines.Length == 0)
+        if (Recorded(file) is not [_, _, .. var lines] || lines.Length == 0)
             return null;
 
         var before = lines.Where(line => !line.StartsWith(MarkerPrefix, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
@@ -206,7 +250,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
     // The fingerprint on which the full check last passed, then its lines.
     private string? RecordFile => StateFile("passed");
 
-    // The fingerprint on which a targeted check last passed, then that of the full check from which it picked its tests.
+    // The same for the last targeted check that passed.
     private string? TargetedRecordFile => StateFile("targeted");
 
     private string? StateFile(string name) =>
@@ -250,7 +294,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
 
         var paths = listed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Distinct(StringComparer.Ordinal)
-            .Where(path => whole || !path.Contains('/') || folders.Contains(path[..path.IndexOf('/')]))
+            .Where(path => IsRead(path, folders, whole))
             .Order(StringComparer.Ordinal);
         foreach (var path in paths)
         {
@@ -269,6 +313,21 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
             Add($"{MarkerPrefix}{marker.Path}:{marker.Line}: {marker.Text}");
 
         return new Snapshot(Convert.ToHexString(hash.GetHashAndReset()), lines);
+    }
+
+    // Whether the check reads a file, relative to the root of the solution. A file at its root may be one of the build, of the analyzers
+    // or of a test, but for those that nothing of them reads: the documents, such as the map of the slices of AGENTS.md, the files of
+    // git and those of the containers (PB-182).
+    private static bool IsRead(string path, HashSet<string> folders, bool whole)
+    {
+        if (whole)
+            return true;
+        return path.Contains('/')
+            ? folders.Contains(path[..path.IndexOf('/')])
+            : !(path.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+                || path is ".gitignore" or ".gitattributes" or ".dockerignore" or "Dockerfile" or "LICENSE"
+                || (path.EndsWith(".yml", StringComparison.Ordinal) || path.EndsWith(".yaml", StringComparison.Ordinal))
+                    && (path.StartsWith("compose", StringComparison.Ordinal) || path.StartsWith("docker-compose", StringComparison.Ordinal)));
     }
 
     // The top-level folders that the check reads whole: those of HardSlice and every one that holds a project of the .slnx. Whole
@@ -304,14 +363,21 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
     }
 }
 
-// What check --changed runs, from the state read before: nothing when AlreadyPassed says why, the targeted check of
-// Scope, or the full check without one.
-internal sealed record CheckPlan(Snapshot? Snapshot, ModuleScope? Scope, string? AlreadyPassed);
+// What check --changed runs, from the state read before: nothing when AlreadyPassed says why, the targeted check of Scope, picked
+// from what changed since Since, or the full check, for the reason WhyFull.
+internal sealed record CheckPlan(Snapshot? Snapshot, ModuleScope? Scope, string? Since, string? AlreadyPassed, string? WhyFull)
+{
+    public static CheckPlan Nothing(Snapshot snapshot, string alreadyPassed) => new(snapshot, Scope: null, Since: null, alreadyPassed, WhyFull: null);
+
+    public static CheckPlan Full(Snapshot? snapshot, string? why) => new(snapshot, Scope: null, Since: null, AlreadyPassed: null, why);
+}
 
 // The fingerprint of what the full check reads, and the lines it hashed: its version, each build file above the solution, each file
 // of its scope by its path and its content, each marker.
 internal sealed record Snapshot(string Fingerprint, IReadOnlyList<string> Lines)
 {
+    public bool HasMarkers => Lines.Any(line => line.StartsWith("marker ", StringComparison.Ordinal));
+
     // The files of the scope that exist now, relative to the root of the solution.
     public IEnumerable<string> Files =>
         Lines.Where(line => line.StartsWith("file ", StringComparison.Ordinal)).Select(line => line[5..line.LastIndexOf(' ')]);

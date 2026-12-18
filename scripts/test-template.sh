@@ -2372,7 +2372,7 @@ CODE
     write_targeted_probe "$app_name.IntegrationTests.Features.Rooms"
     printf '// Written for %s.\n' "$script" >> "$app/$probe_test"
     run_changed "$script"
-    if [[ "$changed_status" != 0 ]] || ! grep -Fxq "==> check --changed: targeted check for module $module" <<< "$changed_output" ||
+    if [[ "$changed_status" != 0 ]] || ! grep -Fxq "==> check --changed: targeted check for module $module, from what changed since the last check that passed" <<< "$changed_output" ||
       ! grep -Fxq "==> Running the integration tests of module $module and those outside every module" <<< "$changed_output" ||
       ! grep -Fxq "==> The full check runs before the commit." <<< "$changed_output"; then
       printf '%s\n' "$changed_output" >&2

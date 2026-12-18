@@ -5,9 +5,10 @@
 # which builds the solution (restoring if needed), runs unit and architecture tests, every other test project of the .slnx, then integration tests,
 # which need a Docker-compatible container runtime, and fails while a TODO(hardslice): marker is left in src/ or tests/.
 # Exit codes, as those of 'dotnet hardslice check': 0 the check passed, 1 a step failed, its output left as is, 2 a wrong argument.
-#   --changed the check of an agent, once, when its task is done and before it commits: when, in a git work tree, only
-#            module folders changed since the full check last passed, every step but the integration tests of the modules that neither
-#            changed nor read one that did. The full check after any other change, and nothing when a check already passed on the same files.
+#   --changed the check of an agent, once, when its task is done and before it commits: in a git work tree, when what
+#            changed since the last check that passed, or since the main branch of origin, reaches some modules only, every step but the
+#            integration tests of the other modules. The full check after any other change, and nothing when a check already passed on
+#            the same files.
 #   --build  the quick verification during the work: the incremental build alone, errors only, then the TODO(hardslice): markers.
 #            Its success does not mean the work is done: --changed decides.
 #   --commit the full check, for .githooks/pre-commit: it runs nothing when nothing that it reads changed since it last passed.

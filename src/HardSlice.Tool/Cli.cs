@@ -13,11 +13,12 @@ internal static class Cli
                           and fails while a TODO(hardslice): marker is left in src/ or tests/.
                           Stops at the first step that fails, its output left as is. Leaves no step out, ever.
                           Warns, without failing, when the item templates of dotnet new are not at its version.
-          check --changed The check of an agent, once, before the commit: when, in a git work tree, only module folders changed
-                          since the full check last passed, the build, the unit and architecture tests, and the integration
-                          tests of those modules, of the modules that read them and of no module. Runs the full check after
-                          any other change, and nothing when a check already passed on the same files. The full check runs
-                          in CI, and before the commit once .githooks/pre-commit is turned on.
+          check --changed The check of an agent, once, before the commit: in a git work tree, when what changed since the last
+                          check that passed, or since the main branch of origin, reaches some modules only, the build, the
+                          unit and architecture tests, and the integration tests of those modules, of the modules that read
+                          them and of no module. Runs the full check after any other change, and nothing when a check
+                          already passed on the same files. The full check runs in CI, and before the commit once
+                          .githooks/pre-commit is turned on.
           check --build   The incremental build alone, errors only, then the TODO(hardslice): markers: the quick
                           verification during the work. Its success does not mean the work is done.
           check --commit  The full check of the pre-commit hook: it runs nothing when, in a git work tree, nothing that
@@ -174,7 +175,7 @@ internal static class Cli
         Func<string, string?> environment, string stateDirectory)
     {
         var passedCheck = new PassedCheck(new ProcessRunner(environment), stateDirectory, currentDirectory);
-        var (snapshot, scope, alreadyPassed) = mode == "--changed" ? passedCheck.Plan() : new CheckPlan(passedCheck.Read(), Scope: null, AlreadyPassed: null);
+        var (snapshot, scope, since, alreadyPassed, whyFull) = mode == "--changed" ? passedCheck.Plan() : CheckPlan.Full(passedCheck.Read(), why: null);
         if (mode == "--commit" && passedCheck.PassedOn(snapshot))
             alreadyPassed = PassedCheck.NothingChanged;
         if (alreadyPassed is not null)
@@ -184,7 +185,7 @@ internal static class Cli
         }
 
         if (mode == "--changed")
-            output.WriteLine(scope is null ? ChangedRunsFullCheck : $"==> check --changed: targeted check for {CheckCommand.Modules(scope.Tested)}");
+            output.WriteLine(scope is null ? $"{ChangedRunsFullCheck}: {whyFull}" : $"==> check --changed: targeted check for {CheckCommand.Modules(scope.Tested)}, from what changed since {since}");
         var exitCode = new CheckCommand(runner, output, error).Run(currentDirectory, scope is null ? CheckMode.Full : CheckMode.Targeted, scope);
         passedCheck.Keep(snapshot, targeted: scope is not null, passed: exitCode == 0);
         if (exitCode == 0 && scope is not null)
@@ -192,8 +193,7 @@ internal static class Cli
         return exitCode;
     }
 
-    public const string ChangedRunsFullCheck =
-        "==> check --changed: full check, since a file outside the module folders changed or no full check is known to have passed";
+    public const string ChangedRunsFullCheck = "==> check --changed: full check";
 
     private static int Upgrade(string currentDirectory, ICommandRunner runner, TextWriter output, TextWriter error, bool? sample) =>
         new UpgradeCommand(runner, new DotnetNewGenerator(runner), output, error).Run(currentDirectory, sample);

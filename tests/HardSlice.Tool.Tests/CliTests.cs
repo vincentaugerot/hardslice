@@ -209,11 +209,12 @@ public sealed class CliTests
                               and fails while a TODO(hardslice): marker is left in src/ or tests/.
                               Stops at the first step that fails, its output left as is. Leaves no step out, ever.
                               Warns, without failing, when the item templates of dotnet new are not at its version.
-              check --changed The check of an agent, once, before the commit: when, in a git work tree, only module folders changed
-                              since the full check last passed, the build, the unit and architecture tests, and the integration
-                              tests of those modules, of the modules that read them and of no module. Runs the full check after
-                              any other change, and nothing when a check already passed on the same files. The full check runs
-                              in CI, and before the commit once .githooks/pre-commit is turned on.
+              check --changed The check of an agent, once, before the commit: in a git work tree, when what changed since the last
+                              check that passed, or since the main branch of origin, reaches some modules only, the build, the
+                              unit and architecture tests, and the integration tests of those modules, of the modules that read
+                              them and of no module. Runs the full check after any other change, and nothing when a check
+                              already passed on the same files. The full check runs in CI, and before the commit once
+                              .githooks/pre-commit is turned on.
               check --build   The incremental build alone, errors only, then the TODO(hardslice): markers: the quick
                               verification during the work. Its success does not mean the work is done.
               check --commit  The full check of the pre-commit hook: it runs nothing when, in a git work tree, nothing that

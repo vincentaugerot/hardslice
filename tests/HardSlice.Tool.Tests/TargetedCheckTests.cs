@@ -2,10 +2,10 @@ using static HardSlice.Tool.Tests.CheckHarness;
 
 namespace HardSlice.Tool.Tests;
 
-// PB-150, PB-173: check --changed, the check of an agent, when only files of modules changed since the full check last passed, is a targeted
+// PB-150, PB-173, PB-182: check --changed, the check of an agent, when what changed reaches some modules only, is a targeted
 // check: the build, the unit and architecture tests in full, and the integration tests of those modules, of the modules that read
-// them and of no module. Anything else runs the full check, which alone is remembered. Each test puts the temporary solution in a
-// real git repository, with four modules: Rooms reads the contract of Bookings, Reports reads Rooms, Invoices reads none of them.
+// them and of no module. Anything else runs the full check, which alone spares the check of a commit. It compares with the last check
+// that passed or, without one, with the main branch of origin. Each test puts the temporary solution in a real git repository, with four modules: Rooms reads the contract of Bookings, Reports reads Rooms, Invoices reads none of them.
 // A reader of a reader is left to the full check: Reports does not run when Bookings changes.
 public sealed class TargetedCheckTests : IDisposable
 {
@@ -46,7 +46,6 @@ public sealed class TargetedCheckTests : IDisposable
     [Theory]
     [InlineData("src/Demo/Features/Bookings/ConfirmBooking/ConfirmBooking.cs", "Bookings", "Bookings, Rooms")]
     [InlineData("src/Demo.Domain/Bookings/Booking.cs", "Bookings", "Bookings, Rooms")]
-    [InlineData("tests/Demo.Tests/Domain/Bookings/BookingTests.cs", "Bookings", "Bookings, Rooms")]
     [InlineData("src/Demo/Features/Rooms/RoomsModule.cs", "Rooms", "Reports, Rooms")]
     [InlineData("tests/Demo.IntegrationTests/Features/Invoices/InvoiceTests.cs", "Invoices", "Invoices")]
     [InlineData("src/Demo/Features/Invoices/CreateInvoice/CreateInvoice.cs", "Invoices", "Invoices")]
@@ -73,7 +72,6 @@ public sealed class TargetedCheckTests : IDisposable
     [Theory]
     [InlineData("src/Demo/Shared/Http/Problems.cs")]
     [InlineData("src/Demo/Program.cs")]
-    [InlineData("src/Demo/Shared/Persistence/Migrations/20261211_AddRooms.cs")]
     [InlineData("src/Demo/Demo.csproj")]
     [InlineData("Directory.Packages.props")]
     [InlineData("hardslice.json")]
@@ -256,6 +254,7 @@ public sealed class TargetedCheckTests : IDisposable
         Changed(new FakeRunner()).ExitCode.ShouldBe(0);
         var record = Directory.EnumerateFiles(_check.State, "passed-*.txt").ShouldHaveSingleItem();
         File.WriteAllText(record, File.ReadAllLines(record)[0]);
+        _check.Solution.Write("src/Demo.Domain/IEntity.cs", "// changed by the agent\n");
         _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
 
         var runner = new FakeRunner();
@@ -281,12 +280,12 @@ public sealed class TargetedCheckTests : IDisposable
         exitCode.ShouldBe(0, error);
         if (modules is null)
         {
-            output.ShouldStartWith(Cli.ChangedRunsFullCheck + Environment.NewLine);
+            output.ShouldStartWith($"{Cli.ChangedRunsFullCheck}: {file} may change every module{Environment.NewLine}");
             output.ShouldEndWith(FullCheckPassed);
         }
         else
         {
-            output.ShouldStartWith($"==> check --changed: targeted check for {modules}{Environment.NewLine}");
+            output.ShouldStartWith($"==> check --changed: targeted check for {modules}, from what changed since the last check that passed{Environment.NewLine}");
             ShouldBeTargeted(output, modules);
         }
 
@@ -390,6 +389,269 @@ public sealed class TargetedCheckTests : IDisposable
             "/*/(Acme.Rooms.IntegrationTests.Features.Bookings)|(Acme.Rooms.IntegrationTests.Features.Bookings.*)"
             + "|(Acme.Rooms.IntegrationTests.Features.Rooms)|(Acme.Rooms.IntegrationTests.Features.Rooms.*)"
             + "|(!Acme.Rooms.IntegrationTests.Features.*)/*/*");
+    }
+
+    // PB-182: each targeted check that passed is the reference of the next one, which tests only what changed after it.
+    [Fact]
+    public void A_targeted_check_that_passed_is_the_reference_of_the_next_one()
+    {
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Bookings/BookingsModule.cs", "// the first task\n");
+        ShouldBeTargeted(Changed(new FakeRunner()).Output, "modules Bookings, Rooms");
+
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// the second task\n");
+
+        ShouldBeTargeted(Changed(new FakeRunner()).Output, "module Invoices");
+    }
+
+    // The module whose test failed is tested again, with what changed to fix it.
+    [Fact]
+    public void A_targeted_check_that_failed_is_no_reference()
+    {
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Bookings/BookingsModule.cs", "// the first task\n");
+        Changed(new FakeRunner().Failing(IntegrationTests, 2)).ExitCode.ShouldBe(1);
+
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// the fix\n");
+
+        ShouldBeTargeted(Changed(new FakeRunner()).Output, "modules Bookings, Invoices, Rooms");
+    }
+
+    // A slice is rarely its module folder alone: AGENTS.md asks for a line of its map, its aggregate for a migration, a new module for
+    // the three lines of Program.cs. On the history of three applications, 27 % of the commits of a module touched nothing else.
+    [Fact]
+    public void A_new_module_with_its_registration_its_migration_and_its_line_of_the_map_runs_its_tests_alone()
+    {
+        _check.Solution.Write("src/Demo/Program.cs", Registered("Bookings"));
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        WriteFleet();
+
+        var runner = new FakeRunner();
+        var (exitCode, output, error) = Changed(runner);
+
+        exitCode.ShouldBe(0, error);
+        runner.Commands.ShouldContain($"{IntegrationTests} --filter-query {Query(["Fleet"])} --ignore-exit-code 8");
+        ShouldBeTargeted(output, "module Fleet");
+    }
+
+    [Theory]
+    [InlineData("var app = builder.Build();", "var app = builder.Build();\napp.UseRateLimiter();")]
+    [InlineData("builder.Services.AddBookingsModule();\n", "")]
+    [InlineData("builder.Services.AddFleetModule();", "builder.Services.AddFleetModule(); builder.Services.AddOutbox();")]
+    [InlineData("var builder = 1;\n", "")]
+    public void Another_change_of_Program_runs_the_full_check(string line, string changed)
+    {
+        _check.Solution.Write("src/Demo/Program.cs", Registered("Bookings"));
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        WriteFleet();
+        _check.Solution.Write("src/Demo/Program.cs", Registered("Bookings", "Fleet").Replace(line, changed, StringComparison.Ordinal));
+
+        ShouldBeFull(Changed(new FakeRunner()).Output, "src/Demo/Program.cs may change every module");
+    }
+
+    // The order of the middleware is part of what Program.cs does.
+    [Fact]
+    public void Lines_of_Program_that_move_run_the_full_check()
+    {
+        _check.Solution.Write("src/Demo/Program.cs", "app.UseExceptionHandler();\napp.UseRateLimiter();\n");
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        WriteFleet();
+        _check.Solution.Write("src/Demo/Program.cs", "app.UseRateLimiter();\napp.UseExceptionHandler();\napp.MapFleetModule();\n");
+
+        ShouldBeFull(Changed(new FakeRunner()).Output, "src/Demo/Program.cs may change every module");
+    }
+
+    // Without a module that changed, nothing says which one the migration or the lines of Program.cs belong to.
+    [Theory]
+    [InlineData("src/Demo/Shared/Persistence/Migrations/20261211_AddRooms.cs", "// rewritten\n")]
+    [InlineData("src/Demo/Program.cs", "app.MapInvoicesModule();\n")]
+    public void A_migration_or_a_registration_without_its_module_runs_the_full_check(string file, string text)
+    {
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write(file, text);
+
+        ShouldBeFull(Changed(new FakeRunner()).Output, $"{file} may change every module");
+    }
+
+    // The unit tests, the architecture tests and the integration tests outside Features run in every targeted check.
+    [Theory]
+    [InlineData("tests/Demo.Tests/Domain/Bookings/BookingTests.cs")]
+    [InlineData("tests/Demo.Tests/Shared/ClockTests.cs")]
+    [InlineData("tests/Demo.IntegrationTests/Shared/Http/ProblemsTests.cs")]
+    public void A_change_of_tests_that_always_run_tests_no_module(string file)
+    {
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write(file, "// changed by the agent\n");
+
+        var runner = new FakeRunner();
+        var (exitCode, output, error) = Changed(runner);
+
+        exitCode.ShouldBe(0, error);
+        runner.Commands.ShouldContain("dotnet test --project tests/Demo.Tests/Demo.Tests.csproj --no-build");
+        runner.Commands.ShouldContain($"{IntegrationTests} --filter-query /*/(!Demo.IntegrationTests.Features.*)/*/* --ignore-exit-code 8");
+        output.ShouldContain("==> Running the integration tests outside every module" + Environment.NewLine);
+        output.ShouldContain("==> Targeted check passed for no module: the integration tests of the modules did not run." + Environment.NewLine);
+    }
+
+    // A clone or a worktree where no check ever passed compares with the main branch of origin, which the CI checks, committed work included.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_new_worktree_compares_with_the_main_branch_of_origin(bool committed)
+    {
+        using var worktree = Worktree();
+        worktree.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        worktree.Solution.Write("src/Demo/Features/Invoices/CreateInvoice/CreateInvoice.cs", "// added by the agent\n");
+        if (committed)
+        {
+            GitIn(worktree.Root, "add", "--all");
+            GitIn(worktree.Root, "commit", "--quiet", "--message", "Create the invoices");
+        }
+
+        var runner = new FakeRunner();
+        var (exitCode, output, error) = worktree.Check(runner, "--changed");
+
+        exitCode.ShouldBe(0, error);
+        output.ShouldMatch(@"^==> check --changed: targeted check for module Invoices, from what changed since origin/main \([0-9a-f]{7}\)\r?\n");
+        runner.Commands.ShouldNotContain(IntegrationTests);
+        ShouldBeTargeted(output, "module Invoices");
+    }
+
+    // What another branch merged on main meanwhile is no work of this one.
+    [Fact]
+    public void The_work_of_others_that_the_branch_merged_is_not_tested_again()
+    {
+        using var worktree = Worktree();
+        worktree.Check(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Shared/Http/Problems.cs", "// merged by someone else\n");
+        Git("commit", "--quiet", "--all", "--message", "Change the problems");
+        GitIn(worktree.Root, "fetch", "--quiet", "origin");
+        GitIn(worktree.Root, "merge", "--quiet", "--ff-only", "origin/main");
+        worktree.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+
+        ShouldBeTargeted(worktree.Check(new FakeRunner(), "--changed").Output, "module Invoices");
+    }
+
+    [Fact]
+    public void A_new_worktree_without_a_change_runs_nothing()
+    {
+        using var worktree = Worktree();
+
+        var runner = new FakeRunner();
+        var (exitCode, output, _) = worktree.Check(runner, "--changed");
+
+        exitCode.ShouldBe(0);
+        runner.Commands.ShouldBeEmpty();
+        output.ShouldMatch(@"^HardSlice: nothing that the check reads changed since origin/main \([0-9a-f]{7}\), which CI checks\.\r?\n$");
+
+        var commit = new FakeRunner();
+        worktree.Check(commit, "--commit").ExitCode.ShouldBe(0);
+        commit.Commands.ShouldContain(IntegrationTests);
+    }
+
+    [Theory]
+    [InlineData("src/Demo/Shared/Http/Problems.cs")]
+    [InlineData(".config/dotnet-tools.json")]
+    public void A_new_worktree_whose_change_may_reach_every_module_runs_the_full_check(string file)
+    {
+        using var worktree = Worktree();
+        File.AppendAllText(Path.Combine(worktree.Root, file), "\n");
+
+        var runner = new FakeRunner();
+        ShouldBeFull(worktree.Check(runner, "--changed").Output, $"{file} may change every module");
+        runner.Commands.ShouldContain(IntegrationTests);
+    }
+
+    // The failure of a full check may lie in a module that a targeted check would leave out: the next one is full, until one passes.
+    [Fact]
+    public void After_a_full_check_that_failed_the_next_one_is_full()
+    {
+        using var worktree = Worktree();
+        worktree.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        worktree.Check(new FakeRunner().Failing(IntegrationTests, 1)).ExitCode.ShouldBe(1);
+
+        worktree.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// fixed by the agent\n");
+        ShouldBeFull(worktree.Check(new FakeRunner(), "--changed").Output, "the last full check failed");
+
+        worktree.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// the next task\n");
+        ShouldBeTargeted(worktree.Check(new FakeRunner(), "--changed").Output, "module Invoices");
+    }
+
+    // A solution in a folder of its repository: its files are compared from that folder, and a build file above it reaches every project.
+    [Theory]
+    [InlineData("apps/demo/src/Demo/Features/Invoices/InvoicesModule.cs", true)]
+    [InlineData("web/app.ts", true)]
+    [InlineData("apps/Directory.Build.props", false)]
+    public void A_solution_in_a_folder_of_its_repository_compares_its_own_files(string file, bool targeted)
+    {
+        var repository = Directory.CreateTempSubdirectory("hardslice-nested-").FullName;
+        try
+        {
+            Write("apps/Directory.Build.props", "<Project />\n");
+            Write("web/app.ts", "export const app = 1;\n");
+            Write("apps/demo/src/Demo/Features/Invoices/InvoicesModule.cs", "// invoices\n");
+            GitIn(repository, "init", "--quiet", "--initial-branch", "main");
+            GitIn(repository, "add", "--all");
+            GitIn(repository, "commit", "--quiet", "--message", "First");
+            GitIn(repository, "update-ref", "refs/remotes/origin/main", "HEAD");
+            Write(file, "<!-- changed -->\n");
+
+            var branch = CheckedBranch.Find(new ProcessRunner(_ => null), Path.Combine(repository, "apps", "demo")).ShouldNotBeNull();
+
+            branch.Changed(name => name == "Directory.Build.props").ShouldBe(
+                !targeted ? null : file.StartsWith("apps/demo/", StringComparison.Ordinal) ? [file["apps/demo/".Length..]] : []);
+            branch.Read("src/Demo/Features/Invoices/InvoicesModule.cs").ShouldBe("// invoices\n");
+        }
+        finally
+        {
+            Directory.Delete(repository, recursive: true);
+        }
+
+        void Write(string path, string text)
+        {
+            var full = Path.Combine(repository, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, text);
+        }
+    }
+
+    // A clone of the solution of this test, its origin, in a temporary solution and with a state directory of its own: no check passed there.
+    private CheckHarness Worktree()
+    {
+        Git("branch", "--move", "--force", "main");
+        var worktree = new CheckHarness();
+        Directory.Delete(worktree.Root, recursive: true);
+        GitIn(_check.Root, "clone", "--quiet", _check.Root, worktree.Root);
+
+        // The result of the restore, which git ignores and which the fake build does not write.
+        foreach (var file in Directory.EnumerateFiles(_check.Root, "project.assets.json", SearchOption.AllDirectories))
+        {
+            var copy = Path.Combine(worktree.Root, Path.GetRelativePath(_check.Root, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(file, copy);
+        }
+
+        return worktree;
+    }
+
+    private void WriteFleet()
+    {
+        _check.Solution.Write("src/Demo/Features/Fleet/FleetModule.cs", "namespace Demo.Features.Fleet;\n");
+        _check.Solution.Write("src/Demo.Domain/Fleet/Vehicle.cs", "namespace Demo.Domain.Fleet;\n");
+        _check.Solution.Write("src/Demo/Shared/Persistence/Migrations/20261218_AddVehicles.cs", "namespace Demo.Shared.Persistence.Migrations;\n");
+        _check.Solution.Write("src/Demo/Program.cs", Registered("Bookings", "Fleet"));
+        _check.Solution.Write("AGENTS.md", "- `Fleet`: none yet.\n");
+    }
+
+    private static string Registered(params string[] modules) =>
+        string.Concat(modules.Select(module => $"using Demo.Features.{module};\n")) + "\nvar builder = 1;\n"
+        + string.Concat(modules.Select(module => $"builder.Services.Add{module}Module();\n")) + "\nvar app = builder.Build();\n"
+        + string.Concat(modules.Select(module => $"app.Map{module}Module();\n")) + "app.Run();\n";
+
+    private static void ShouldBeFull(string output, string why)
+    {
+        output.ShouldStartWith($"{Cli.ChangedRunsFullCheck}: {why}{Environment.NewLine}");
+        output.ShouldEndWith(FullCheckPassed);
     }
 
     private static string Query(IEnumerable<string> modules) => new ModuleScope([], [.. modules]).IntegrationTestsQuery("Demo");

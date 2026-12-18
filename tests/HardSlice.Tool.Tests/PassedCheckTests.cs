@@ -62,7 +62,7 @@ public sealed class PassedCheckTests : IDisposable
                 _check.Solution.WritePackages(TemporarySolution.ImportOfTheReference + "<!-- changed -->");
                 break;
             case "a file at the root added":
-                _check.Solution.Write("README.md", "# Demo\n");
+                _check.Solution.Write("version.json", "{}\n");
                 break;
             case "a script changed":
                 _check.Solution.Write("scripts/check.sh", "#!/usr/bin/env bash\n");
@@ -74,7 +74,8 @@ public sealed class PassedCheckTests : IDisposable
 
         exitCode.ShouldBe(0);
         runner.Commands.ShouldContain(FullBuild);
-        output.ShouldEndWith("==> Check passed" + Environment.NewLine);
+        // A change of the unit tests alone, which always run whole, reaches no module (TargetedCheckTests).
+        output.ShouldContain(change is "a file of a project folder added" or "a tracked file deleted" ? "==> Targeted check passed for no module" : "==> Check passed");
     }
 
     // The check also fails on a TODO(hardslice): marker in a file that git ignores, which the fingerprint reads too.
@@ -96,6 +97,10 @@ public sealed class PassedCheckTests : IDisposable
     [InlineData("web/src/app.ts")]
     [InlineData("web/src/new-page.ts")]
     [InlineData("docs/decisions.md")]
+    [InlineData("AGENTS.md")]
+    [InlineData("README.md")]
+    [InlineData("Dockerfile")]
+    [InlineData("compose.yaml")]
     [InlineData("e2e/journey.spec.ts")]
     public void A_change_outside_what_the_check_reads_does_not_run_it(string file)
     {
