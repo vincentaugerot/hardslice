@@ -2,9 +2,7 @@
 
 Every version of the three packages, `HardSlice.Templates`, `HardSlice.Analyzers` and `HardSlice.Tool`, which always share one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While HardSlice is in preview, a version may change its rules, its template and its commands, but a solution keeps the template and the versions it was generated with.
 
-## [0.3.0-preview.8] - 2026-12-18
-
-A shorter end of a turn, in three levels that the maintainer chooses for the model and the project: `light`, `standard` by default, which holds in 60 seconds, and `strict`, the full check of the earlier previews.
+## [Unreleased]
 
 ### Added
 
@@ -31,8 +29,6 @@ A shorter end of a turn, in three levels that the maintainer chooses for the mod
 - `AppFactoryTests` started the real `OutboxPublisher` on the shared database. In an application with an after-commit handler, it could reserve up to ten messages of a test that ran at the same time, then stop without publishing them: `OutboxPublisherTests.Publishes_each_message_once_when_two_instances_publish_at_the_same_time` then failed now and then, with 15 messages published instead of 24. Only the tests were at fault: the publication of the outbox does not change, and no application lost a message. When that test fails, it now says what became of each message: published, attempted again, failed, taken over, reserved by another publisher, or never reserved with the instant it is due.
 
 ### Upgrading from 0.3.0-preview.7
-
-From a git tree without changes, run `dotnet tool update hardslice.tool --version 0.3.0-preview.8`, `dotnet hardslice upgrade`, then the `dotnet new install` of its last line, as [Upgrading a generated solution](docs/getting-started.md#upgrading-a-generated-solution) describes.
 
 `dotnet hardslice upgrade` rewrites the check scripts, the skills and the rule sheets, and merges `AGENTS.md`, `GEMINI.md` and `.github/copilot-instructions.md`, files of the application: where yours ask an agent for the check script without argument, `git grep -n "check script\|scripts/check" -- '*.md'`, ask for `scripts/check.sh --changed`.
 
@@ -310,7 +306,6 @@ The first preview published on NuGet.org. No earlier version was published.
 - Gemini CLI stays at the fallback level, without hooks. Codex runs the hooks only once a human approves them in `/hooks`.
 - The limits of each rule are listed in [docs/rules.md](docs/rules.md).
 
-[0.3.0-preview.8]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.8
 [0.3.0-preview.7]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.7
 [0.3.0-preview.6]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.6
 [0.3.0-preview.5]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.5
