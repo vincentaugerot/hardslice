@@ -9,22 +9,12 @@ namespace MyApp.ArchitectureTests;
 // through the property HardSliceRoutePrefix of Directory.Build.targets, and a file without it has none. 'ci' is optional too:
 // 'ci.pathsIgnore' lists the git pathspecs in glob form, such as "docs/**", whose change alone lets the job check of
 // .github/workflows/hardslice.yml pass without running the check, and a file without it runs the check on every change.
-// 'endOfTurn', optional too, says what dotnet hardslice runs before an agent hands back, CI running everything: 'endOfTurn.level' is
-// "light" (the build with its rules, no test), "standard", the default, or "strict" (every test that the check planned). At the level
-// "standard" only, 'endOfTurn.maxSeconds' is how long that check may take, 60 by default: past it, the integration tests are left to
-// CI, and 0 runs none of them.
 // 'externalEffects', optional too, lists the types of packages that HS020 treats as ports of external effects, each as a contract,
 // such as "Chassis.Email.IEmailTransport, Chassis.Email": the analyzers resolve them.
 // A missing or invalid file fails the architecture tests instead of silently falling back to defaults.
-internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDictionary<string, string> Contracts, IReadOnlyList<string> SharedFolders, string RoutePrefix = "", IReadOnlyList<string>? PathsIgnoredByCi = null, IReadOnlyList<string>? ExternalEffects = null, string EndOfTurnLevel = HardSliceConfiguration.DefaultEndOfTurnLevel, int? EndOfTurnSeconds = HardSliceConfiguration.DefaultEndOfTurnSeconds)
+internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDictionary<string, string> Contracts, IReadOnlyList<string> SharedFolders, string RoutePrefix = "", IReadOnlyList<string>? PathsIgnoredByCi = null, IReadOnlyList<string>? ExternalEffects = null)
 {
     public const string FileName = "hardslice.json";
-
-    // What the check at the end of a turn follows in a file without 'endOfTurn'.
-    public const string DefaultEndOfTurnLevel = "standard";
-    public const int DefaultEndOfTurnSeconds = 60;
-
-    private static readonly string[] EndOfTurnLevels = ["light", DefaultEndOfTurnLevel, "strict"];
 
     private const string Fix = "Fix: restore hardslice.json from version control; changing it requires a maintainer decision.";
 
@@ -68,7 +58,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
                 throw Invalid("the root must be a JSON object.");
             // Checked before the keys: a file of a later version may hold keys that this version does not know.
             ReadVersion(root);
-            ExpectObject(root, "the root", "$schema", "version", "style", "contracts", "externalEffects", "routes", "shared", "ci", "endOfTurn");
+            ExpectObject(root, "the root", "$schema", "version", "style", "contracts", "externalEffects", "routes", "shared", "ci");
 
             if (!root.TryGetProperty("style", out var style) || style.ValueKind != JsonValueKind.String || style.GetString() != "slices")
                 throw Invalid("'style' must be \"slices\", the only architecture style these tests check.");
@@ -77,7 +67,6 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
             var prefix = ReadRoutePrefix(root);
             var pathsIgnore = ReadPathsIgnore(root);
             var externalEffects = ReadExternalEffects(root);
-            var (endOfTurnLevel, endOfTurnSeconds) = ReadEndOfTurn(root);
 
             if (!root.TryGetProperty("shared", out var shared))
                 throw Invalid("'shared' is missing: it lists the folders Shared may contain.");
@@ -96,7 +85,7 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
                 names.Add(folder.GetString()!);
             }
 
-            return new HardSliceConfiguration(style.GetString()!, contracts, names, prefix, pathsIgnore, externalEffects, endOfTurnLevel, endOfTurnSeconds);
+            return new HardSliceConfiguration(style.GetString()!, contracts, names, prefix, pathsIgnore, externalEffects);
         }
     }
 
@@ -177,31 +166,6 @@ internal sealed partial record HardSliceConfiguration(string Style, IReadOnlyDic
         }
 
         return patterns;
-    }
-
-    // The level of the check before an agent hands back, and the seconds that it may take at the level "standard", null at the others.
-    private static (string Level, int? Seconds) ReadEndOfTurn(JsonElement root)
-    {
-        if (!root.TryGetProperty("endOfTurn", out var endOfTurn))
-            return (DefaultEndOfTurnLevel, DefaultEndOfTurnSeconds);
-        ExpectObject(endOfTurn, "'endOfTurn'", "level", "maxSeconds");
-
-        var level = DefaultEndOfTurnLevel;
-        if (endOfTurn.TryGetProperty("level", out var written))
-        {
-            if (written.ValueKind != JsonValueKind.String || !EndOfTurnLevels.Contains(written.GetString()))
-                throw Invalid($"'endOfTurn.level' is {written.GetRawText()}, not \"light\", \"standard\" or \"strict\".");
-            level = written.GetString()!;
-        }
-
-        if (!endOfTurn.TryGetProperty("maxSeconds", out var limit))
-            return (level, level == DefaultEndOfTurnLevel ? DefaultEndOfTurnSeconds : null);
-        if (level != DefaultEndOfTurnLevel)
-            throw Invalid($"'endOfTurn.maxSeconds' is set at the level \"{level}\", which has no limit: only the level \"{DefaultEndOfTurnLevel}\" has one.");
-        if (limit.ValueKind != JsonValueKind.Number || !limit.TryGetInt32(out var seconds) || seconds < 0 || limit.GetRawText() != $"{seconds}")
-            throw Invalid($"'endOfTurn.maxSeconds' is {limit.GetRawText()}, not a whole number of seconds such as 60, or 0 to run no integration test at the end of a turn.");
-
-        return (level, seconds);
     }
 
     // The types of packages that HS020 treats as ports of external effects, each '<metadata name>, <assembly>' as a contract.

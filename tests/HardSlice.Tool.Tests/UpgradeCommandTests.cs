@@ -230,35 +230,6 @@ public sealed class UpgradeCommandTests : IDisposable
         SettingsMerge.Merge(template.Replace(",\n  \"ci\": {\n    \"pathsIgnore\": [\"docs/**\"]\n  }", ""), template)!.Text.ShouldBe(template);
     }
 
-    // PB-176: a solution without the level of the end of a turn gains the default one of the template, and the one that a maintainer
-    // wrote is kept and listed, with its limit. The template writes no limit, which the levels light and strict refuse.
-    [Fact]
-    public void A_solution_without_the_level_of_the_end_of_a_turn_gains_the_default_one_and_the_other_ones_are_kept()
-    {
-        const string level = "\"level\": \"standard\"";
-        const string endOfTurn = ",\n  \"endOfTurn\": {\n    " + level + "\n  }";
-        var template = File.ReadAllText(Path.Combine(Repository.Template, "hardslice.json"));
-        template.ShouldContain(endOfTurn);
-
-        var gained = SettingsMerge.Merge(template.Replace(endOfTurn, ""), template)!;
-        gained.Text.ShouldBe(template);
-        gained.Kept.ShouldBeEmpty();
-
-        foreach (var chosen in new[] { "light", "strict" })
-        {
-            var solution = template.Replace(level, $"\"level\": \"{chosen}\"");
-            var kept = SettingsMerge.Merge(solution, template)!;
-            kept.Text.ShouldBe(solution);
-            kept.Kept.ShouldBe([$"endOfTurn.level: \"{chosen}\", where the template has \"standard\""]);
-            _solution.Write("hardslice.json", kept.Text);
-            EndOfTurn.Read(_solution.Root).Settings!.LevelName.ShouldBe(chosen);
-        }
-
-        var limited = SettingsMerge.Merge(template.Replace(level, "\"maxSeconds\": 90"), template)!;
-        _solution.Write("hardslice.json", limited.Text);
-        EndOfTurn.Read(_solution.Root).Settings.ShouldBe(new EndOfTurn(EndOfTurnLevel.Standard, TimeSpan.FromSeconds(90)));
-    }
-
     // A file that the template writes as is, its own hardslice.json among them, is left unchanged and not listed.
     [Fact]
     public void Hardslice_json_as_the_template_writes_it_is_not_listed()

@@ -58,54 +58,6 @@ public sealed class ProcessRunnerTests
         result.Output.ShouldBe("listed\n");
     }
 
-    // PB-174: the integration tests of the end of a turn are stopped at its limit with the processes that they started, what they wrote
-    // before is kept, and a process that would survive them never holds the tool.
-    [Fact]
-    public void A_command_run_within_a_limit_is_stopped_with_the_processes_it_started_and_keeps_its_lines()
-    {
-        if (OperatingSystem.IsWindows())
-            Assert.Skip("sh is a command of Linux and macOS.");
-
-        var output = new StringWriter();
-        var watch = Stopwatch.StartNew();
-        var result = new ProcessRunner(_ => null).WithOutput(output)
-            .RunWithin("sh", ["-c", "sleep 30 & echo $!; echo failed >&2; wait"], Path.GetTempPath(), TimeSpan.FromSeconds(1));
-
-        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(15));
-        result.ExitCode.ShouldBeNull();
-        result.Lines.Count.ShouldBe(2);
-        result.Lines.ShouldContain("failed");
-        output.ToString().ShouldContain("failed");
-        var child = int.Parse(result.Lines.Single(line => line != "failed"), System.Globalization.CultureInfo.InvariantCulture);
-        SpinWait.SpinUntil(() => !IsRunning(child), TimeSpan.FromSeconds(5)).ShouldBeTrue();
-    }
-
-    private static bool IsRunning(int process)
-    {
-        try
-        {
-            using var found = Process.GetProcessById(process);
-            return !found.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-    }
-
-    [Fact]
-    public void A_command_that_exits_within_its_limit_keeps_its_code_and_every_line()
-    {
-        if (OperatingSystem.IsWindows())
-            Assert.Skip("sh is a command of Linux and macOS.");
-
-        var result = new ProcessRunner(_ => null).WithOutput(new StringWriter())
-            .RunWithin("sh", ["-c", "seq 1000; exit 3"], Path.GetTempPath(), TimeSpan.FromSeconds(30));
-
-        result.ExitCode.ShouldBe(3);
-        result.Lines.Count.ShouldBe(1000);
-    }
-
     // A folder of the user: the first account that runs a hook never owns the state of the others.
     [Fact]
     public void The_state_of_the_hooks_lives_in_a_folder_of_the_user()

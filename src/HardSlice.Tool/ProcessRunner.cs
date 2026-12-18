@@ -18,18 +18,12 @@ internal interface ICommandRunner
     // with the processes it started, and exits with CheckCommand.Failure, its errors saying so.
     CommandOutput Capture(string fileName, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan? timeout = null);
 
-    // Runs a command as Run does, and stops it with the processes it started once it ran for the limit: its exit code, null when it
-    // was stopped, and the lines that it wrote until then, which reach the console or the writer as it writes them.
-    LimitedOutput RunWithin(string fileName, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan limit);
-
     // The same runner, except that Run writes the output and the errors of its commands to the writer, line by line, instead of
     // the console: a hook hands them to the agent on its own streams.
     ICommandRunner WithOutput(TextWriter writer);
 }
 
 internal sealed record CommandOutput(int ExitCode, string Output, string Error);
-
-internal sealed record LimitedOutput(int? ExitCode, IReadOnlyList<string> Lines);
 
 internal sealed class ProcessRunner(Func<string, string?> environment, TextWriter? writer = null) : ICommandRunner
 {
@@ -44,43 +38,18 @@ internal sealed class ProcessRunner(Func<string, string?> environment, TextWrite
     {
         try
         {
-            return writer is null ? RunInConsole(fileName, arguments, workingDirectory) : RunRedirected(fileName, arguments, workingDirectory, Write) ?? CheckCommand.Failure;
+            return writer is null ? RunInConsole(fileName, arguments, workingDirectory) : RunCaptured(fileName, arguments, workingDirectory);
         }
         catch (Win32Exception exception)
         {
-            return CannotStart(fileName, exception);
+            // The command cannot start, for example dotnet absent from the PATH: a failed step, never a crash of the tool.
+            var message = $"error: '{fileName}' cannot start: {exception.Message}";
+            if (writer is null)
+                Console.Error.WriteLine(message);
+            else
+                Write(message);
+            return CheckCommand.Failure;
         }
-    }
-
-    public LimitedOutput RunWithin(string fileName, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan limit)
-    {
-        var lines = new List<string>();
-        try
-        {
-            var exitCode = RunRedirected(fileName, arguments, workingDirectory, line =>
-            {
-                lock (lines)
-                    lines.Add(line);
-                Write(line);
-            }, limit);
-            lock (lines)
-                return new LimitedOutput(exitCode, [.. lines]);
-        }
-        catch (Win32Exception exception)
-        {
-            return new LimitedOutput(CannotStart(fileName, exception), []);
-        }
-    }
-
-    // The command cannot start, for example dotnet absent from the PATH: a failed step, never a crash of the tool.
-    private int CannotStart(string fileName, Win32Exception exception)
-    {
-        var message = $"error: '{fileName}' cannot start: {exception.Message}";
-        if (writer is null)
-            Console.Error.WriteLine(message);
-        else
-            Write(message);
-        return CheckCommand.Failure;
     }
 
     private int RunInConsole(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
@@ -90,11 +59,7 @@ internal sealed class ProcessRunner(Func<string, string?> environment, TextWrite
         return console.ExitCode;
     }
 
-    // The time given to a command stopped at its limit to leave the last lines that it wrote, within EndOfTurnBudget.StopTime.
-    private static readonly TimeSpan StoppedOutputTimeout = TimeSpan.FromSeconds(2);
-
-    // Null when the command was stopped at the limit.
-    private int? RunRedirected(string fileName, IReadOnlyList<string> arguments, string workingDirectory, Action<string> write, TimeSpan? limit = null)
+    private int RunCaptured(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
     {
         var startInfo = StartInfo(fileName, arguments, workingDirectory);
         startInfo.RedirectStandardOutput = true;
@@ -103,57 +68,22 @@ internal sealed class ProcessRunner(Func<string, string?> environment, TextWrite
         startInfo.RedirectStandardInput = true;
         using var process = Process.Start(startInfo)!;
         process.StandardInput.Close();
-        void Received(object _, DataReceivedEventArgs line)
-        {
-            if (line.Data is not null)
-                write(line.Data);
-        }
-
-        process.OutputDataReceived += Received;
-        process.ErrorDataReceived += Received;
+        process.OutputDataReceived += (_, line) => Write(line.Data);
+        process.ErrorDataReceived += (_, line) => Write(line.Data);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        if (limit is { } time && !process.WaitForExit(time))
-        {
-            Stop(process);
-            return null;
-        }
-
         process.WaitForExit();
         return process.ExitCode;
     }
 
-    private static void Stop(Process process)
-    {
-        try
-        {
-            process.Kill(entireProcessTree: true);
-        }
-        catch (Exception exception) when (exception is AggregateException or Win32Exception or InvalidOperationException)
-        {
-            // It exited meanwhile, or one of the processes it started cannot be stopped: what it wrote is read all the same.
-        }
-
-        try
-        {
-            // Its last lines are still in the pipe. A process that would survive it and hold the pipe open never holds the tool.
-            using var timeout = new CancellationTokenSource(StoppedOutputTimeout);
-            process.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();
-        }
-        catch (OperationCanceledException)
-        {
-            process.CancelOutputRead();
-            process.CancelErrorRead();
-        }
-    }
-
     public ICommandRunner WithOutput(TextWriter output) => new ProcessRunner(environment, output);
 
-    private void Write(string line)
+    private void Write(string? line)
     {
-        var target = writer ?? Console.Out;
-        lock (target)
-            target.WriteLine(line);
+        if (line is null)
+            return;
+        lock (writer!)
+            writer.WriteLine(line);
     }
 
     public bool Succeeds(string fileName, IReadOnlyList<string> arguments, string workingDirectory)

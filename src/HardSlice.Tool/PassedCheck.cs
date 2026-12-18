@@ -6,10 +6,10 @@ namespace HardSlice.Tool;
 // PB-147: the end hook runs the full check only when something that the check reads changed since it last passed on the solution.
 // The fingerprint of what it reads, in a git work tree only: the version of the tool, the build files of the folders above the
 // solution, the files that git sees at the root, in .config/, scripts/, .hardslice/ and every top-level folder that holds a project
-// of the .slnx, each by its path and its content, hardslice.json even when git ignores it, and the TODO(hardslice): markers, which the
-// check also finds in the files that git ignores. Its record, one file per solution beside the counts of StopRetries, holds the
-// fingerprint on which the full check last passed, then each line that the fingerprint hashed, and is removed as soon as the full
-// check fails. Conservative: without git, with an unreadable file or any doubt, there is no fingerprint, and the check runs.
+// of the .slnx, each by its path and its content, and the TODO(hardslice): markers, which the check also finds in the files that git
+// ignores. Its record, one file per solution beside the counts of StopRetries, holds the fingerprint on which the full check last
+// passed, then each line that the fingerprint hashed, and is removed as soon as the full check fails. Conservative: without git, with
+// an unreadable file or any doubt, there is no fingerprint, and the check runs.
 // PB-150: those lines tell which files changed since the full check last passed, from which the end hook picks the integration tests
 // of a targeted check (ModuleScope). A targeted check never writes the record: only a full check that passed does.
 // PB-172: the full check writes it whoever runs it, 'dotnet hardslice check', the pre-commit hook or the end hook, so that the end of
@@ -17,17 +17,11 @@ namespace HardSlice.Tool;
 // fingerprint and the full check that it completes: it lets the next end without a change skip it, never the check of a commit.
 // PB-173: 'dotnet hardslice check --changed' and the end hook take the same decision here (Plan), so that the agent runs during its
 // work the check that the end of its turn would run, which is then not repeated.
-// PB-174: a check that passed but for the integration tests that the limit of the end of a turn left out is no check that passed. It
-// has a record of its own, with what it left out, so that a turn that changes nothing does not run it again and says it again.
-// PB-176: so has the check of the level light, which runs no test. A higher level runs what the last check left out, without any other
-// change, and settings that can no longer be followed stop the check after one that passed: the fingerprint always reads hardslice.json.
 internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, string currentDirectory)
 {
     public const string NothingChanged = "HardSlice: nothing that the check reads changed since it last passed.";
 
     public const string NothingChangedSinceTargeted = "HardSlice: nothing that the check reads changed since the targeted check last passed.";
-
-    public const string NothingChangedSinceDeferred = "HardSlice: nothing that the check reads changed since it last ran.";
 
     // Version 2 since PB-150, whose record holds the lines of the fingerprint after it.
     private const string Header = "hardslice-passed-check 2";
@@ -75,41 +69,9 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         if (PassedOn(now))
             return new CheckPlan(now, Scope: null, NothingChanged);
 
-        if (TargetedPassedOn(now))
-            return new CheckPlan(now, Scope: null, $"{NothingChangedSinceTargeted} {WhereTheFullCheckRuns()}");
-
-        return now is not null && Recorded(DeferredRecordFile) is [var deferred, var settings, var message]
-            && deferred == now.Fingerprint && settings == Settings?.ToString()
-            ? new CheckPlan(now, Scope: null, $"{NothingChangedSinceDeferred} {message} {WhereTheFullCheckRuns()}")
+        return TargetedPassedOn(now)
+            ? new CheckPlan(now, Scope: null, $"{NothingChangedSinceTargeted} {WhereTheFullCheckRuns()}")
             : new CheckPlan(now, Scope(now), AlreadyPassed: null);
-    }
-
-    // The limit of the end of a turn at the level standard, for the check that Plan gave, from the start of this object on.
-    public EndOfTurnBudget Budget(CheckPlan plan, TimeSpan limit)
-    {
-        var changed = plan.Scope ?? (_solution is { } solution && plan.Snapshot is { } now
-            ? ModuleScope.OfModules(solution, ChangedSincePassed(now) ?? Uncommitted(solution), now.Files, path => ReadSource(solution.Root, path))
-            : null);
-        return new EndOfTurnBudget(limit, Durations, changed, _started);
-    }
-
-    // What the end of a turn runs in the solution, or null when hardslice.json holds no setting that can be followed: the check says why.
-    public EndOfTurn? Settings => _solution is { } solution ? EndOfTurn.Read(solution.Root).Settings : null;
-
-    // The durations of the integration tests that the last checks measured.
-    public TestDurations Durations => new(StateFile("durations"));
-
-    private readonly long _started = TimeProvider.System.GetTimestamp();
-
-    // Without a full check that passed, what the turn changed is told by git alone, since the last commit. It only picks the modules
-    // whose tests run, with those of their readers, when every one does not hold in the limit, and the message names the others.
-    private string[] Uncommitted(Solution solution)
-    {
-        var tracked = git.Capture("git", ["diff", "--name-only", "--no-renames", "--relative", "-z", "HEAD"], solution.Root, GitTimeout);
-        var untracked = git.Capture("git", ["ls-files", "--others", "--exclude-standard", "-z"], solution.Root, GitTimeout);
-        return tracked.ExitCode != 0 || untracked.ExitCode != 0
-            ? []
-            : (tracked.Output + untracked.Output).Split('\0', StringSplitOptions.RemoveEmptyEntries);
     }
 
     // After a targeted check that passed: the full check runs before the commit only once a human turned the pre-commit hook on.
@@ -145,9 +107,8 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         && Recorded(RecordFile) is [var recorded, ..] && recorded == full;
 
     // Keeps the result of a check that ran from the state read before it: the full check, or a targeted one, which never changes the
-    // record of the full check. deferred says which tests the level or the limit of the end of a turn left out of a check that passed
-    // but for them: neither record changes then, so that the next end still knows what changed since the full check last passed.
-    public void Keep(Snapshot? before, bool targeted, bool passed, DeferredTests? deferred = null)
+    // record of the full check.
+    public void Keep(Snapshot? before, bool targeted, bool passed)
     {
         // A fingerprint read after the check, so that a file that the build writes in the scope does not run the next check again, but
         // only when it is the one read before it. A file changed while the check ran, by the user or another agent, was perhaps not
@@ -155,16 +116,6 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         var after = passed && before is not null ? Read() : null;
         var seen = after is not null && after.Fingerprint == before!.Fingerprint ? after : null;
 
-        if (passed && deferred is not null)
-        {
-            if (seen is not null)
-                Write(DeferredRecordFile, [seen.Fingerprint, deferred.Settings.ToString(), deferred.Message]);
-            else
-                Delete(DeferredRecordFile);
-            return;
-        }
-
-        Delete(DeferredRecordFile);
         if (targeted)
         {
             if (seen is not null && Recorded(RecordFile) is [var full, ..])
@@ -260,10 +211,6 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
     // The fingerprint on which a targeted check last passed, then that of the full check from which it picked its tests.
     private string? TargetedRecordFile => StateFile("targeted");
 
-    // The fingerprint on which a check passed but for the tests that the level or the limit of the end of a turn left out, then these
-    // settings and its message.
-    private string? DeferredRecordFile => StateFile("deferred");
-
     private string? StateFile(string name) =>
         _solution is { } solution
             ? Path.Combine(stateDirectory, $"{name}-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(solution.Root)))[..16]}.txt")
@@ -278,8 +225,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         if (ScannedFolders(solution) is not var (folders, whole))
             return null;
 
-        // Tracked files and untracked files that git does not ignore, relative to the root of the solution, and hardslice.json, which
-        // the check reads even when git ignores it.
+        // Tracked files and untracked files that git does not ignore, relative to the root of the solution.
         var listed = git.Capture("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], solution.Root, GitTimeout);
         if (listed.ExitCode != 0)
             return null;
@@ -305,7 +251,6 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         }
 
         var paths = listed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-            .Append(SettingsMerge.FileName)
             .Distinct(StringComparer.Ordinal)
             .Where(path => whole || !path.Contains('/') || folders.Contains(path[..path.IndexOf('/')]))
             .Order(StringComparer.Ordinal);

@@ -52,49 +52,6 @@
       "datatype": "bool",
       "defaultValue": "false",
       "description": "Generates the foundation without the Bookings sample module: no sample domain, slices, tests or migrations."
-    },
-    "EndOfTurn": {
-      "type": "parameter",
-      "datatype": "choice",
-      "defaultValue": "standard",
-      "description": "What an agent waits for before it hands back, endOfTurn.level of hardslice.json, which a maintainer may change later. No level changes the severity of a rule, and CI always runs every test.",
-      "choices": [
-        {
-          "choice": "light",
-          "description": "The build with its rules and the search for the TODO(hardslice): markers, no test: the rules that only the architecture tests report wait for CI."
-        },
-        {
-          "choice": "standard",
-          "description": "Then the unit and architecture tests, and the integration tests that hold in 60 seconds, the whole check included."
-        },
-        {
-          "choice": "strict",
-          "description": "Then every integration test of the modules changed, of the modules that read them and outside every module, or of the whole solution, without a limit."
-        }
-      ]
-    },
-    "EndOfTurnLevel": {
-      "type": "generated",
-      "generator": "switch",
-      "replaces": "\"level\": \"standard\"",
-      "description": "The level as hardslice.json holds it, the only file of the template with this text.",
-      "parameters": {
-        "evaluator": "C++",
-        "datatype": "string",
-        "cases": [
-          {
-            "condition": "(EndOfTurn == \"light\")",
-            "value": "\"level\": \"light\""
-          },
-          {
-            "condition": "(EndOfTurn == \"strict\")",
-            "value": "\"level\": \"strict\""
-          },
-          {
-            "value": "\"level\": \"standard\""
-          }
-        ]
-      }
     }
   },
   "sources": [

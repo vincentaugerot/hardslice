@@ -22,8 +22,5 @@
   },
   "ci": {
     "pathsIgnore": ["docs/**"]
-  },
-  "endOfTurn": {
-    "level": "standard"
   }
 }

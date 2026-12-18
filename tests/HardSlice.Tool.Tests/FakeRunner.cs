@@ -8,7 +8,6 @@ internal sealed class FakeRunner : ICommandRunner
     private readonly Dictionary<string, string> _outputs = [];
     private readonly List<string> _throwing = [];
     private readonly Dictionary<string, Action> _effects = [];
-    private readonly List<string> _stopped = [];
     private TextWriter? _writer;
 
     public List<string> Commands { get; } = [];
@@ -37,15 +36,6 @@ internal sealed class FakeRunner : ICommandRunner
         return this;
     }
 
-    // The commands that start with the given text are stopped at their limit, after printing the output.
-    public FakeRunner Stopping(string command, string? output = null)
-    {
-        _stopped.Add(command);
-        if (output is not null)
-            _outputs[command] = output;
-        return this;
-    }
-
     // Commands run while the writer is set print their output to it: the runner of a hook.
     public ICommandRunner WithOutput(TextWriter writer)
     {
@@ -58,18 +48,6 @@ internal sealed class FakeRunner : ICommandRunner
 
     public bool Succeeds(string fileName, IReadOnlyList<string> arguments, string workingDirectory) =>
         Record(fileName, arguments, workingDirectory) == 0;
-
-    // The limit of each command run by RunWithin, in order.
-    public List<TimeSpan> Limits { get; } = [];
-
-    public LimitedOutput RunWithin(string fileName, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan limit)
-    {
-        Limits.Add(limit);
-        var exitCode = Record(fileName, arguments, workingDirectory);
-        var command = Commands[^1];
-        var output = _outputs.FirstOrDefault(output => command.StartsWith(output.Key, StringComparison.Ordinal)).Value;
-        return new LimitedOutput(_stopped.Any(prefix => command.StartsWith(prefix, StringComparison.Ordinal)) ? null : exitCode, output?.Split('\n') ?? []);
-    }
 
     // The timeout of each command run by Capture, in order.
     public List<TimeSpan?> Timeouts { get; } = [];

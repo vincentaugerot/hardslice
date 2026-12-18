@@ -57,7 +57,7 @@
 # restore a package added and build with it, and say that a project without obj/ has never been restored.
 # Then, in a temporary git repository of the solution, the pre-commit hook of .githooks/, turned on as AGENTS.md says, refuses a commit
 # that breaks HS010, accepts a compliant one and skips a check that already passed, the end hook does not repeat the check that
-# scripts/check.sh just passed and follows the level of endOfTurn.level of hardslice.json and its limit, which --end-of-turn sets at the creation, and the job protected-files of .github/workflows/hardslice.yml fails on a change of
+# scripts/check.sh just passed, and the job protected-files of .github/workflows/hardslice.yml fails on a change of
 # scripts/check.sh until the label hardslice-approved is set. In both variants, actionlint validates that workflow.
 # In both variants, it checks the modes of both scripts: any argument but --changed, --build and --commit exits with code 2, --build prints the errors of dotnet build alone
 # and runs no test, and both modes fail on TODO(hardslice): markers left in the code and in a test, naming each file and line.
@@ -2346,234 +2346,6 @@ expect_hook_commands() {
   done
 }
 
-# Writes <end of a turn>, a JSON object, in endOfTurn of the hardslice.json of $app_name.
-set_end_of_turn() {
-  jq --argjson endOfTurn "$1" '.endOfTurn = $endOfTurn' "$app/hardslice.json" > "$work/hardslice.json.end"
-  mv "$work/hardslice.json.end" "$app/hardslice.json"
-}
-
-# PB-176: dotnet new hardslice-api --end-of-turn writes the level in hardslice.json, standard without it as in $app_name, and changes no
-# other file. The solutions of the two other levels pass the full check, whose architecture tests read the level. Without the sample,
-# which no level changes.
-probe_end_of_turn_option() {
-  local level solution output
-  if [[ "$(jq --compact-output '.endOfTurn' "$app/hardslice.json")" != '{"level":"standard"}' ]]; then
-    echo "error: the hardslice.json of $app_name does not set the end of a turn at the level standard alone." >&2
-    exit 1
-  fi
-  for level in light strict; do
-    solution="$work/end-of-turn-$level/Levels"
-    dotnet new hardslice-api --name Levels --output "$solution" --no-sample --end-of-turn "$level" --debug:custom-hive "$work/template-hive" > /dev/null
-    if [[ "$(jq --compact-output '.endOfTurn' "$solution/hardslice.json")" != "{\"level\":\"$level\"}" ]]; then
-      echo "error: --end-of-turn $level did not write its level in hardslice.json." >&2
-      exit 1
-    fi
-    if ! output="$(cd "$solution" && bash scripts/check.sh 2>&1)"; then
-      printf '%s\n' "$output" >&2
-      echo "error: scripts/check.sh failed on a solution created with --end-of-turn $level." >&2
-      exit 1
-    fi
-    if [[ "$(strip_ansi <<< "$output")" != *"==> Running integration tests"* ]]; then
-      printf '%s\n' "$output" >&2
-      echo "error: scripts/check.sh did not run every test on a solution created with --end-of-turn $level." >&2
-      exit 1
-    fi
-    rm -rf "$work/end-of-turn-$level"
-    echo "    --end-of-turn $level: the level is in hardslice.json, and the full check passes with its integration tests"
-  done
-}
-
-# Runs the Stop hook of Codex with <state>, and fails unless the agent finishes and the user reads <message> alone.
-expect_end_of_turn() {
-  local state="$1" message="$2" description="$3"
-  shift 3
-  run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state" "$@"
-  if [[ "$hook_status" != 0 || -n "$hook_error" || "$(cat "$work/hook-output")" != "{\"systemMessage\":\"HardSlice: $message\"}" ]]; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the Stop hook of Codex did not let the agent finish with the expected message $description (code $hook_status)." >&2
-    exit 1
-  fi
-}
-
-# PB-174, PB-176: what the end of a turn runs, endOfTurn of hardslice.json, in the git repository of $app_name, with a state of the
-# hooks of its own, so that no earlier check measured the integration tests. At the level light, the build and the markers alone: a
-# failing unit test and a container runtime that does not answer let the agent finish, HS010 does not, and the level standard then
-# refuses the same test without any other change. An unknown level and a limit outside the level standard stop the check. With 0, no
-# integration test runs, and the user reads which ones. With a slow test that ignores its cancellation, the run is stopped at the limit:
-# the agent finishes, nothing is recorded as passed, no process of the tests is left and Testcontainers removes their containers. The
-# next turn runs the tests of the module changed alone, where a test that failed before the limit keeps the agent working and, once the
-# slow test is gone, they pass. Last, a limit that holds every test measures the module from the report of xUnit v3.
-probe_end_of_turn_limit() {
-  local module="$1" state="$work/end-of-turn-state" limit limited started steps session left attempt mode_status mode_output setting
-  local domain_file="src/$app_name.Domain/$module/RoomOpening.cs" slow_test="tests/$app_name.IntegrationTests/Features/$module/SlowProbeTests.cs"
-  local unit_test="tests/$app_name.Tests/Domain/$module/LevelProbeTests.cs"
-  local passed="The build, the unit tests and the architecture tests passed. The integration tests of module $module and those outside every module"
-  local run_them="Run scripts/check.sh to run them. The full check runs before the commit."
-  local light="The build with its rules passed, and no TODO(hardslice): marker is left. The tests did not run: the end of a turn is at the level light (endOfTurn.level of hardslice.json). $run_them"
-  mkdir -p "$state"
-
-  for setting in '{ "level": "fast" }|'"'endOfTurn.level' is \"fast\"" '{ "level": "light", "maxSeconds": 60 }|'"'endOfTurn.maxSeconds' is set at the level \"light\""; do
-    set_end_of_turn "${setting%%|*}"
-    mode_status=0
-    mode_output="$(run_check_mode check.sh --changed 2>&1)" || mode_status=$?
-    if [[ "$mode_status" != 1 || "$mode_output" != *"error: hardslice.json: ${setting#*|}"* || "$mode_output" == *"==> Building"* ]]; then
-      printf '%s\n' "$mode_output" >&2
-      echo "error: scripts/check.sh --changed did not stop before the build on endOfTurn ${setting%%|*} (code $mode_status)." >&2
-      exit 1
-    fi
-  done
-  echo "    end of a turn: an unknown level and a limit at the level light stop the check"
-
-  set_end_of_turn '{ "level": "light" }'
-  cat > "$app/$unit_test" <<CODE
-namespace $app_name.Tests.Domain.$module;
-
-public sealed class LevelProbeTests
-{
-    [Fact]
-    public void Fails_whenever_it_runs() => Assert.Fail("The level probe ran.");
-}
-CODE
-  started=$SECONDS
-  expect_end_of_turn "$state" "$light" "at the level light, with a failing unit test" DOCKER_HOST=tcp://127.0.0.1:1
-  left=$((SECONDS - started))
-  expect_end_of_turn "$state" "nothing that the check reads changed since it last ran. $light" "at the level light, when nothing changed" DOCKER_HOST=tcp://127.0.0.1:1
-  mode_status=0
-  mode_output="$(XDG_DATA_HOME="$state" run_check_mode check.sh --changed 2>&1)" || mode_status=$?
-  if [[ "$mode_status" != 0 || "$mode_output" != *"The tests did not run: the end of a turn is at the level light"* ]]; then
-    printf '%s\n' "$mode_output" >&2
-    echo "error: scripts/check.sh --changed did not say as the end hook that no test ran at the level light (code $mode_status)." >&2
-    exit 1
-  fi
-  if compgen -G "$state/hardslice/hooks/passed-*" > /dev/null || compgen -G "$state/hardslice/hooks/targeted-*" > /dev/null; then
-    echo "error: a check at the level light is recorded as a check that ran the tests." >&2
-    exit 1
-  fi
-  set_end_of_turn '{ "level": "standard", "maxSeconds": 0 }'
-  run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state"
-  if [[ "$hook_status" != 2 || "$hook_error" != *"The level probe ran."* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the Stop hook of Codex did not run the unit tests once the level of the end of a turn went from light to standard (code $hook_status)." >&2
-    exit 1
-  fi
-  rm "${app:?}/${unit_test:?}"
-  echo "    end of a turn at the level light: the build and the markers alone in $left s, without container runtime, and the level standard then refuses the unit test that fails"
-
-  started=$SECONDS
-  expect_end_of_turn "$state" "$passed did not run: the end of a turn is at the level standard, with endOfTurn.maxSeconds of hardslice.json at 0. $run_them" "with endOfTurn.maxSeconds at 0"
-  steps=$((SECONDS - started))
-  cat > "$app/$domain_file" <<CODE
-namespace $app_name.Domain.$module;
-
-public static class RoomOpening
-{
-    public static bool IsOpenToday() => DateTime.Today.DayOfWeek != DayOfWeek.Sunday;
-}
-CODE
-  for setting in '{ "level": "standard", "maxSeconds": 0 }' '{ "level": "light" }'; do
-    set_end_of_turn "$setting"
-    run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state"
-    if [[ "$hook_status" != 2 || "$hook_error" != *"error HS010: 'RoomOpening.IsOpenToday'"* ]]; then
-      printf '%s\n' "$hook_error" >&2
-      echo "error: the Stop hook of Codex let the agent finish on HS010 with endOfTurn $setting (code $hook_status)." >&2
-      exit 1
-    fi
-  done
-  rm "${app:?}/${domain_file:?}"
-  echo "    end of a turn limited to 0 s: no integration test runs, the message names them, and HS010 still blocks, as at the level light"
-
-  # The other steps took $steps s: twice as long and 40 s more leave the integration tests the time to start their container.
-  limit=$((steps * 2 + 40))
-  set_end_of_turn "{ \"level\": \"standard\", \"maxSeconds\": $limit }"
-  cat > "$app/$slow_test" <<CODE
-namespace $app_name.IntegrationTests.Features.$module;
-
-public sealed class SlowProbeTests
-{
-    [Fact]
-    public async Task Ignores_its_cancellation()
-    {
-        await File.WriteAllTextAsync("$work/slow-probe-session", DotNet.Testcontainers.Containers.ResourceReaper.DefaultSessionId.ToString("D"), CancellationToken.None);
-        await Task.Delay(TimeSpan.FromMinutes(30), CancellationToken.None);
-    }
-}
-CODE
-  rm -f "$work/slow-probe-session"
-  limited="the end of a turn is at the level standard, limited to $limit s (endOfTurn of hardslice.json). $run_them"
-  started=$SECONDS
-  expect_end_of_turn "$state" "$passed did not run to their end: $limited" "once the integration tests are stopped at $limit s"
-  left=$((SECONDS - started))
-  if [[ ! -s "$work/slow-probe-session" ]] || ((left > limit + 5)); then
-    cat "$work/hook-output" >&2
-    echo "error: the Stop hook of Codex did not stop the integration tests at the limit of $limit s and let the agent finish (code $hook_status, $left s)." >&2
-    exit 1
-  fi
-  if pgrep -f "$app/tests/$app_name.IntegrationTests/bin/.*$app_name.IntegrationTests" > /dev/null; then
-    echo "error: the integration tests of $app_name still run after the Stop hook stopped them at its limit." >&2
-    exit 1
-  fi
-  session="$(cat "$work/slow-probe-session")"
-  for attempt in $(seq 60); do
-    [[ -n "$(docker ps --all --quiet --filter "label=org.testcontainers.session-id=$session")" ]] || break
-    if [[ "$attempt" == 60 ]]; then
-      docker ps --all --filter "label=org.testcontainers.session-id=$session" >&2
-      echo "error: the containers of the integration tests stopped at the limit are still there after 60 s." >&2
-      exit 1
-    fi
-    sleep 1
-  done
-  if compgen -G "$state/hardslice/hooks/passed-*" > /dev/null || compgen -G "$state/hardslice/hooks/targeted-*" > /dev/null; then
-    echo "error: a check whose integration tests were stopped at the limit is recorded as passed." >&2
-    exit 1
-  fi
-  expect_end_of_turn "$state" "nothing that the check reads changed since it last ran. $passed did not run to their end: $limited" "when nothing changed since the integration tests were stopped"
-  echo "    end of a turn limited to $limit s: a slow run stopped after $left s, the agent finishes, its processes and containers are gone, nothing is recorded as passed"
-
-  cat >> "$app/$slow_test" <<CODE
-
-public sealed class FailingProbeTests
-{
-    [Fact]
-    public void Fails_at_once() => Assert.Fail("The failing probe ran before the limit.");
-}
-CODE
-  run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state"
-  if [[ "$hook_status" != 2 || "$hook_error" != *"The failing probe ran before the limit."* ||
-    "$hook_error" != *"==> Running the integration tests of module $module"$'\n'* ||
-    "$hook_error" != *"error: 1 integration test failed before the run was stopped at the limit of the end of a turn, $limit s"* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the Stop hook of Codex did not run the integration tests of module $module alone after those that it stopped, or let the agent finish although one failed before the limit (code $hook_status)." >&2
-    exit 1
-  fi
-  cat > "$app/$slow_test" <<CODE
-namespace $app_name.IntegrationTests.Features.$module;
-
-public sealed class SlowProbeTests
-{
-    [Fact]
-    public void Is_no_longer_slow() => Assert.True(true);
-}
-CODE
-  expect_end_of_turn "$state" "The build, the unit tests, the architecture tests and the integration tests of module $module passed. The integration tests outside every module did not run: $limited" "with the integration tests of module $module, once none is slow"
-  rm "${app:?}/${slow_test:?}"
-  echo "    end of a turn limited to $limit s: the next turns run the integration tests of module $module alone, which block when one fails and pass once none is slow"
-
-  set_end_of_turn '{ "level": "standard", "maxSeconds": 1800 }'
-  run_hook codex Stop "$(codex_payload Stop "" false)" "XDG_DATA_HOME=$state"
-  if [[ "$hook_status" != 0 || "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: the check passed."}' ]] ||
-    ! grep -Eq "^module [0-9.]+ $module\$" "$state"/hardslice/hooks/durations-*.txt; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" "$state"/hardslice/hooks/durations-*.txt >&2
-    echo "error: the Stop hook of Codex did not pass within 1800 s, or did not measure the integration tests of $module (code $hook_status)." >&2
-    exit 1
-  fi
-  echo "    end of a turn limited to 1800 s: the check passes and measures the integration tests of $module: $(tr '\n' ' ' < <(tail -n +2 "$state"/hardslice/hooks/durations-*.txt))"
-  app_git checkout --quiet -- hardslice.json
-  rm -rf "${state:?}"
-}
-
 # The hooks of Codex and Copilot CLI (PB-047), with a domain type of module <module> for HS010. Codex reads the files of an
 # apply_patch in its patch and answers with code 2, as Claude Code; Copilot CLI reads JSON on the standard output with code 0:
 # a denial before an edit, additionalContext after it, a block decision at the end of the turn, and nothing on a passing check.
@@ -2896,7 +2668,7 @@ CODE
   write_targeted_probe "$app_name.IntegrationTests.Features.Rooms"
   run_hook codex Stop "$(codex_payload Stop "" false)"
   if [[ "$hook_status" != 0 || -n "$hook_error" ||
-    "$(cat "$work/hook-output")" != "{\"systemMessage\":\"HardSlice: targeted check passed for module $module, at the level strict of the end of a turn. The integration tests of the other modules did not run. Run scripts/check.sh to run them. The full check runs before the commit.\"}" ]]; then
+    "$(cat "$work/hook-output")" != "{\"systemMessage\":\"HardSlice: targeted check passed for module $module. The full check runs before the commit.\"}" ]]; then
     printf '%s\n' "$hook_error" >&2
     cat "$work/hook-output" >&2
     echo "error: the Stop hook of Codex did not pass a targeted check on module $module after a change of its test folder alone (code $hook_status)." >&2
@@ -2986,7 +2758,6 @@ CODE
   fi
   rm "${app:?}/${probe_test:?}"
   echo "    end hook in git: a change of the test folder of $module alone runs a targeted check, which leaves out a test in the namespace of another module and runs one outside Features, and the pre-commit hook still refuses the commit on the full check"
-  probe_end_of_turn_limit "$module"
 
   printf '# A change of the check\n' >> "$app/scripts/check.sh"
   app_git commit --quiet --no-verify --all --message "Change the check"
@@ -8999,13 +8770,6 @@ probe_blocking_call Bookings
 
 # Group sample-hooks: the modes of the check scripts, the hooks of the agents, the pre-commit hook and the generated CI.
 group_sample_hooks() {
-echo "==> Checking that a solution created at each level of the end of a turn passes the check"
-probe_end_of_turn_option
-
-# PB-174: the probes of the end hook expect the integration tests whatever the load of the machine, but for probe_end_of_turn_limit.
-cp "$app/hardslice.json" "$work/hardslice.json.end-of-turn"
-set_end_of_turn '{ "level": "strict" }'
-
 echo "==> Checking the modes of both check scripts: arguments, --build and the TODO(hardslice): markers"
 probe_check_modes Bookings "src/$app_name/Features/Bookings/ConfirmBooking/ConfirmBooking.cs" "tests/$app_name.IntegrationTests/Features/Bookings/ConfirmBooking/ConfirmBookingTests.cs"
 
@@ -9026,8 +8790,6 @@ probe_analyzer_settings_hooks
 
 echo "==> Checking the pre-commit hook and the CI of $app_name in a git repository: a commit that breaks a rule refused, a compliant one accepted, protected files"
 probe_pre_commit_and_ci Bookings
-
-mv "$work/hardslice.json.end-of-turn" "$app/hardslice.json"
 }
 
 # Group sample-rules, last part: HS000, HS901, HS902, hardslice.json and the analysis modes.
@@ -9846,7 +9608,7 @@ import json, sys
 fresh, upgraded, before = (json.load(open(path, encoding="utf-8")) for path in sys.argv[1:4])
 folders = before["shared"]["allowedFolders"]
 fresh["shared"]["allowedFolders"] = folders + [folder for folder in fresh["shared"]["allowedFolders"] if folder not in folders]
-sys.exit(0 if upgraded == fresh and "routes" in upgraded and upgraded["ci"]["pathsIgnore"] == ["docs/**"] and upgraded["endOfTurn"] == {"level": "standard"} and "Monitoring" in upgraded["shared"]["allowedFolders"] else 1)
+sys.exit(0 if upgraded == fresh and "routes" in upgraded and upgraded["ci"]["pathsIgnore"] == ["docs/**"] and "Monitoring" in upgraded["shared"]["allowedFolders"] else 1)
 PY
   then
     diff "$fresh/hardslice.json" "$app/hardslice.json" >&2 || true

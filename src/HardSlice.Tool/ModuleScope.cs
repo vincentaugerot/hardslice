@@ -10,24 +10,21 @@ namespace HardSlice.Tool;
 // (<App>.Features.<Module>, <App>.Domain.<Module>, or a shorter form such as Features.<Module> or <Module>.Type), or every module
 // does when a global using of the solution names it. A test that calls another module by a route written as text is not seen: the
 // full check, before the commit or in CI, runs it.
-// PB-176: OutsideModules says whether the integration tests outside every module run with those of Tested. The limit of the end of a turn
-// leaves them out first.
-internal sealed partial record ModuleScope(IReadOnlyList<string> Changed, IReadOnlyList<string> Tested, bool OutsideModules = true)
+internal sealed partial record ModuleScope(IReadOnlyList<string> Changed, IReadOnlyList<string> Tested)
 {
     // The scope of the files changed since the full check last passed, or null when one of them lies outside every module folder.
     // files are those of the solution that git sees now, relative to its root.
     public static ModuleScope? Of(Solution solution, IReadOnlyCollection<string> changed, IEnumerable<string> files, Func<string, string?> read)
     {
         var folders = Folders(solution.Name);
-        return changed.All(path => ModuleOf(path, folders) is not null) ? OfModules(solution, changed, files, read) : null;
-    }
+        var changedModules = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var path in changed)
+        {
+            if (ModuleOf(path, folders) is not { } module)
+                return null;
+            changedModules.Add(module);
+        }
 
-    // The modules that these files changed and their readers, whatever the files outside every module folder are, or null when none
-    // lies in a module folder.
-    public static ModuleScope? OfModules(Solution solution, IEnumerable<string> changed, IEnumerable<string> files, Func<string, string?> read)
-    {
-        var folders = Folders(solution.Name);
-        var changedModules = new SortedSet<string>(changed.Select(path => ModuleOf(path, folders)).OfType<string>(), StringComparer.Ordinal);
         if (changedModules.Count == 0)
             return null;
 
@@ -78,24 +75,13 @@ internal sealed partial record ModuleScope(IReadOnlyList<string> Changed, IReadO
         return new ModuleScope([.. changedModules], [.. tested]);
     }
 
-    // The modules that have integration tests: those whose folder in tests/<App>.IntegrationTests/Features/ holds a C# file.
-    public static IReadOnlyList<string> WithIntegrationTests(Solution solution)
-    {
-        var features = new DirectoryInfo(Path.Combine(solution.Root, "tests", $"{solution.Name}.IntegrationTests", "Features"));
-        return features.Exists
-            ? [.. features.EnumerateDirectories()
-                .Where(module => Identifier().IsMatch(module.Name) && module.EnumerateFiles("*.cs", SearchOption.AllDirectories).Any())
-                .Select(module => module.Name).Order(StringComparer.Ordinal)]
-            : [];
-    }
-
-    // The filter of xUnit v3 that runs the integration tests of the tested modules, in the namespace of their folder, and, with
-    // OutsideModules, every integration test outside the namespace of Features.
+    // The filter of xUnit v3 that runs the integration tests of the tested modules, in the namespace of their folder, and every
+    // integration test outside the namespace of Features.
     public string IntegrationTestsQuery(string applicationName)
     {
         var features = $"{applicationName}.IntegrationTests.Features";
         var namespaces = Tested.SelectMany(module => new[] { $"({features}.{module})", $"({features}.{module}.*)" });
-        return $"/*/{string.Join('|', OutsideModules ? namespaces.Append($"(!{features}.*)") : namespaces)}/*/*";
+        return $"/*/{string.Join('|', namespaces)}|(!{features}.*)/*/*";
     }
 
     // The module folders of the solution, each a prefix of the path of a file followed by the name of its module.
