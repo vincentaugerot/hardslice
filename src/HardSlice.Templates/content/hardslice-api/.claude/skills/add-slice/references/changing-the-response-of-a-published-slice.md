@@ -1,0 +1,8 @@
+# Changing the response of a published slice
+
+A slice whose responses a client already reads, such as a site or another application, changes them only by adding to them, so that every request answers what it answered before. No template changes an existing slice: add the field by hand, to the DTO, to its projection or its computation, and to its tests.
+
+- A field added is optional, and left out of the response when it has no value: a nullable parameter of the DTO with `[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]`, such as the dwelling of a household that a request of before does not give, so that the response of that request stays the same, byte for byte. A part added, such as a nested DTO or a list, is the same: `null` and left out when the request does not ask for it, never an empty object nor an empty list that the responses of before did not hold.
+- Never rename, remove or change the type of a field, nor change a code or the meaning of a value: that is a new response, under a new route or a new slice, while the old one keeps serving its clients.
+- The OpenAPI document of the API, `GET /openapi/v1.json`, gives the field as optional without a line of its own, as [The OpenAPI document](the-openapi-document.md) says: tell the user that its clients regenerate their types from it.
+- A test keeps the responses of before: an integration test sends a request of before, without the values that bring the new field, and compares its whole body with the response that the slice served before the change, written in the test, so that the field left out and every other field stay as they were. Another test sends a request that brings the field and asserts it.

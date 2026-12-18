@@ -1,0 +1,8 @@
+# Tests of a module that others extend
+
+The shared database of the tests holds what every module and every test wrote, the reference data that each module creates at start included. A test of a module that other modules extend, such as the lists of values that each module declares, the parts of a purge or the kinds of codes that each module gives, checks only what it declares itself: its own rows, found by their keys, or `ShouldContain`, never `ShouldBe([...])` on everything that a query, a task or a registration returns. Otherwise the first module that declares a list, a part or a kind breaks a test that it never touched.
+
+- The data that a test declares, such as a list of values or a kind of code, takes a key under the prefix `test-`, reserved for the tests, such as `test-colors` or `test-tool`, never a key that a module may declare one day, such as `machine`.
+- A test that must read the whole of a table, such as the count of a purge or of a cycle, takes a database of its own, `await database.CreateIsolatedAsync()`, as `add-slice` says in [The tests of a job over every row that matches a rule](../../add-slice/references/the-tests-of-a-job-over-every-row-that-matches-a-rule.md).
+- The data that a module creates at start, with `hardslice-command --at-start`, is asserted by the keys that the module declares, never as the whole table: the tests of another module may have created other rows before.
+- A test of a module that needs the reference data of another, such as a type of customer that `ValueLists` holds, creates what it needs or completes it, under a key of its own, and reads it again when a concurrent test wrote it first: never rely on the cycle at start of the other module.

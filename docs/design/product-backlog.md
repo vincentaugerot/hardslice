@@ -6878,7 +6878,7 @@ Dans la série du benchmark avec Haiku, trois échecs viennent du même défaut 
 
 ### PB-180 : Raccourcir les consignes et les skills
 
-Statut : à faire. Arbitrage 37. `AGENTS.md` et les six skills font environ 33 000 mots, dont 11 600 pour `add-slice` seule. Déplacer les cas rares vers des fiches lues à la demande, sans perdre une consigne qui évite une erreur connue. Puis proposer au mainteneur de remesurer avec le benchmark.
+Statut : codé le 18/12/2026, CI complète à lancer. Arbitrage 37. Les six skills chargeaient environ 28 400 mots, dont 11 600 pour `add-slice` seule. `SKILL.md` ne garde que les étapes et les cas courants (9 800 mots, dont 4 600 pour `add-slice`). Chaque cas rare a sa fiche dans `references/`, lue seulement quand la tâche le demande, et aucune consigne n'est supprimée. L'effet sur le coût et sur les erreurs n'est pas mesuré : proposer au mainteneur une série du benchmark.
 
 ### PB-181 : Préparer `0.3.0-preview.9`
 

@@ -1,0 +1,5 @@
+# Integration tests of a module
+
+`new AppFactory(database)`, used as is, runs on a host that the tests share in turn, started once: a test of the module creates its own rows, reads only those, and replaces a service of the module, such as a fake of an external effect, in an instance derived with `WithWebHostBuilder`, which starts a host of its own. A store of the module outside the database, such as a folder of files, is given per host in `ConfigureWebHost` of `AppFactory`, as its comment says, and each test writes there under names of its own.
+
+What the module makes slow on purpose in production, for its security, such as the hash of a password by ASP.NET Core Identity or the derivation of a key, is set lower for the integration tests in `ConfigureWebHost` of `AppFactory`, for the environment `IntegrationTests` alone, such as `services.Configure<PasswordHasherOptions>(options => options.IterationCount = 1)` in its `ConfigureTestServices`: never in the code of the application nor in its settings, which production reads. A test of that cost itself, such as the format of a stored hash, reads it from the options of its instance.

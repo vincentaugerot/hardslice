@@ -1,0 +1,11 @@
+# A pipeline behavior or metadata of a module
+
+A behavior that runs around every command without touching the slices, such as a journal of activity that reads `ICurrentUser` of another module, belongs to the module that owns it, never to `Shared/Behaviors`, which never depends on `Features` (HS017). It is an `internal` class of the folder of the module, an `IPipelineBehavior<TCommand, TResponse>` constrained as `TransactionBehavior` is, `where TCommand : ICommand<TResponse>`, registered in `Add<Module>Module` at its stage, whatever the place of the module in `Program.cs`:
+
+```csharp
+services.AddPipelineBehavior(typeof(ActivityLogBehavior<,>), PipelineStage.InTransaction);
+```
+
+`PipelineStage.BeforeValidation` sees every request, those that the validation refuses included, `BeforeTransaction` the valid ones outside any transaction, and `InTransaction` runs around the handler, inside the transaction of the command: what it writes through `AppDbContext` commits with the command, and nothing remains of a command rolled back. Never register it with `AddScoped(typeof(IPipelineBehavior<,>), ...)`, whose place depends on the order of the lines. Its integration tests send a command that succeeds and check what it wrote, and a command that fails after its handler, held with `app.HoldBeforeCommit<TCommand>()` or refused by its aggregate, and check that nothing is left.
+
+What such a module needs to know about each command, such as its label in the journal, is declared by the module of the command, next to its registration, with a record of `Shared/Messaging` that depends on no module, such as `ActivityLabel`: `services.AddCommandMetadata<RenameRoomCommand, ActivityLabel>(new("Room renamed"))`. The reading module receives `ICommandMetadata<ActivityLabel>` and calls `TryGet(typeof(TCommand), out var label)`, and `All` lists every declaration: the module of the command never depends on the reading module, which may be removed with the declarations alone. A second declaration of the same type for one command fails the resolution of `ICommandMetadata<T>`. When every command must declare one, an integration test of the reading module lists the `ICommand<TResponse>` types of the assembly of the application and checks that `All`, resolved from `app.Services`, holds each, so that a new command without declaration fails the check.

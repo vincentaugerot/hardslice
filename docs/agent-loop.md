@@ -74,7 +74,7 @@ Every HardSlice diagnostic and every architecture test failure names its skill b
 | `add-domain-event` | HS009, HS012, HS019, HS020 |
 | `fix-architecture-violation` | HS000, HS001, HS003, HS005, HS006, HS010, HS011, HS017, HS900, HS901 |
 
-Their source is `.claude/skills/`, which Claude Code and Copilot read. The template package copies them into `.agents/skills/`, which Codex and Gemini CLI read. Copilot reads both and keeps one skill per name. Each skill recalls the forbidden workarounds and never edits a protected file.
+Their source is `.claude/skills/`, which Claude Code and Copilot read. The template package copies them into `.agents/skills/`, which Codex and Gemini CLI read. Copilot reads both and keeps one skill per name. `SKILL.md` holds the steps and the common cases. Each rare case, such as a signed webhook or a job at a local time, has a file of its own in `references/`, which the agent reads only when its task has that case. Each skill recalls the forbidden workarounds and never edits a protected file.
 
 ## Before a commit and in CI
 

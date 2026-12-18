@@ -215,7 +215,7 @@ FILES
       echo "error: $name lacks the skill $skill in .claude/skills/ or .agents/skills/." >&2
       exit 1
     fi
-    if ! cmp -s "$root/.claude/skills/$skill/SKILL.md" "$root/.agents/skills/$skill/SKILL.md"; then
+    if ! diff -r "$root/.claude/skills/$skill" "$root/.agents/skills/$skill" > /dev/null; then
       echo "error: the skill $skill of $name differs between .claude/skills/ and .agents/skills/." >&2
       exit 1
     fi
@@ -228,10 +228,12 @@ FILES
         echo "error: the skill $skill of $name cites $cited_path, which $name does not contain." >&2
         exit 1
       fi
-    done < <(grep -o '`\(src\|tests\|docs\|scripts\)/[^`<>[:space:]]*`' "$root/.claude/skills/$skill/SKILL.md" | tr -d '`' | sort -u)
+    done < <(grep -o '`\(src\|tests\|docs\|scripts\)/[^`<>[:space:]]*`' -rh "$root/.claude/skills/$skill" | tr -d '`' | sort -u)
   done
-  if [[ "$(find "$root/.claude/skills" "$root/.agents/skills" -type f | wc -l)" -ne 12 ]]; then
-    echo "error: $name holds other files than the six skills in .claude/skills/ and .agents/skills/." >&2
+  # PB-180: beside SKILL.md, a skill holds its rare cases in references/ and nothing else.
+  if [[ "$(find "$root/.claude/skills" "$root/.agents/skills" -name SKILL.md | wc -l)" -ne 12 ||
+    -n "$(find "$root/.claude/skills" "$root/.agents/skills" -type f ! -name SKILL.md ! -path '*/references/*.md')" ]]; then
+    echo "error: $name holds other files than the six skills and their references in .claude/skills/ and .agents/skills/." >&2
     exit 1
   fi
 }
@@ -7509,7 +7511,7 @@ CODE
 # integration test reads the stops of a saved trip back through the fields. Everything is removed afterwards.
 probe_private_fields() {
   local module="$1"
-  local skill="$app/.claude/skills/add-aggregate/SKILL.md"
+  local skill="$app/.claude/skills/add-aggregate/references/mapping-private-fields.md"
   local migrations="$app_src/Shared/Persistence/Migrations"
   local aggregate="$app/src/$app_name.Domain/$module/Trip.cs"
   local configuration="$app_src/Features/$module/TripConfiguration.cs"
@@ -7524,8 +7526,7 @@ probe_private_fields() {
   echo "==> Applying the example of \"Mapping private fields\" of add-aggregate to the aggregate $module/Trip of $app_name"
   rm -f "$work"/private-fields-*.cs
   awk -v out="$work/private-fields-" '
-    /^## / { section = ($0 == "## Mapping private fields") }
-    section && /^```csharp$/ { block++; inside = 1; next }
+    /^```csharp$/ { block++; inside = 1; next }
     inside && /^```$/ { inside = 0; next }
     inside { print > (out block ".cs") }
   ' "$skill"
@@ -7534,7 +7535,7 @@ probe_private_fields() {
     [[ "$(head -n 1 "$work/private-fields-1.cs")" != "// src/$app_name.Domain/<Module>/TripStop.cs" ]] ||
     [[ "$(head -n 1 "$work/private-fields-2.cs")" != "// src/$app_name.Domain/<Module>/Trip.cs, members added to the generated aggregate" ]] ||
     [[ "$(head -n 1 "$work/private-fields-3.cs")" != "// src/$app_name/Features/<Module>/TripConfiguration.cs, lines added to Configure" ]]; then
-    sed -n '/^## Mapping private fields$/,/^## Never$/p' "$skill" >&2
+    cat "$skill" >&2
     echo "error: \"Mapping private fields\" of add-aggregate in $app_name does not hold the value object TripStop, the members of Trip and the lines of TripConfiguration, in that order ($blocks C# blocks)." >&2
     exit 1
   fi
@@ -9260,7 +9261,7 @@ PY
     "Files of the solution that the template may have moved|src/$name/Shared/Behaviors/DomainExceptionHandler.cs -> src/$name/Shared/Http/DomainExceptionHandler.cs" \
     "Files of the application that differ from the template|AGENTS.md" \
     "Files of the application that differ from the template|src/$name/Program.cs"; do
-    if ! upgrade_list "${expected%%|*}" | grep -Fxq -- "${expected#*|}"; then
+    if ! upgrade_list "${expected%%|*}" | grep -Fx -- "${expected#*|}" > /dev/null; then
       echo "error: dotnet hardslice upgrade did not list ${expected#*|} of $name under '${expected%%|*}'." >&2
       exit 1
     fi
@@ -9275,7 +9276,7 @@ PY
   else
     expected="Files added from the template"
   fi
-  if ! upgrade_list "$expected" | grep -Fxq -- "$snapshot" || ! cmp -s "$fresh/$snapshot" "$app/$snapshot"; then
+  if ! upgrade_list "$expected" | grep -Fx -- "$snapshot" > /dev/null || ! cmp -s "$fresh/$snapshot" "$app/$snapshot"; then
     echo "error: dotnet hardslice upgrade did not list $snapshot of $name under '$expected', or left it different from the snapshot of the template." >&2
     exit 1
   fi
@@ -9596,7 +9597,7 @@ probe_outbox_upgrade() {
     "HardSlice settings merged with the template|hardslice.json" \
     "Files of the application merged with the template|src/$name/Program.cs" \
     "EF Core model snapshots merged with the template entity by entity|$snapshot"; do
-    if ! upgrade_list "${path%%|*}" | grep -Fxq -- "${path#*|}"; then
+    if ! upgrade_list "${path%%|*}" | grep -Fx -- "${path#*|}" > /dev/null; then
       echo "error: dotnet hardslice upgrade did not list ${path#*|} of $name under '${path%%|*}'." >&2
       exit 1
     fi

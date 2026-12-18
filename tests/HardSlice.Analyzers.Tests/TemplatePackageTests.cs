@@ -75,13 +75,18 @@ public sealed class TemplatePackageTests
             PackedFiles(archive, "/hardslice-event/").ShouldBe(EventTemplateFiles.Order(StringComparer.Ordinal));
             PackedFiles(archive, "/hardslice-condition/").ShouldBe(ConditionTemplateFiles.Order(StringComparer.Ordinal));
             // docs/agents/support.md: .claude/skills/ is the only source, the pack copies it into .agents/skills/ for Codex and Gemini CLI.
-            PackedFiles(archive, "/hardslice-api/.claude/skills/").ShouldBe(SkillNames.Select(skill => $"{skill}/SKILL.md").Order(StringComparer.Ordinal));
-            PackedFiles(archive, "/hardslice-api/.agents/skills/").ShouldBe(SkillNames.Select(skill => $"{skill}/SKILL.md").Order(StringComparer.Ordinal));
-            foreach (var skill in SkillNames)
+            var skillsRoot = Path.Combine(templateRoot, ".claude", "skills");
+            var pages = SkillNames.SelectMany(skill => SkillFilesOf(Path.Combine(skillsRoot, skill)))
+                .Select(file => Path.GetRelativePath(skillsRoot, file).Replace('\\', '/'))
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+            PackedFiles(archive, "/hardslice-api/.claude/skills/").ShouldBe(pages);
+            PackedFiles(archive, "/hardslice-api/.agents/skills/").ShouldBe(pages);
+            foreach (var page in pages)
             {
-                var source = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", skill, "SKILL.md"));
-                TemplateEntry(archive, $".claude/skills/{skill}/SKILL.md").ShouldBe(source);
-                TemplateEntry(archive, $".agents/skills/{skill}/SKILL.md").ShouldBe(source, $"The copy of {skill} in .agents/skills/ differs from its source.");
+                var source = File.ReadAllText(Path.Combine(skillsRoot, page));
+                TemplateEntry(archive, $".claude/skills/{page}").ShouldBe(source);
+                TemplateEntry(archive, $".agents/skills/{page}").ShouldBe(source, $"The copy of {page} in .agents/skills/ differs from its source.");
             }
         }
         finally
@@ -585,7 +590,7 @@ public sealed class TemplatePackageTests
     {
         var template = TemplateRoot(FindRepositoryRoot());
         var agents = File.ReadAllText(Path.Combine(template, "AGENTS.md"));
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
 
         agents.ShouldContain("`--every <interval>` or `--daily-at <hh:mm> --time-zone <id>` for one sent at regular intervals or every day (`--retry <delay>x<count>` after a failed cycle)");
         agents.ShouldContain("The same line schedules a command without parameter that keeps its endpoint.");
@@ -628,7 +633,7 @@ public sealed class TemplatePackageTests
         var service = File.ReadAllText(Path.Combine(template, "src", "MyApp", "Shared", "Messaging", "RecurringCommand.cs"));
         var tests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.Tests", "Shared", "Messaging", "RecurringCommandTests.cs"));
         var agents = File.ReadAllText(Path.Combine(template, "AGENTS.md"));
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
 
         service.ShouldContain("public sealed class RecurringCycleContext\n{\n    public RecurringCycle? Current { get; internal set; }\n}");
         service.ShouldContain("services.TryAddScoped<RecurringCycleContext>();");
@@ -645,7 +650,7 @@ public sealed class TemplatePackageTests
     {
         var template = TemplateRoot(FindRepositoryRoot());
         var agents = File.ReadAllText(Path.Combine(template, "AGENTS.md"));
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
 
         agents.ShouldContain("A job decides whether to run through an `IRecurringCommandCondition<TCommand>` in the folder of its slice, checked before each send, which reads options or `AppDbContext` and never writes (HS006)");
         agents.ShouldContain("The setting a job needs is checked there, never by a hosted service that only logs it nor `ValidateOnStart`.");
@@ -663,7 +668,7 @@ public sealed class TemplatePackageTests
     {
         var template = TemplateRoot(FindRepositoryRoot());
         var agents = File.ReadAllText(Path.Combine(template, "AGENTS.md"));
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
         var sheet = File.ReadAllText(Path.Combine(template, "docs", "rules", "HS006.md"));
 
         agents.ShouldContain("Any other hosted service lives in the folder of the slice it triggers, sends each command through `IMediator` in a scope of its own, never writes nor tracks (HS006)");
@@ -685,7 +690,7 @@ public sealed class TemplatePackageTests
     {
         var template = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(template, "AGENTS.md")), noSample);
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
         var service = File.ReadAllText(Path.Combine(template, "src", "MyApp", "Shared", "Messaging", "RecurringCommand.cs"));
         var sheet = File.ReadAllText(Path.Combine(template, "docs", "rules", "HS006.md"));
         const string noEntity = "such as `AnyAsync`, `CountAsync` or a projection to values";
@@ -720,7 +725,7 @@ public sealed class TemplatePackageTests
     {
         var template = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(template, "AGENTS.md")), noSample);
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
         var sheet = File.ReadAllText(Path.Combine(template, "docs", "rules", "HS012.md"));
 
         MarkdownLines(agents).ShouldBeLessThan(150);
@@ -976,7 +981,7 @@ public sealed class TemplatePackageTests
         var template = TemplateRoot(FindRepositoryRoot());
         var cycles = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "RecurringCommandCycles.cs"));
         var agents = File.ReadAllText(Path.Combine(template, "AGENTS.md"));
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
 
         cycles.ShouldContain("public RecurringCommandCycles(AppFactory app, Action<IWebHostBuilder>? configure = null, DateTimeOffset? start = null)");
         cycles.ShouldContain("        Clock = new FakeTimeProvider(start ?? TestInstants.Start);");
@@ -1000,8 +1005,8 @@ public sealed class TemplatePackageTests
         var aggregate = File.ReadAllText(Path.Combine(AggregateTemplateRoot(repositoryRoot), "src", "MyApp.Domain", "ModuleName", "AggregateName.cs"));
         var context = File.ReadAllText(Path.Combine(template, "src", "MyApp", "Shared", "Persistence", "AppDbContext.cs"));
         var agents = File.ReadAllText(Path.Combine(template, "AGENTS.md"));
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
-        var addAggregate = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-aggregate", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
+        var addAggregate = SkillText(Path.Combine(template, ".claude", "skills", "add-aggregate"));
 
         mapping.ShouldContain("        builder.Property<uint>(\"RowVersion\").IsRowVersion();\n");
         mapping.ShouldContain("TransactionBehavior answers it with 409");
@@ -1039,7 +1044,7 @@ public sealed class TemplatePackageTests
         var generated = File.ReadAllText(Path.Combine(AggregateTemplateRoot(repositoryRoot), "tests", "MyApp.IntegrationTests", "Features", "ModuleName",
             "AggregateNameConfigurationTests.cs"));
         var sample = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "Features", "Bookings", "BookingConfigurationTests.cs"));
-        var addAggregate = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-aggregate", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(template, ".claude", "skills", "add-aggregate"));
         string[] assertions =
         [
             "        version.IsShadowProperty().ShouldBeTrue(\n",
@@ -1085,7 +1090,7 @@ public sealed class TemplatePackageTests
         var generated = File.ReadAllText(Path.Combine(AggregateTemplateRoot(repositoryRoot), "tests", "MyApp.IntegrationTests", "Features", "ModuleName",
             "AggregateNameConfigurationTests.cs"));
         var sample = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "Features", "Bookings", "BookingConfigurationTests.cs"));
-        var addAggregate = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-aggregate", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(template, ".claude", "skills", "add-aggregate"));
 
         foreach (var (tests, name) in new[] { (generated, "AggregateName"), (sample, "Booking") })
         {
@@ -1516,7 +1521,7 @@ public sealed class TemplatePackageTests
     {
         var template = TemplateRoot(FindRepositoryRoot());
         var appFactory = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "AppFactory.cs"));
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
         var tests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "HoldBeforeCommitTests.cs"));
 
         appFactory.ShouldContain("public CommitHold HoldBeforeCommit<TCommand>() where TCommand : notnull");
@@ -1564,7 +1569,7 @@ public sealed class TemplatePackageTests
         var appFactory = File.ReadAllText(Path.Combine(integrationTests, "AppFactory.cs"));
         var database = File.ReadAllText(Path.Combine(integrationTests, "PostgresDatabase.cs"));
         var tests = File.ReadAllText(Path.Combine(integrationTests, "AppFactoryTests.cs"));
-        var addModule = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-module", "SKILL.md"));
+        var addModule = SkillText(Path.Combine(template, ".claude", "skills", "add-module"));
 
         appFactory.ShouldContain("public AppFactory(PostgresDatabase database)\n        : this(database, database.Hosts)");
         appFactory.ShouldContain("if (_hosts is null || _borrowedHost is not null || Factories.Count > 0 || _keptHostedServices.Count > 0 || _keptRateLimits\n"
@@ -1598,7 +1603,7 @@ public sealed class TemplatePackageTests
     [Fact]
     public void Add_slice_says_how_to_protect_an_endpoint()
     {
-        var addSlice = File.ReadAllText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", "add-slice"));
 
         addSlice.ShouldContain("its endpoint protected by an authorization policy when only some callers may call it");
         addSlice.ShouldContain("see [Protected endpoints](#protected-endpoints)");
@@ -3808,7 +3813,7 @@ public sealed class TemplatePackageTests
         Evaluated(symbols, "HasListField", new Dictionary<string, string> { ["Fields"] = "Ceiling:Taxation.Money" }).ShouldBe("false");
 
         // add-aggregate names both forms, where the value object lists its fields, its equality and its place across modules.
-        var addAggregate = File.ReadAllText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", "add-aggregate", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", "add-aggregate"));
         addAggregate.ShouldContain("A type followed by `[]` is a list of it, such as `Tiers:CreditRateTier[]`, without `?` after it");
         addAggregate.ShouldContain("A type of the domain of another module is prefixed with that module, such as `Ceiling:Taxation.Money`");
         addAggregate.ShouldContain("for a field such as `Citations:Citation[]`, held as `IReadOnlyList<Citation> Citations`, the template writes the `Equals` and `GetHashCode`");
@@ -3952,7 +3957,7 @@ public sealed class TemplatePackageTests
         samples.ShouldStartWith("using MyApp.Domain.ModuleName;\n#if (HasOtherModuleField)\nFieldUsings\n#endif\n\nnamespace MyApp.Tests.Domain.ModuleName;\n");
         samples.ShouldEndWith("\ninternal static class SamplesClassName\n{\nSampleMethods}\n");
         // The place of the class and the form of its samples, in add-aggregate.
-        var addAggregate = File.ReadAllText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", "add-aggregate", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", "add-aggregate"));
         addAggregate.ShouldContain("\n### Value objects that compose each other\n");
         addAggregate.ShouldContain("--fields Index:PriceIndex,Spending:CategorySpending[] --samples <Module>Samples\n");
         addAggregate.ShouldContain("The class is `tests/MyApp.Tests/Domain/<Module>/<Module>Samples.cs`, an `internal static class` beside the tests of the domain of the module");
@@ -4084,7 +4089,7 @@ public sealed class TemplatePackageTests
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
-        var addAggregate = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-aggregate", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-aggregate"));
 
         agents.Single(line => line.StartsWith("4. Business rules live in the domain", StringComparison.Ordinal))
             .ShouldContain("A rule computed from values, such as a rate, lives in a value object of the module, a `sealed record` that "
@@ -4109,8 +4114,8 @@ public sealed class TemplatePackageTests
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
-        var addAggregate = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-aggregate", "SKILL.md"));
-        var addModule = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-module", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-aggregate"));
+        var addModule = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-module"));
         var sharedRule = File.ReadAllText(Path.Combine(templateRoot, "docs", "rules", "HS017.md"));
         var testRule = File.ReadAllText(Path.Combine(templateRoot, "docs", "rules", "HS018.md"));
 
@@ -4140,7 +4145,7 @@ public sealed class TemplatePackageTests
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
-        var addModule = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-module", "SKILL.md"));
+        var addModule = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-module"));
         var sharedRule = File.ReadAllText(Path.Combine(templateRoot, "docs", "rules", "HS017.md"));
         var extension = File.ReadAllText(Path.Combine(templateRoot, "src", "MyApp", "Shared", "Persistence", "BuiltAtStartServiceCollectionExtensions.cs"));
 
@@ -4166,7 +4171,7 @@ public sealed class TemplatePackageTests
         var integrationTests = Path.Combine(templateRoot, "tests", "MyApp.IntegrationTests");
         var appFactory = File.ReadAllText(Path.Combine(integrationTests, "AppFactory.cs"));
         var builtAtStartTests = File.ReadAllText(Path.Combine(integrationTests, "Shared", "Persistence", "BuiltAtStartTests.cs"));
-        var addModule = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-module", "SKILL.md"));
+        var addModule = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-module"));
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
 
         appFactory.ShouldContain("public static TException StartFailure<TException>(this WebApplicationFactory<Program> app) where TException : Exception");
@@ -4198,9 +4203,9 @@ public sealed class TemplatePackageTests
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
         var skills = Path.Combine(templateRoot, ".claude", "skills");
-        var addAggregate = File.ReadAllText(Path.Combine(skills, "add-aggregate", "SKILL.md"));
-        var addSlice = File.ReadAllText(Path.Combine(skills, "add-slice", "SKILL.md"));
-        var addModule = File.ReadAllText(Path.Combine(skills, "add-module", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(skills, "add-aggregate"));
+        var addSlice = SkillText(Path.Combine(skills, "add-slice"));
+        var addModule = SkillText(Path.Combine(skills, "add-module"));
 
         var composition = Section(addAggregate, "## A computation that composes several value objects");
         composition.ShouldContain("are `private` records nested in the class that uses them");
@@ -4243,8 +4248,8 @@ public sealed class TemplatePackageTests
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
         var skills = Path.Combine(templateRoot, ".claude", "skills");
-        var addAggregate = File.ReadAllText(Path.Combine(skills, "add-aggregate", "SKILL.md"));
-        var addModule = File.ReadAllText(Path.Combine(skills, "add-module", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(skills, "add-aggregate"));
+        var addModule = SkillText(Path.Combine(skills, "add-module"));
 
         var composition = Section(addAggregate, "## A computation that composes several value objects");
         composition.ShouldContain("A module may give values beside its parameters that only the service that composes needs, such as the citations of each value");
@@ -4298,8 +4303,8 @@ public sealed class TemplatePackageTests
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
         var skills = Path.Combine(templateRoot, ".claude", "skills");
-        var addSlice = File.ReadAllText(Path.Combine(skills, "add-slice", "SKILL.md"));
-        var addModule = File.ReadAllText(Path.Combine(skills, "add-module", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(skills, "add-slice"));
+        var addModule = SkillText(Path.Combine(skills, "add-module"));
         var hs018 = File.ReadAllText(Path.Combine(templateRoot, "docs", "rules", "HS018.md"));
 
         string.Join('\n', agents).ShouldContain("Always pass `--route`, relative to the group of the module and named after the resource rather than the use case "
@@ -4328,7 +4333,7 @@ public sealed class TemplatePackageTests
         duplicate.ShouldContain("`await app.WaitUntilAdvisoryLockOfClassAwaitedAsync(<Slice>Handler.LockClass, TestContext.Current.CancellationToken)`");
         addSlice.ShouldContain("follows [A creation whose duplicate answers like a creation](#a-creation-whose-duplicate-answers-like-a-creation)");
 
-        addSlice.ShouldContain("   - two groups of optional filters exclusive of each other, such as the dwelling of a tenant");
+        addSlice.ShouldContain("- two groups of optional filters exclusive of each other, such as the dwelling of a tenant");
         addSlice.ShouldContain("is refused under each field of the group that the slice gained second");
         addSlice.ShouldContain("The domain refuses the same combination too, in the value object that the handler builds");
         addSlice.ShouldContain("`private void HomePrice(Expression<Func<CompareHouseholdsQuery, int?>> price) => RuleFor(price).InclusiveBetween(50_000, 10_000_000);`");
@@ -4427,7 +4432,7 @@ public sealed class TemplatePackageTests
             .GetProperty("condition").GetString()!.ShouldContain("!ReactionOnly");
         File.ReadAllText(Path.Combine(root, "tests", "MyApp.IntegrationTests", "Features", "ReactionModule", "ReactionSlice", "ReactionSliceTests.cs"))
             .ShouldContain("#if (ReactionOnly)");
-        File.ReadAllText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", "add-domain-event", "SKILL.md"))
+        SkillText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", "add-domain-event"))
             .ShouldContain("--reaction-only");
     }
 
@@ -4737,8 +4742,8 @@ public sealed class TemplatePackageTests
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = string.Join('\n', AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample));
-        var addSlice = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-slice", "SKILL.md"));
-        var addModule = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-module", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-slice"));
+        var addModule = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-module"));
 
         agents.ShouldContain("Always pass `--route`, relative to the group of the module and named after the resource rather than the use case");
         addSlice.ShouldContain("Always pass `--route` to a slice with an endpoint, the route of the endpoint relative to the group of the module, named after the resource");
@@ -4840,7 +4845,7 @@ public sealed class TemplatePackageTests
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = string.Join('\n', AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample));
-        var addModule = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-module", "SKILL.md"));
+        var addModule = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-module"));
 
         if (noSample)
             agents.ShouldContain("the public contract `src/MyApp/Features/<Module>/<Module>Module.cs` alone: the templates below create the folder of its domain and its test folders.");
@@ -4857,7 +4862,7 @@ public sealed class TemplatePackageTests
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = string.Join('\n', AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample));
-        var addSlice = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-slice"));
 
         agents.ShouldContain("an invalid request included for a command with parameters.");
         agents.ShouldContain("The tests of a command without parameters cover a failure of the domain, or its success, instead");
@@ -4886,8 +4891,8 @@ public sealed class TemplatePackageTests
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = string.Join('\n', AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample));
         var skills = Path.Combine(templateRoot, ".claude", "skills");
-        var addAggregate = File.ReadAllText(Path.Combine(skills, "add-aggregate", "SKILL.md"));
-        var addSlice = File.ReadAllText(Path.Combine(skills, "add-slice", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(skills, "add-aggregate"));
+        var addSlice = SkillText(Path.Combine(skills, "add-slice"));
 
         agents.ShouldContain("Save early only to translate a database error into a domain exception, or to save a root before a bulk write of its "
             + "children in the same transaction, as `add-aggregate` details.");
@@ -4919,7 +4924,7 @@ public sealed class TemplatePackageTests
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
-        var addAggregate = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-aggregate", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-aggregate"));
 
         var database = agents.SkipWhile(line => line != "## Changing the database").TakeWhile(line => line != "## Running the API").ToArray();
         database.Single(line => line.StartsWith("2. After any mapping change, add a migration.", StringComparison.Ordinal))
@@ -4980,7 +4985,7 @@ public sealed class TemplatePackageTests
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
-        var addAggregate = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-aggregate", "SKILL.md"));
+        var addAggregate = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-aggregate"));
         var hs012 = File.ReadAllText(Path.Combine(templateRoot, "docs", "rules", "HS012.md"));
 
         string[] headings = ["## An aggregate that never changes", "## A value object stored in the row of its entity", "## Rows deleted in bulk"];
@@ -5045,7 +5050,7 @@ public sealed class TemplatePackageTests
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
-        var addSlice = File.ReadAllText(Path.Combine(templateRoot, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-slice"));
         var hs017 = File.ReadAllText(Path.Combine(templateRoot, "docs", "rules", "HS017.md"));
         var appFactory = File.ReadAllText(Path.Combine(templateRoot, "tests", "MyApp.IntegrationTests", "AppFactory.cs"));
 
@@ -5271,7 +5276,7 @@ public sealed class TemplatePackageTests
     [Theory]
     [InlineData("AGENTS.md")]
     [MemberData(nameof(AgentInstructionFiles))]
-    [MemberData(nameof(SkillFiles))]
+    [MemberData(nameof(SkillPages))]
     public void Agent_guidance_links_resolve_to_files_and_headings_of_the_template(string file)
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
@@ -5280,7 +5285,8 @@ public sealed class TemplatePackageTests
             .Select(match => match.Groups["target"].Value)
             .ToArray();
 
-        links.ShouldNotBeEmpty();
+        if (!file.Contains("/references/", StringComparison.Ordinal))
+            links.ShouldNotBeEmpty();
         var broken = new List<string>();
         foreach (var link in links)
         {
@@ -5303,6 +5309,64 @@ public sealed class TemplatePackageTests
     private static readonly string[] FixingSkills = ["extract-to-domain", "fix-architecture-violation"];
     private static readonly string[] SkillNames = [.. GeneratingSkills.Concat(FixingSkills).Order(StringComparer.Ordinal)];
 
+    // PB-180: a skill holds the steps in SKILL.md, which an agent loads whole, and each rare case in a file of references/, which it
+    // reads when the task has the case. This is the skill as one page, for the tests of what it says wherever it says it: the cases
+    // come before Never, in the order of the links of SKILL.md, one heading level deeper, and a link to a case is an anchor.
+    private static string SkillText(string skillFolder)
+    {
+        var skill = File.ReadAllText(Path.Combine(skillFolder, "SKILL.md"));
+        var cases = Regex.Matches(skill, @"^- \[[^\]]+\]\((?<file>references/[^)]+)\)$", RegexOptions.Multiline)
+            .Select(match => Path.Combine(skillFolder, match.Groups["file"].Value))
+            .ToArray();
+        if (cases.Length == 0)
+            return skill;
+
+        var never = skill.IndexOf("\n## Never\n", StringComparison.Ordinal);
+        never.ShouldBeGreaterThan(0, skillFolder);
+        var page = skill[..never] + "\n" + string.Join('\n', cases.Select(OneLevelDeeper)) + skill[never..];
+        var skillsRoot = Path.GetDirectoryName(skillFolder)!;
+        return Regex.Replace(page, @"\]\((?:(?:\.\./)+(?<skill>[a-z-]+)/)?(?:references/)?(?<page>[a-z-]+)\.md(?:#(?<anchor>[a-z0-9-]+))?\)", link =>
+        {
+            var other = link.Groups["skill"].Success ? link.Groups["skill"].Value : null;
+            var file = Path.Combine(other is null ? skillFolder : Path.Combine(skillsRoot, other), "references", link.Groups["page"].Value + ".md");
+            if (!File.Exists(file))
+                return link.Value;
+            var title = File.ReadLines(file).First()[2..].ToLowerInvariant();
+            var anchor = link.Groups["anchor"].Success ? link.Groups["anchor"].Value : Regex.Replace(title, @"[^\w\- ]", "").Replace(' ', '-');
+            return other is null ? $"](#{anchor})" : $"](../{other}/SKILL.md#{anchor})";
+        });
+    }
+
+    private static string OneLevelDeeper(string file)
+    {
+        var fenced = false;
+        return string.Join('\n', File.ReadAllLines(file).Select(line =>
+        {
+            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
+                fenced = !fenced;
+            return !fenced && line.StartsWith('#') ? "#" + line : line;
+        })) + "\n";
+    }
+
+    private static IEnumerable<string> SkillFilesOf(string skillFolder) =>
+        Directory.EnumerateFiles(skillFolder, "*.md", SearchOption.AllDirectories)
+            .OrderBy(file => Path.GetFileName(file) != "SKILL.md")
+            .ThenBy(file => file, StringComparer.Ordinal);
+
+    // Every file of the skills, SKILL.md and references/.
+    public static TheoryData<string> SkillPages()
+    {
+        var root = TemplateRoot(FindRepositoryRoot());
+        var files = new TheoryData<string>();
+        foreach (var skill in SkillNames)
+        {
+            foreach (var file in SkillFilesOf(Path.Combine(root, ".claude", "skills", skill)))
+                files.Add(Path.GetRelativePath(root, file).Replace('\\', '/'));
+        }
+
+        return files;
+    }
+
     public static TheoryData<string> SkillFiles()
     {
         var files = new TheoryData<string>();
@@ -5320,6 +5384,22 @@ public sealed class TemplatePackageTests
         return [.. Regex.Matches(list.Split(". ")[0], "`(?<path>[^`]+)`").Select(match => match.Groups["path"].Value)];
     }
 
+    // PB-180: an agent loads the whole of SKILL.md for each use of the skill. The four long ones held up to 11 650 words: a case that most
+    // tasks do not have goes to references/, and SKILL.md links to each of its files, or no agent would ever read it.
+    [Fact]
+    public void A_skill_stays_short_and_links_to_each_of_its_references()
+    {
+        var skillsRoot = Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills");
+
+        foreach (var skill in SkillNames)
+        {
+            var text = File.ReadAllText(Path.Combine(skillsRoot, skill, "SKILL.md"));
+            text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length.ShouldBeLessThan(5000, $"{skill} is long again: move its rare cases to references/.");
+            foreach (var reference in SkillFilesOf(Path.Combine(skillsRoot, skill)).Skip(1))
+                text.ShouldContain($"](references/{Path.GetFileName(reference)})", Case.Sensitive, $"{skill} never sends an agent to {Path.GetFileName(reference)}.");
+        }
+    }
+
     // The Agent Skills format: a header with the name of the folder (lowercase words and hyphens, at most 64 characters) and a
     // description of at most 1024 characters, which says what the skill does and when to use it. The template holds the source
     // only: the pack writes .agents/skills/.
@@ -5333,6 +5413,7 @@ public sealed class TemplatePackageTests
         Directory.EnumerateFiles(skillsRoot, "*", SearchOption.AllDirectories)
             .Select(file => Path.GetRelativePath(skillsRoot, file).Replace('\\', '/'))
             .Order(StringComparer.Ordinal)
+            .Where(file => !file.Contains("/references/", StringComparison.Ordinal))
             .ShouldBe(SkillNames.Select(skill => $"{skill}/SKILL.md"));
 
         foreach (var skill in SkillNames)
@@ -5373,7 +5454,7 @@ public sealed class TemplatePackageTests
     public void Skill_generates_its_element_with_dotnet_new_commands_that_exist_in_the_package(string skill, string template)
     {
         var repositoryRoot = FindRepositoryRoot();
-        var text = File.ReadAllText(Path.Combine(TemplateRoot(repositoryRoot), ".claude", "skills", skill, "SKILL.md"));
+        var text = SkillText(Path.Combine(TemplateRoot(repositoryRoot), ".claude", "skills", skill));
         var commands = Regex.Matches(text, @"dotnet new (?<template>[\w-]+)(?<arguments>(?:[ ]+(?:--[a-z-]+|[^\s`'""-][^\s`'""]*))*)")
             .Select(match => (Template: match.Groups["template"].Value, Arguments: match.Groups["arguments"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries)))
             .ToArray();
@@ -5411,7 +5492,7 @@ public sealed class TemplatePackageTests
     [InlineData("fix-architecture-violation")]
     public void Fixing_skill_reads_the_message_and_runs_the_check(string skill)
     {
-        var text = File.ReadAllText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", skill, "SKILL.md"));
+        var text = SkillText(Path.Combine(TemplateRoot(FindRepositoryRoot()), ".claude", "skills", skill));
 
         Regex.Matches(text, @"dotnet new ").ShouldBeEmpty($"{skill} generates no element: the skills that do are named instead.");
         text.ShouldContain("Read the message");
@@ -5454,7 +5535,7 @@ public sealed class TemplatePackageTests
 
     // A skill cites only paths of a solution generated with or without --no-sample: never the Bookings sample.
     [Theory]
-    [MemberData(nameof(SkillFiles))]
+    [MemberData(nameof(SkillPages))]
     public void Every_path_a_skill_cites_exists_in_a_solution_generated_without_the_sample(string file)
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
@@ -5471,7 +5552,8 @@ public sealed class TemplatePackageTests
             .Distinct()
             .ToArray();
 
-        citedPaths.ShouldContain("AGENTS.md");
+        if (file.EndsWith("/SKILL.md", StringComparison.Ordinal))
+            citedPaths.ShouldContain("AGENTS.md");
         citedPaths
             .Where(path => !File.Exists(Path.Combine(templateRoot, path)) && !Directory.Exists(Path.Combine(templateRoot, path)))
             .ShouldBeEmpty($"{file} cites paths that the generated solution does not contain.");
@@ -5666,7 +5748,7 @@ public sealed class TemplatePackageTests
         var forwardedHeaders = File.ReadAllText(Path.Combine(http, "ForwardedHeadersServiceCollectionExtensions.cs"));
         var appFactory = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "AppFactory.cs"));
         var sheet = File.ReadAllText(Path.Combine(template, "docs", "rules", "HS015.md"));
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
         var gettingStarted = File.ReadAllText(Path.Combine(repository, "docs", "getting-started.md"));
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(template, "AGENTS.md")), noSample);
         using var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(template, "src", "MyApp", "appsettings.json")));
@@ -5869,7 +5951,7 @@ public sealed class TemplatePackageTests
         var transformerTests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.Tests", "Shared", "Http", "ApiDocumentServiceCollectionExtensionsTests.cs"));
         var fieldNameTests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.Tests", "Shared", "Http", "ValidationFieldNamesTests.cs"));
         var sheet = File.ReadAllText(Path.Combine(template, "docs", "rules", "HS015.md"));
-        var addSlice = File.ReadAllText(Path.Combine(template, ".claude", "skills", "add-slice", "SKILL.md"));
+        var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(template, "AGENTS.md")), noSample);
 
         // The package of the application, at the version that the repository compiles the reference against.

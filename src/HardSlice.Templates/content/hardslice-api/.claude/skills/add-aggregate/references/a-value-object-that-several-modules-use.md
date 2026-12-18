@@ -1,0 +1,3 @@
+# A value object that several modules use
+
+The domain belongs to no module (HS012): every module may use any type of `src/MyApp.Domain/`. A value object that several modules use, such as an amount of money or a rate, is generated in the module that owns its concept, the one whose rules it carries, and the other modules use it from its namespace, `MyApp.Domain.<Module>`. When none owns it more than the others, it stays in the first module that needed it: moving it later is a rename of its namespace, without a rule to change. A value object of another module that holds it names it with its module in `--fields`, such as `Ceiling:Taxation.Money`, and its file and its tests take `using MyApp.Domain.Taxation;`.
