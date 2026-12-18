@@ -6882,7 +6882,7 @@ Statut : terminé le 18/12/2026. Arbitrage 37. Les six skills chargeaient enviro
 
 ### PB-181 : Préparer `0.3.0-preview.9`
 
-Statut : version préparée le 18/12/2026, avec la section du changelog. **L'étiquette et la publication attendent PB-182 à PB-184 (arbitrage 38), PB-185 et PB-186 (arbitrage 39), puis l'accord du mainteneur.**
+Statut : version préparée le 18/12/2026, avec la section du changelog. PB-182 à PB-184 (arbitrage 38), PB-185 et PB-186 (arbitrage 39) sont terminés. **L'étiquette et la publication attendent l'accord du mainteneur.**
 
 ### Arbitrage du 18/12/2026 : trois points à solidifier avant l'étiquette
 
@@ -6929,6 +6929,29 @@ Statut : terminé le 18/12/2026. Arbitrage 39. Documentation seule : ni règle, 
 - README des paquets : `HardSlice.Analyzers` n'annonce plus HS009, supprimée par PB-184, et `HardSlice.Tool` dit de quel état part `check --changed` depuis PB-182.
 - `docs/rules.md` : les 60 runs avec consignes finissent sans règle enfreinte, ce qui n'est pas « aucune enfreinte », puisque les hooks de C ont signalé des HS015 passagers. L'application générée a un `Dockerfile`, que la page niait.
 - Les README des démonstrations et le plan n'annoncent plus le benchmark comme à venir.
+
+### PB-186 : Mesurer `0.3.0-preview.9` avec Haiku 5.5
+
+Statut : terminé le 18/12/2026, en local, rien n'est poussé. Arbitrage 39. 15 runs de la configuration C, « guidance and checks », comparés aux 15 de la série précédente sur `0.3.0-preview.7`. Protocole figé avant le premier run dans `bench/series/haiku-5-5-preview9.md`, résultats dans `bench/results/2026-12-18-haiku-5-5-preview9/`.
+
+| Par séquence (s1, s2, s3) | `0.3.0-preview.7` | `0.3.0-preview.9` | Lecture |
+|---|---|---|---|
+| Violations de conception à la fin | 0, 0, 0 | 0, 0, 0 | pas de différence nette |
+| Tâches réussies, sur cinq | 5, 4, 4 | 5, 5, 5 | pas de différence nette |
+| Régressions | 0, 0, 0 | 0, 0, 0 | pas de différence nette |
+| Coût en USD | 1,71, 1,79, 1,60 | 1,76, 1,97, 2,02 | pas de différence nette |
+| Tours | 228, 214, 219 | 246, 229, 270 | nettement plus |
+
+- **La qualité tient** : 15 tâches réussies sur 15, sans violation de conception ni de forme.
+- **Aucune économie** : 5,74 USD contre 5,09, soit 13 % de plus. La différence n'est pas nette selon la règle fixée d'avance, mais de 0,03 USD seulement.
+- **Les deux réussites de plus viennent du code généré.** Le test du décalage `+05:00` passe grâce à `UtcParametersInterceptor`, et les slices de l'agent ne convertissent toujours pas les dates. Sans ce test, les deux versions réussissent 15 tâches sur 15.
+- **Pourquoi le coût ne baisse pas** : le premier appel envoie 17 % de jetons en moins, mais Haiku 5.5 coûte cinq fois plus cher au-delà de 100 000 jetons de contexte, et ces appels font environ neuf dixièmes du coût dans les deux séries. Les tâches longues les atteignent par le code lu et la sortie des commandes, pas par les consignes. L'agent a aussi lancé lui-même `dotnet build` ou `dotnet test` dans 90 commandes contre 24. La série ne peut attribuer aucun de ces effets à un changement précis.
+- **Sans hook, l'agent a lancé la vérification dans les 15 runs** : 21 fois `--changed`, 32 fois `--build`, jamais la complète. Chaque run finit sur une vérification passée. Quatre `--changed` ont échoué, dans trois runs, sur de vrais défauts vus par les tests de la solution. Aucune règle de HardSlice n'a rien signalé.
+- **Fiches `references/`** : 23 lectures dans 11 runs sur 15, de 10 fiches différentes.
+- Le banc accepte une liste de configurations et un préfixe d'images (`BENCH_CONFIGS`, `BENCH_IMAGES`), des paquets locaux (`docker/build-local.sh`) et compare deux séries (`compare.py`). Les tableaux des deux premières séries ressortent identiques.
+- Friction relevée, en section 9 : la sortie d'un test d'intégration qui échoue.
+
+Décision prévue par le protocole : publier, sans promettre d'économie.
 
 ## 8. Incréments suivants
 
@@ -6979,6 +7002,7 @@ Statut : terminé le 18/12/2026. Arbitrage 39. Documentation seule : ni règle, 
 | Comparaison d'une slice existante à la forme de son template (`--dry-run`), vue par Ottawa vs Gatineau | à arbitrer (arbitrage 30) : régénérer en déplaçant la slice marche, comme pour `CompareHouseholds` |
 | Option `--built-at-start <Service>` de `hardslice-module`, qui écrit l'enregistrement d'un service construit au démarrage et ses tests, vue par Ottawa (3.14) | à arbitrer sur un second cas : écarté par l'arbitrage 31, l'enregistrement tient en une ligne qu'`add-module` donne |
 | Instantané des réponses d'une slice dans `AppFactory` (horloge fixée, limites levées, dossier des instantanés, variable qui les régénère), vu par Ottawa (5.2) | à arbitrer sur un second cas (arbitrage 31) |
+| Sortie courte de `check` quand un test d'intégration échoue : le nom du test et son message sont mêlés aux journaux de l'application, plus de 3 200 lignes dans un run du benchmark (PB-186). Un agent a mis trois commandes à trouver le test, un autre a relancé toute la vérification | à arbitrer : chaque ligne lue grossit le contexte, donc le coût |
 | Méthode `ToQueryString()` générée sur la requête d'une slice, vue par Ottawa (4.2) | à arbitrer sur un second cas : la consigne de PB-136 suffit d'ici là (arbitrage 31) |
 | Option qui ajoute un champ au DTO d'une slice existante, vue par Ottawa (4.8) | à arbitrer avec l'option qui ajoute un champ à un objet valeur (arbitrage 31) |
 | Objet valeur calculé sur des collections par un service du module (constructeur privé, fabrique statique, tests qui lui donnent des listes), vu par Ghostline (17/11/2026) | à arbitrer sur un second cas (arbitrage 32) |
