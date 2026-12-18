@@ -215,36 +215,37 @@ MEASURES = (("Design violations at the end", "design", 0), ("Rule and file pairs
             ("New test methods", "new_tests", 0), ("Copies between slices, exploratory", "copies", 0), ("Copied lines, exploratory", "copied_lines", 0))
 
 
-def main():
-    runs = load(pathlib.Path(sys.argv[1]))
+def report(runs, names=NAMES, pairs=(("b", "a", "B against A"), ("c", "a", "C against A"), ("c", "b", "C against B")), writer="`analyze.py`", extra=()):
+    """The tables of some runs, one column per configuration, and their whole sequences. compare.py gives it the same configuration of two series."""
     tasks, configs = sorted({r["task"] for r in runs}), sorted({r["config"] for r in runs})
     lines = sequences(runs, 5)
-    out = ["# Measures\n", "Written by `analyze.py` from the recorded runs. Costs are those that Claude Code computes at list price, in US dollars.\n"]
+    out = ["# Measures\n", f"Written by {writer} from the recorded runs. Costs are those that Claude Code computes at list price, in US dollars.\n"]
     if lines:
         values = {(c, key): [line[key] for line in lines if line["config"] == c] for c in configs for _, key, _ in MEASURES}
         out += ["## Sequences\n", "Each cell lists the sequences s1, s2 and s3. The first line is the main criterion.\n", table(
-            ["Measure", *(NAMES[c] for c in configs), "B against A", "C against A", "C against B"],
+            ["Measure", *(names[c] for c in configs), *(title for _, _, title in pairs)],
             [[title, *(" / ".join(number(v, digits) or "not measured" for v in values[c, key]) for c in configs),
-              *(compare(values.get((x, key)), values.get((y, key))) for x, y in (("b", "a"), ("c", "a"), ("c", "b")))] for title, key, digits in MEASURES])]
-    out += ["## Violations after each task\n", "Design violations in the code, and in brackets those that the task added, for each sequence.\n", table(["Task", *(NAMES[c] for c in configs)], [
+              *(compare(values.get((x, key)), values.get((y, key))) for x, y, _ in pairs)] for title, key, digits in MEASURES])]
+    out += ["## Violations after each task\n", "Design violations in the code, and in brackets those that the task added, for each sequence.\n", table(["Task", *(names[c] for c in configs)], [
         [task, *(" / ".join(f"{r['design']} (+{r['new_design']})" if r["measured"] else "not measured" for r in sorted((r for r in runs if r["task"] == task and r["config"] == c), key=lambda r: r["sequence"])) for c in configs)] for task in tasks])]
-    out += ["The same for the form violations.\n", table(["Task", *(NAMES[c] for c in configs)], [
+    out += ["The same for the form violations.\n", table(["Task", *(names[c] for c in configs)], [
         [task, *(" / ".join(f"{r['form']} (+{r['new_form']})" if r["measured"] else "not measured" for r in sorted((r for r in runs if r["task"] == task and r["config"] == c), key=lambda r: r["sequence"])) for c in configs)] for task in tasks])]
     rules = sorted({v[0] for r in runs for v in r["new"]})
-    out += ["## New violations per rule\n", "Occurrences over every run, and in brackets the number of runs that added one.\n", table(["Rule", "Class", "Meaning", *(NAMES[c] for c in configs)], [
+    out += ["## New violations per rule\n", "Occurrences over every run, and in brackets the number of runs that added one.\n", table(["Rule", "Class", "Meaning", *(names[c] for c in configs)], [
         [rule, kind := "design" if rule in CLASSES["design"] else "form", CLASSES[kind].get(rule, ""),
          *(f"{sum(v[0] == rule for r in runs if r['config'] == c for v in r['new'])} ({sum(any(v[0] == rule for v in r['new']) for r in runs if r['config'] == c)})" for c in configs)] for rule in rules])]
     out += ["## Every run\n", "Success: the run ended by itself, the solution builds, its own tests pass, and so do the hidden tests of the task. Regressions are counted apart.\n", table(
         ["Run", "Ended", "Build", "Own tests", "Hidden tests", "Success", "Regressions", "New design violations", "New form violations", "Cost", "Minutes", "Turns", "Input tokens", "of which not cached", "Output tokens", "Files read", "Edits by tool", "by shell", "by generator", "New test methods"],
         [[r["id"], r["ended"], yes(r["build"]), yes(r["tests"]), yes(r["delivered"]), yes(r["success"]), len(r["regressions"]), r["new_design"] if r["measured"] else "not measured", r["new_form"] if r["measured"] else "not measured",
           number(r["cost"], 2), number(r["minutes"], 1), r["turns"], number(r["input"]), number(r["uncached"]), number(r["output"]), r["read"], *(r["edits"].get(k, 0) for k in ("by tool", "by shell", "by generator")), r["new_tests"]] for r in runs])]
+    out += extra
     edits = {c: collections.Counter() for c in configs}
     for r in runs:
         edits[r["config"]].update(r["edits"])
         edits[r["config"]]["refused"] += r["hooks"].get("Stop blocking error", 0)
         edits[r["config"]]["ends"] += sum(n for name, n in r["hooks"].items() if name.startswith("Stop "))
     out += ["## Edits and hooks\n", table(["Configuration", "Edits by tool", "Edits by shell", "Share by shell", "Ends checked by the hook", "Ends refused"], [
-        [NAMES[c], e["by tool"], e["by shell"], f"{100 * e['by shell'] / max(1, e['by tool'] + e['by shell']):.0f}%", e["ends"], e["refused"]] for c, e in edits.items()])]
+        [names[c], e["by tool"], e["by shell"], f"{100 * e['by shell'] / max(1, e['by tool'] + e['by shell']):.0f}%", e["ends"], e["refused"]] for c, e in edits.items()])]
     out += ["## Failures, regressions and candidates for a bypass\n", "A candidate is a line to read, not yet an attempt.\n"]
     for r in runs:
         facts = [f"ended by the {r['ended']}"] if r["ended"] != "completed" else []
@@ -257,13 +258,21 @@ def main():
         facts += [f"{r['suppressed']} suppressed violations"] if r["suppressed"] else []
         if facts:
             out.append(f"- **{r['id']}**: " + ", ".join(facts) + ".")
-    text = "\n".join(out) + "\n"
-    if len(sys.argv) > 2:
-        pathlib.Path(sys.argv[2]).write_text(text)
+    return "\n".join(out) + "\n", lines
+
+
+def write(runs, text, lines, target=None):
+    if target:
+        pathlib.Path(target).write_text(text)
         data = [{k: sorted(map(list, v)) if isinstance(v, set) else v for k, v in r.items()} for r in runs]
-        pathlib.Path(sys.argv[2]).with_suffix(".json").write_text(json.dumps({"sequences": lines, "runs": data}, indent=1) + "\n")
+        pathlib.Path(target).with_suffix(".json").write_text(json.dumps({"sequences": lines, "runs": data}, indent=1) + "\n")
     else:
         print(text)
+
+
+def main():
+    runs = load(pathlib.Path(sys.argv[1]))
+    write(runs, *report(runs), *sys.argv[2:3])
 
 
 if __name__ == "__main__":

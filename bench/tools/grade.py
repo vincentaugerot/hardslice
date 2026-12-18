@@ -19,6 +19,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 TRUSTED = pathlib.Path("/work/RoomBooking")
+# The rules of every version measured so far. HS009, HS019 and HS901 are gone since 0.3.0-preview.9, whose analyzers ignore their lines.
 ANALYZER_RULES = ["HS000", "HS003", "HS004", "HS005", "HS006", "HS007", "HS008", "HS009", "HS010", "HS011", "HS015", "HS016", "HS019", "HS020",
                   "HS900", "HS901", "HS902"]
 TEST_PROJECTS = ["RoomBooking.Tests", "RoomBooking.IntegrationTests"]

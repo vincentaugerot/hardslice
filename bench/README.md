@@ -15,11 +15,12 @@ The first results, with Claude Sonnet 5.5, are in [results/2026-12-16-sonnet-5-5
 | `tasks/<task>/reference/` | The files of a solution that passes them, over the reference of the previous task. |
 | `configs/` | `make.py` derives A and B from C. [removals.md](configs/removals.md), `a.diff` and `b.diff` show each removal. |
 | `series/` | The protocol of each series after the first: what it changes, and how it is read, decided before its runs. |
-| `docker/` | The images, one per configuration, with their pinned versions. |
+| `docker/` | The images, one per configuration, with their pinned versions. `build-local.sh` builds the one of C from packages that NuGet.org does not serve yet. |
 | `run.py` | Runs and grades, one run after the other, and resumes after an interruption. |
 | `tools/` | `grade.py` grades a solution: build, tests, hidden tests, violations, changes. `duplication.py` finds the copies between slices. |
 | `results/` | The results of each series, with every run. |
 | `analyze.py` | Writes the tables from the recorded runs. `rules.json` says which rules are about design and which about form. |
+| `compare.py` | Writes the same tables for one configuration in two series, with the checks that the agent started and the sheets that it read. |
 
 ## Run it
 
@@ -41,5 +42,16 @@ Another series runs the same tasks in the same order with another model, from th
 bench/docker/build.sh /var/tmp/hsbench-haiku /var/tmp/hsbench/apps
 BENCH_MODEL=claude-haiku-5-5 BENCH_MAX_COST=20 python3 bench/run.py run /var/tmp/hsbench-haiku
 ```
+
+A third series runs configuration C alone, on packages that were not published yet, from images of its own. `BENCH_IMAGES` gives their prefix and `BENCH_CONFIGS` the configurations that run, in the same order:
+
+```bash
+bench/docker/build-local.sh /var/tmp/hsbench-preview9 <folder of the packages> 0.3.0-preview.9 hsbench-preview9
+export BENCH_MODEL=claude-haiku-5-5 BENCH_MAX_COST=7 BENCH_CONFIGS=c BENCH_IMAGES=hsbench-preview9
+python3 bench/run.py run /var/tmp/hsbench-preview9
+python3 bench/compare.py /var/tmp/hsbench-haiku/runs 0.3.0-preview.7 /var/tmp/hsbench-preview9/runs 0.3.0-preview.9
+```
+
+It starts the Docker daemons of its runs from the volume `hsbench-images`, and counts the copies with the image `hsbench/duplication`, both made by `build.sh`.
 
 The work folder stays outside the repository. The launcher gives the container the access token of the local Claude Code login through its environment, and replaces it in every file it keeps.

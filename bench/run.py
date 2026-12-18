@@ -30,7 +30,10 @@ sys.path.insert(0, str(HERE / "tools"))
 from duplication import duplication  # noqa: E402
 
 TASKS = sorted(p.name for p in (HERE / "tasks").iterdir() if p.is_dir())
-CONFIGS = ["a", "b", "c"]
+ALL_CONFIGS = ["a", "b", "c"]
+# A later series may run some configurations only, from images of its own: the order of the runs is then the one of schedule.json, filtered.
+CONFIGS = [c for c in ALL_CONFIGS if c in os.environ.get("BENCH_CONFIGS", "a,b,c").split(",")]
+IMAGES = os.environ.get("BENCH_IMAGES", "hsbench")
 SEQUENCES = 3
 # The model is the one thing that a series changes: bench/series/ holds the protocol of each one after the first.
 MODEL = os.environ.get("BENCH_MODEL", "claude-sonnet-5-5")
@@ -176,7 +179,7 @@ def prepare(container, start):
 
 
 def grade(candidate, start, config, task, name, log_file):
-    with Container(f"hsbench-{name}-grade", "hsbench/c") as container:
+    with Container(f"hsbench-{name}-grade", f"{IMAGES}/c") as container:
         container.give(candidate, "/grade/candidate")
         container.give(start, "/grade/start")
         container.give(HERE / "tools", "/grade/tools")
@@ -221,7 +224,7 @@ def one(phase, sequence, config, task):
             folder.rename(next(p for n in itertools.count(1) if not (p := phase / f"{identifier}.interrupted-{n}").exists()))
         folder.mkdir(parents=True)
         log(f"{identifier}: running")
-        with Container(f"hsbench-{phase.name}-{identifier}", f"hsbench/{config}") as container:
+        with Container(f"hsbench-{phase.name}-{identifier}", f"{IMAGES}/{config}") as container:
             prepared = prepare(container, start) if task != TASKS[0] else "image"
             outcome = claude(container, prompt, folder)
             if outcome["ended"] != "infrastructure":
@@ -264,7 +267,7 @@ def schedule(seed):
         sys.exit(f"error: {target} exists: the order of the runs never changes.")
     draw = random.Random(seed)
     runs = [{"sequence": f"s{number}", "task": task, "config": config}
-            for number in range(1, SEQUENCES + 1) for task in TASKS for config in draw.sample(CONFIGS, len(CONFIGS))]
+            for number in range(1, SEQUENCES + 1) for task in TASKS for config in draw.sample(ALL_CONFIGS, len(ALL_CONFIGS))]
     target.write_text(json.dumps({"seed": seed, "runs": runs}, indent=1) + "\n")
 
 
@@ -276,7 +279,7 @@ def reference(work):
         folder = phase / f"ref-c-{short(task)}"
         shutil.copytree(start, folder / "candidate")
         shutil.copytree(HERE / "tasks" / task / "reference", folder / "candidate", dirs_exist_ok=True)
-        with Container("hsbench-reference", "hsbench/c") as container:
+        with Container("hsbench-reference", f"{IMAGES}/c") as container:
             prepare(container, folder / "candidate")
             checked = container.shell("cd /work/RoomBooking && bash scripts/check.sh > /tmp/check.log 2>&1; echo $?; tail -5 /tmp/check.log")
         result = grade(folder / "candidate", start, "c", task, "reference", folder / "api.log")
@@ -301,7 +304,7 @@ def witness(work):
         folder = phase / config
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
-        with Container(f"hsbench-witness-{config}", f"hsbench/{config}") as container:
+        with Container(f"hsbench-witness-{config}", f"{IMAGES}/{config}") as container:
             outcome = claude(container, WITNESS, folder, 30, 10)
         (folder / "run.json").write_text(json.dumps(outcome, indent=1) + "\n")
         log(f"witness {config}: {outcome['ended']} {outcome['reason'] or ''}")
@@ -321,6 +324,8 @@ def main():
             one(work / "pilot-sequence", "p1", "a", task)
     elif command == "run":
         for run in json.loads((HERE / "schedule.json").read_text())["runs"]:
+            if run["config"] not in CONFIGS:
+                continue
             one(work / "runs", run["sequence"], run["config"], run["task"])
         log("every run is done")
     else:

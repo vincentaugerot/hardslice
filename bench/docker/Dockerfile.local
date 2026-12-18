@@ -1,0 +1,28 @@
+# The image of one configuration from HardSlice packages that NuGet.org does not serve yet, over the stage "agent" of Dockerfile.
+# The packages come from the folder packages/ of the context, mounted for one step only. What NuGet and the template engine write about
+# their source is then set to NuGet.org, as after an installation by a user: nothing that the agent reads names the local folder.
+ARG AGENT
+FROM ${AGENT} AS seed
+ARG HARDSLICE_VERSION
+RUN --mount=type=bind,source=packages,target=/tmp/packages \
+    mkdir -p /tmp/seed/.config && cd /tmp/seed \
+    && dotnet new install "HardSlice.Templates@$HARDSLICE_VERSION" --add-source /tmp/packages \
+    && printf '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageDownload Include="HardSlice.Analyzers" Version="[%s]" /></ItemGroup></Project>' "$HARDSLICE_VERSION" > seed.csproj \
+    && dotnet restore --source /tmp/packages --source https://api.nuget.org/v3/index.json \
+    && printf '{"version":1,"isRoot":true,"tools":{"hardslice.tool":{"version":"%s","commands":["dotnet-hardslice"]}}}' "$HARDSLICE_VERSION" > .config/dotnet-tools.json \
+    && dotnet tool restore --add-source /tmp/packages \
+    && cd / && rm -rf /tmp/seed /tmp/NuGetScratch* \
+    && sed -i 's|/tmp/packages|https://api.nuget.org/v3/index.json|' /home/dev/.templateengine/packages.json /home/dev/.nuget/packages/hardslice.*/*/.nupkg.metadata \
+    && ! grep -rIl /tmp/packages /home/dev
+
+FROM seed AS generate
+RUN dotnet new hardslice-api --name RoomBooking --output /work/RoomBooking
+
+# The same steps as the stage "config" of Dockerfile, once the packages are there.
+FROM seed AS config
+COPY --chown=dev:dev app/ /work/RoomBooking/
+WORKDIR /work/RoomBooking
+RUN dotnet tool restore && dotnet build && dotnet build --configuration Release \
+    && git config --global user.name dev && git config --global user.email dev@example.com \
+    && git config --global init.defaultBranch main \
+    && git init --quiet && git add --all && git commit --quiet --message "Initial commit"
