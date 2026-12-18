@@ -6808,7 +6808,7 @@ La CI complète vient à la fin de la série, après PB-177, avec l'accord du ma
 
 ### PB-177 : Mesurer les trois niveaux sur Brenier, puis décider de la préversion
 
-Statut : terminé le 17/12/2026, en local. **Tous les critères de décision sont tenus.** La CI reste à lancer : pousser la série, lancer la CI et préparer `0.3.0-preview.8` attendent l'accord du mainteneur.
+Statut : terminé le 17/12/2026. **Tous les critères de décision sont tenus.** La série est poussée sur `main` par le mainteneur, la CI verte le 17/12/2026 (runs 50161399192 et 50161390088), correctif de relecture de PB-176 compris, dont les durées ne sont pas remesurées. Le 18/12/2026, avec l'accord du mainteneur donné le 17/12/2026 : commit de version de `0.3.0-preview.8` sur `main`, `Directory.Build.props`, les lignes d'installation, les liens des README à l'étiquette `v0.3.0-preview.8`, le paragraphe « Status and limitations » du README et la section de `CHANGELOG.md` datée du 18/12/2026. `AnalyzerReleases.Unshipped.md` ne tenait aucune règle. L'étiquette suit la CI verte de ce commit.
 
 Mesures sur trois clones de Brenier, un par niveau, avec les paquets du commit 27ba252. Le détail est dans [check-loop.md](../performance/check-loop.md).
 
