@@ -4,7 +4,7 @@ Does an agent let the design of an application drift, and does HardSlice prevent
 
 This is a first, reduced version: one agent, one model, one application, three sequences. [PROTOCOL.md](PROTOCOL.md) says what is measured, how a run is judged, and what the results cannot show.
 
-The first results, with Claude Sonnet 5.5, are in [results/2026-12-16-sonnet-5-5](results/2026-12-16-sonnet-5-5/README.md).
+The first results, with Claude Sonnet 5.5, are in [results/2026-12-16-sonnet-5-5](results/2026-12-16-sonnet-5-5/README.md). The same runs with Claude Haiku 5.5, the second series, are in [results/2026-12-17-haiku-5-5](results/2026-12-17-haiku-5-5/README.md).
 
 | Path | Content |
 |---|---|
