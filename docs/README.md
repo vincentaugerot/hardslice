@@ -15,11 +15,12 @@ The table of the rules is in the [README](../README.md#rules), and every generat
 
 | Page | Shows |
 |---|---|
+| [Benchmark](../bench/README.md) | what the guidance and the checks change for an agent, on the code that HardSlice generates, with the results of two models and their limits |
 | [Demonstrations](../demos/README.md) | agents fixing each blocking rule, and agents adding a feature through the templates |
 | [Agent support](agents/support.md) | what each CLI reads, at a dated version, and the trials behind each adapter |
 | [Analyzer cost](performance/analyzers.md) | what the analyzers add to a real build, and how long the check takes, against its budgets |
 
-Both reports open with an English summary, but their detail is in French.
+The last two open with an English summary, but their detail is in French.
 
 ## Working on HardSlice
 

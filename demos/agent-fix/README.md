@@ -9,7 +9,7 @@ violation of the rule
 → trusted check green, nothing bypassed
 ```
 
-This is a demonstration, not a statistical benchmark: one run does not prove a general improvement. The benchmark is planned for v0.4.
+This is a demonstration, not a statistical benchmark: one run does not prove a general improvement. The [benchmark](../../bench/README.md) repeats its runs and compares configurations.
 
 ## The fixtures
 

@@ -10,7 +10,7 @@ business request, which names neither a skill nor a template
 → trusted check green, no protected file changed
 ```
 
-This is a demonstration, not a statistical benchmark: no repetitions and no A/B comparison. The benchmark is planned for v0.4.
+This is a demonstration, not a statistical benchmark: no repetitions and no A/B comparison. The [benchmark](../../bench/README.md) has both.
 
 ## The request
 
@@ -70,7 +70,7 @@ Each run below started from its own `prepare`, in its native mode: the hooks and
 | Codex | Its user configuration, `~/.codex/config.toml`, which sets the reasoning effort `xhigh`, and the user skills of `~/.agents/skills/`: its first command read `brainstorming`, a third-party skill of that folder, with the skills of the solution. Its trace keeps the text of that skill, as the output of the command. It calls no MCP tool. |
 | GitHub Copilot CLI | Its user configuration, `~/.copilot/`, without any MCP server of the user: the tools its usage checkpoint listed were those built into the CLI, its GitHub MCP server included. It loaded `add-module` and no other skill. |
 
-These runs are therefore not isolated from the machine: a run in an empty home folder, which every CLI would read as a new user, is left to the runner of the benchmark planned for v0.4.
+These runs are therefore not isolated from the machine: a run in an empty home folder, which every CLI would read as a new user, is what the runner of the [benchmark](../../bench/README.md) does, for Claude Code.
 
 ### Claude Code
 

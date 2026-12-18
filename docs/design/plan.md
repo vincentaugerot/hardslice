@@ -134,14 +134,16 @@ Le benchmark statistique, la baseline complète, le runner isolé, le catalogue 
 
 **Résultat visible** : l'agent génère, complète, vérifie et corrige une fonctionnalité par les chemins officiels.
 
-### v0.4 : Benchmark avec et sans HardSlice
+### v0.4 : Benchmark des consignes et des contrôles
 
 - exécuter le protocole A/B/C sur Bookings,
 - utiliser un runner isolé et des tâches figées,
 - mesurer réussite, violations, coût, durée, itérations, fichiers lus et tokens lorsque disponibles,
 - publier les prompts, les résultats bruts et les résultats défavorables.
 
-**Résultat visible** : une mesure publique et reproductible de l'effet de HardSlice.
+**Résultat visible** : une mesure publique et reproductible de l'effet des consignes et des contrôles de HardSlice.
+
+**État au 18/12/2026** : deux séries de 45 runs publiées, avec Claude Sonnet 5.5 et Claude Haiku 5.5, dans [`bench/results/`](../../bench/README.md) (PB-170). Les consignes et les skills suffisent à tenir la conception, les contrôles n'y ajoutent rien de mesurable.
 
 ### v0.5 : Adoption sur une solution existante
 
@@ -217,8 +219,8 @@ Les garde-fous locaux visent les dérives accidentelles, mais ils ne constituent
 
 ## 8. Validation future
 
-Le protocole détaillé du benchmark, son isolation et ses règles d'intégrité seront conçus à l'approche de v0.4. La recherche d'adoption sera préparée pour v0.5, avec validation avant tout contact humain. Ni l'une ni l'autre ne constitue un prérequis aux incréments v0.1 à v0.3.
+Le protocole du benchmark, son isolation et ses règles d'intégrité sont dans [`bench/PROTOCOL.md`](../../bench/PROTOCOL.md). La recherche d'adoption sera préparée pour v0.5, avec validation avant tout contact humain. Ni l'un ni l'autre ne constitue un prérequis aux incréments v0.1 à v0.3.
 
 ## 9. Prochaine action
 
-Les incréments 1 à 4 sont terminés (PB-001 à PB-051). L'incrément « Préparation de la publication 0.3.0-preview.1 », décrit dans les sections 6 et 7 du [backlog](product-backlog.md), issu de la revue complète du dépôt du 03/11/2026 puis des retours de Ghostline, la première application réelle sur la préversion, s'est achevé par PB-110 (paquets revalidés) et PB-112. PB-051 a publié une seule préversion, `0.3.0-preview.1`, sur NuGet.org le 07/11/2026. Vient ensuite l'incrément 5, « Benchmark v0.4 », à découper.
+Les incréments 1 à 4 sont terminés (PB-001 à PB-051). L'incrément « Préparation de la publication 0.3.0-preview.1 », décrit dans les sections 6 et 7 du [backlog](product-backlog.md), issu de la revue complète du dépôt du 03/11/2026 puis des retours de Ghostline, la première application réelle sur la préversion, s'est achevé par PB-110 (paquets revalidés) et PB-112. PB-051 a publié une seule préversion, `0.3.0-preview.1`, sur NuGet.org le 07/11/2026. L'incrément 5, « Benchmark v0.4 », a publié ses deux premières séries en décembre 2026 (PB-170).

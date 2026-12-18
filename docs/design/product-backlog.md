@@ -6882,7 +6882,7 @@ Statut : terminé le 18/12/2026. Arbitrage 37. Les six skills chargeaient enviro
 
 ### PB-181 : Préparer `0.3.0-preview.9`
 
-Statut : version préparée le 18/12/2026, avec la section du changelog. **L'étiquette et la publication attendent PB-182 à PB-184 (arbitrage 38), puis l'accord du mainteneur.**
+Statut : version préparée le 18/12/2026, avec la section du changelog. **L'étiquette et la publication attendent PB-182 à PB-184 (arbitrage 38), PB-185 et PB-186 (arbitrage 39), puis l'accord du mainteneur.**
 
 ### Arbitrage du 18/12/2026 : trois points à solidifier avant l'étiquette
 
@@ -6915,6 +6915,20 @@ Statut : terminé le 18/12/2026. Arbitrage 38. Relevé sur les 30 runs sans cons
 - Restent 19 règles. `docs/rules.md` dit pour chacune pourquoi elle est là. Les numéros retirés ne sont jamais réutilisés.
 - Le contrat `domainEvent` de `hardslice.json` reste, bien qu'aucun analyseur ne le lise plus : l'enlever casserait la mise à niveau des solutions existantes pour rien.
 - Les règles coûtent environ 0,2 s par compilation incrémentale : le tri allège les consignes et l'entretien, pas le temps de l'agent.
+
+### Arbitrage du 18/12/2026 : des README fidèles et une mesure avant l'étiquette
+
+39. **Deux tickets de plus avant l'étiquette (PB-185 et PB-186).** Les README contredisaient les résultats du benchmark, et ceux des paquets sont figés sur NuGet.org à la publication. Le mainteneur a demandé des README fidèles aux résultats (PB-185) et une série de 15 runs avec Haiku sur `0.3.0-preview.9` (PB-186), où l'effet des consignes raccourcies n'est pas encore mesuré.
+
+### PB-185 : Rendre les README fidèles aux résultats du benchmark
+
+Statut : terminé le 18/12/2026. Arbitrage 39. Documentation seule : ni règle, ni template, ni code, ni fichier de `bench/`.
+
+- Le haut du README présente d'abord ce qui a marché, la structure générée, les consignes et les skills, puis le build et la CI comme filet de sécurité.
+- « Evidence » donne les deux séries, avec ce qui est moins flatteur : les contrôles sans effet mesurable, aucun gain sur la réussite des tâches, un coût à peu près doublé avec Haiku 5.5, une seule application et trois séquences par configuration. Les chiffres portent sur `0.3.0-preview.7`, hooks compris, et rien n'est promis pour `0.3.0-preview.9`.
+- README des paquets : `HardSlice.Analyzers` n'annonce plus HS009, supprimée par PB-184, et `HardSlice.Tool` dit de quel état part `check --changed` depuis PB-182.
+- `docs/rules.md` : les 60 runs avec consignes finissent sans règle enfreinte, ce qui n'est pas « aucune enfreinte », puisque les hooks de C ont signalé des HS015 passagers. L'application générée a un `Dockerfile`, que la page niait.
+- Les README des démonstrations et le plan n'annoncent plus le benchmark comme à venir.
 
 ## 8. Incréments suivants
 

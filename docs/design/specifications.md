@@ -370,7 +370,7 @@ Cette table décrit le périmètre produit promis. Le séquençage d'exécution 
 
 ## 14. Indicateurs de réussite
 
-- Benchmark publié avec un écart net entre B et C.
+- Benchmark publié avec un écart net entre B et C. **Au 18/12/2026, publié sans cet écart** : B et C finissent toutes deux sans violation ([résultats](../../bench/README.md)).
 - Article couches contre slices publié, avec des chiffres sur les fichiers lus et les tokens.
 - Étoiles GitHub et téléchargements NuGet.
 - Une équipe externe qui adopte `dotnet hardslice init` sur une solution existante.

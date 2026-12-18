@@ -1,6 +1,6 @@
 # HardSlice.Templates
 
-`dotnet new` templates for [HardSlice](https://github.com/vincentaugerot/hardslice): vertical slices with a rich domain, kept clean by the build.
+`dotnet new` templates for [HardSlice](https://github.com/vincentaugerot/hardslice): vertical slices with a rich domain, the instructions and the skills that tell a coding agent how to extend them, and a build that catches what they miss.
 
 This is a preview. It holds the `hardslice-api` solution template: an ASP.NET Core API in vertical slices around a rich domain, persisted in PostgreSQL with EF Core, with a `Bookings` sample module, or empty with `--no-sample`. The API limits the requests of each address on all its endpoints, reads the address of a client behind the proxies that its configuration names, serves its OpenAPI document at `/openapi/v1.json` and its health check at `/health`, and its `Dockerfile` builds its image for production. A command writes the messages of its outbox in its transaction: once it has committed, the outbox publishes each one at least once, with retries, to the after-commit handler that produces an external effect of a domain event, such as an e-mail, with a key for the idempotency of the effect, and `/health/outbox` answers 503 while a message has failed for good.
 
@@ -38,5 +38,6 @@ Every generated solution references [HardSlice.Analyzers](https://www.nuget.org/
 - [Item templates](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.9/docs/item-templates.md)
 - [Agent loop: check, protected files and skills](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.9/docs/agent-loop.md)
 - [Rules](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.9/docs/rules.md)
+- [Benchmark: what the guidance and the checks change for an agent](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.9/bench/README.md)
 - [Changelog](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.9/CHANGELOG.md)
 - [License (MIT)](https://github.com/vincentaugerot/hardslice/blob/main/LICENSE)
