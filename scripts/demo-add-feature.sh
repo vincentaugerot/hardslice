@@ -207,7 +207,7 @@ verify() {
 
 # Keeps the changes of <dir>/Shop against its generated copy as an overlay, and the trace as agent-trace.py filter prints it:
 # without the streaming events of Copilot, the inventory of the CLI and the encrypted reasoning blocks, and with the work
-# directory and the home folder replaced, as the fixtures of the hooks do, in their path form and in the form of the project
+# directory and the home folder replaced, in their path form and in the form of the project
 # folder of Claude Code.
 record() {
   work="$(cd "$1" && pwd)"

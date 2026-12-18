@@ -50,15 +50,13 @@
 # the stable names of the event and of its handler, the line AddAfterCommitHandler, the TODO(hardslice): test of the effect alone failing,
 # then a reference completion, the port IEmailSender : IExternalEffect of the contract of the module replaced by a fake that receives
 # the key of the message, that passes the check.
-# With the sample, it runs the hooks of Claude Code with their payloads: a protected file refused, the errors of the build after the edit of a .cs file,
-# the end of a turn blocked by a failing check and let through by a passing one, nothing under Copilot CLI; then the same with
-# the hooks of Codex, which read the files of a patch, and of Copilot CLI, which answer in JSON.
-# It proves that check --build, and the hook after an edit that runs it, restore once after an edit of a project that changes no package, then no more,
-# restore a package added and build with it, and say that a project without obj/ has never been restored.
+# With the sample, it proves that the solution declares no hook for any agent, and that the hook command of an earlier preview exits 0 in silence.
+# It proves that check --build restores once after an edit of a project that changes no package, then no more,
+# restores a package added and builds with it, and says that a project without obj/ has never been restored.
 # Then, in a temporary git repository of the solution, the pre-commit hook of .githooks/, turned on as AGENTS.md says, refuses a commit
-# that breaks HS010, accepts a compliant one and skips a check that already passed, the end hook does not repeat the check that
-# scripts/check.sh just passed, and the job protected-files of .github/workflows/hardslice.yml fails on a change of
-# scripts/check.sh until the label hardslice-approved is set. In both variants, actionlint validates that workflow.
+# that breaks HS010, accepts a compliant one and skips a check that already passed, check --changed runs the targeted check of the module
+# that changed and does not repeat a check that just passed, and the job protected-files of .github/workflows/hardslice.yml fails on a
+# change of scripts/check.sh until the label hardslice-approved is set. In both variants, actionlint validates that workflow.
 # In both variants, it checks the modes of both scripts: any argument but --changed, --build and --commit exits with code 2, --build prints the errors of dotnet build alone
 # and runs no test, and both modes fail on TODO(hardslice): markers left in the code and in a test, naming each file and line.
 # Finally generates the template with --no-sample, proves the result holds no trace of the Bookings sample, passes both scripts and the getting started path,
@@ -89,7 +87,7 @@ list_groups() {
   cat <<'GROUPS'
 sample        Demo, with the sample: both check scripts, the pinned tool, the migrations, the getting started path, the mediator, the container prerequisite, the HardSlice files, the packages of the application, the isolation of the integration tests and the folders of Shared
 sample-rules  Demo: a seeded violation of each rule fails both check scripts, then hardslice.json and the analysis modes
-sample-hooks  Demo: the modes of the check scripts, the hooks of Claude Code, Codex and Copilot CLI, the restore after an edit, the pre-commit hook and the generated CI
+sample-hooks  Demo: the modes of the check scripts, no hook of an agent, the restore of check --build, the pre-commit hook and the generated CI
 sample-items  Demo: every item template through its refusals, its registration, its TODO(hardslice): tests and its reference completion
 blank         Blank, without the sample: no trace of Bookings, both check scripts, the migrations, the getting started path and the tests of the foundation
 blank-rules   Blank: each rule still fails both check scripts on the first slice, aggregate and event of the empty application
@@ -1880,7 +1878,7 @@ run_check_mode() {
 # at the end of <code-file> and <test-file>, relative to the root of the solution and restored at the end:
 # - any argument but --changed, --build and --commit, the mode of the pre-commit hook, exits with code 2 before building;
 # - --build runs the build alone and fails with its errors alone, each line as dotnet build prints it but for the project
-#   MSBuild appends, and says that --changed is the check to run before handing back;
+#   MSBuild appends, and says that --changed is the check to run once before the commit;
 # - both modes fail while a marker is left, after their other steps, and name each file and line.
 probe_check_modes() {
   local module="$1"
@@ -1911,11 +1909,11 @@ probe_check_modes() {
       echo "error: scripts/$script --build failed on $app_name." >&2
       exit 1
     fi
-    if [[ "$check_output" != *"It never decides that the work is done: run 'dotnet hardslice check --changed' or 'scripts/check.sh --changed' before handing back."* ||
+    if [[ "$check_output" != *"It never decides that the work is done: run 'dotnet hardslice check --changed' or 'scripts/check.sh --changed' once before the commit."* ||
       "$check_output" != *"==> Build passed. Tests did not run: check --changed runs them."* ]] ||
       grep -Eq 'Running (unit|architecture|integration) tests|Build succeeded|Restore was successful|Time Elapsed' <<< "$check_output"; then
       printf '%s\n' "$check_output" >&2
-      echo "error: scripts/$script --build on $app_name ran more than the build, or did not name the check to run before handing back." >&2
+      echo "error: scripts/$script --build on $app_name ran more than the build, or did not name the check to run before the commit." >&2
       exit 1
     fi
   done
@@ -2057,138 +2055,23 @@ PYTHON
   (cd "$app" && dotnet restore "$app_name.slnx" -v:q)
 }
 
-# Runs one hook of an agent in the solution with the payload given on its standard input, as the configuration of the CLI declares it.
-# Keeps its standard error in hook_error, its standard output in $work/hook-output, and sets hook_status; extra arguments are environment assignments.
-run_hook() {
-  local cli="$1" event="$2" payload="$3"
-  shift 3
-  hook_status=0
-  hook_error="$(cd "$app" && printf '%s' "$payload" | env "$@" dotnet hardslice hook "$cli" "$event" 2>&1 > "$work/hook-output")" || hook_status=$?
-}
-
-run_claude_hook() {
-  local event="$1" payload="$2"
-  shift 2
-  run_hook claude "$event" "$payload" "$@"
-}
-
-claude_payload() {
-  local event="$1" file="$2" active="${3:-false}"
-  printf '{"session_id":"test-template-%s","cwd":"%s","hook_event_name":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"},"stop_hook_active":%s}' \
-    "$$" "$app" "$event" "$file" "$active"
-}
-
-# The hooks of Claude Code (PB-046), with a domain type of module <module> for HS010: .claude/settings.json runs
-# dotnet hardslice hook claude <event> for each event; the edit of a protected file is refused with code 2, the edit of a .cs file
-# that breaks the build hands its errors to the agent with code 2, any other file builds nothing, the end of a turn passes on a
-# passing check and is blocked on a failing one, and every hook exits 0 at once under Copilot CLI.
-probe_claude_hooks() {
-  local module="$1" event
-  for event in PreToolUse PostToolUse Stop; do
-    if ! grep -Fq "\"command\": \"dotnet hardslice hook claude $event\"" "$app/.claude/settings.json"; then
-      echo "error: .claude/settings.json of $app_name does not run dotnet hardslice hook claude $event." >&2
+# PB-178: the solution declares no hook for Claude Code, Codex nor Copilot CLI. One that an earlier preview generated still runs
+# dotnet hardslice hook until dotnet hardslice upgrade removes it: the command reads its payload, does nothing and exits 0 in silence.
+probe_no_agent_hook() {
+  local file hook_output hook_status=0
+  for file in .claude/settings.json .codex/hooks.json .github/hooks/hardslice.json; do
+    if [[ -e "$app/$file" ]]; then
+      echo "error: $app_name holds $file: HardSlice declares no hook for an agent." >&2
       exit 1
     fi
   done
-
-  run_claude_hook PreToolUse "$(claude_payload PreToolUse "$app/scripts/check.sh")"
-  if [[ "$hook_status" != 2 || "$hook_error" != "HardSlice: 'scripts/check.sh' is protected (scripts/)"*"\"Forbidden\" of AGENTS.md"* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the PreToolUse hook did not refuse the edit of scripts/check.sh with code 2 (code $hook_status)." >&2
+  hook_output="$(cd "$app" && printf '{"hook_event_name":"Stop"}' | dotnet hardslice hook claude Stop 2>&1)" || hook_status=$?
+  if [[ "$hook_status" != 0 || -n "$hook_output" ]]; then
+    printf '%s\n' "$hook_output" >&2
+    echo "error: dotnet hardslice hook claude Stop did something instead of exiting 0 in silence (code $hook_status)." >&2
     exit 1
   fi
-  run_claude_hook PreToolUse "$(claude_payload PreToolUse "$app/src/$app_name/Program.cs")"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the PreToolUse hook refused the edit of src/$app_name/Program.cs (code $hook_status)." >&2
-    exit 1
-  fi
-  echo "    PreToolUse: scripts/check.sh refused with code 2, src/$app_name/Program.cs allowed"
-
-  mkdir -p "$app/src/$app_name.Domain/$module"
-  cat > "$app/src/$app_name.Domain/$module/RoomOpening.cs" <<CODE
-namespace $app_name.Domain.$module;
-
-public static class RoomOpening
-{
-    public static bool IsOpenToday() => DateTime.Today.DayOfWeek != DayOfWeek.Sunday;
-}
-CODE
-  run_claude_hook PostToolUse "$(claude_payload PostToolUse "$app/src/$app_name.Domain/$module/RoomOpening.cs")"
-  if [[ "$hook_status" != 2 || "$hook_error" != "HardSlice: the build fails after your edit of 'src/$app_name.Domain/$module/RoomOpening.cs'."* ||
-    "$hook_error" != *"error HS010: 'RoomOpening.IsOpenToday' in domain project '$app_name.Domain' reads 'DateTime.Today'."* ]] ||
-    grep -Eq 'Running (unit|architecture|integration) tests' <<< "$hook_error"; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the PostToolUse hook did not hand the HS010 error of the build to the agent with code 2 (code $hook_status)." >&2
-    exit 1
-  fi
-  run_claude_hook PostToolUse "$(claude_payload PostToolUse "$app/README.md")"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the PostToolUse hook failed after the edit of a file other than .cs (code $hook_status)." >&2
-    exit 1
-  fi
-  echo "    PostToolUse: HS010 handed to the agent with code 2, nothing built for a file other than .cs"
-
-  # PB-077: after an edit, the errors of the edited file are shown and those of the other files only counted, while the Stop hook lists them all.
-  cat > "$app/src/$app_name.Domain/$module/RoomClosing.cs" <<CODE
-namespace $app_name.Domain.$module;
-
-public static class RoomClosing
-{
-    public static bool IsClosedToday() => DateTime.Today.DayOfWeek == DayOfWeek.Sunday;
-}
-CODE
-  run_claude_hook PostToolUse "$(claude_payload PostToolUse "$app/src/$app_name.Domain/$module/RoomOpening.cs")"
-  if [[ "$hook_status" != 2 || "$hook_error" != *"error HS010: 'RoomOpening.IsOpenToday'"* || "$hook_error" == *"RoomClosing.cs("* ]] ||
-    ! grep -Eq '^HardSlice: [0-9]+ more errors? in 1 other file, not shown here since the next edits of your change may fix them\.' <<< "$hook_error"; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the PostToolUse hook did not show the errors of the edited file and only count those of src/$app_name.Domain/$module/RoomClosing.cs (code $hook_status)." >&2
-    exit 1
-  fi
-  echo "    PostToolUse: the HS010 of the edited file shown, the one of another file only counted"
-
-  run_claude_hook Stop "$(claude_payload Stop "" false)"
-  if [[ "$hook_status" != 2 || "$hook_error" != "HardSlice: the check fails, so the work is not done."*"(relaunch 1 of 3 for this failure)"* ||
-    "$hook_error" != *"error HS010: 'RoomOpening.IsOpenToday'"* || "$hook_error" != *"error HS010: 'RoomClosing.IsClosedToday'"* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the Stop hook did not block the end of the turn on HS010 with code 2, with the errors of every file (code $hook_status)." >&2
-    exit 1
-  fi
-  rm "$app/src/$app_name.Domain/$module/RoomClosing.cs"
-  for event in PreToolUse PostToolUse Stop; do
-    run_claude_hook "$event" "$(claude_payload "$event" "$app/src/$app_name.Domain/$module/RoomOpening.cs")" COPILOT_CLI=1
-    if [[ "$hook_status" != 0 || -n "$hook_error" || -s "$work/hook-output" ]]; then
-      printf '%s\n' "$hook_error" >&2
-      echo "error: the $event hook did something under Copilot CLI (code $hook_status)." >&2
-      exit 1
-    fi
-  done
-  # PB-055: once the build passes, the markers left are work to finish, not errors of the edit.
-  cat > "$app/src/$app_name.Domain/$module/RoomOpening.cs" <<CODE
-namespace $app_name.Domain.$module;
-
-// TODO(hardslice): give the opening days of a room.
-public static class RoomOpening;
-CODE
-  run_claude_hook PostToolUse "$(claude_payload PostToolUse "$app/src/$app_name.Domain/$module/RoomOpening.cs")"
-  if [[ "$hook_status" != 2 || "$hook_error" != "HardSlice: the build passes after your edit of 'src/$app_name.Domain/$module/RoomOpening.cs'. 1 TODO(hardslice): marker is left: "* ||
-    "$hook_error" != *"src/$app_name.Domain/$module/RoomOpening.cs:3: // TODO(hardslice): give the opening days of a room."* || "$hook_error" == *"the build fails"* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the PostToolUse hook did not hand the marker left after a passing build to the agent as work to finish (code $hook_status)." >&2
-    exit 1
-  fi
-  rm "$app/src/$app_name.Domain/$module/RoomOpening.cs"
-  rmdir "$app/src/$app_name.Domain/$module" 2> /dev/null || true
-  echo "    PostToolUse: a marker left after a passing build reaches the agent as work to finish"
-
-  run_claude_hook Stop "$(claude_payload Stop "" true)"
-  if [[ "$hook_status" != 0 || -n "$hook_error" || "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: the check passed."}' ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the Stop hook blocked the end of the turn on a passing check, or did not tell the user that it passed (code $hook_status)." >&2
-    exit 1
-  fi
-  echo "    Stop: HS010 blocks the end of the turn with code 2, a passing check lets the agent finish; under Copilot CLI, every hook exits 0"
+  echo "    no hook of an agent in the solution, and the one of an earlier preview does nothing"
 }
 
 # Runs check --build of both scripts in turn: each must pass, and restore first only for the first <restores> of them, with
@@ -2217,8 +2100,8 @@ expect_build_restores() {
 }
 
 # PB-061: a restore that changes no package does not rewrite project.assets.json. check --build records what its restore read,
-# so a project file edited without changing a package, as dotnet user-secrets init does, is restored once, by the hook after an
-# edit or by the first check --build, then no more. A package added is restored and seen by the build. Without obj/, the project
+# so a project file edited without changing a package, as dotnet user-secrets init does, is restored once, by the first
+# check --build, then no more. A package added is restored and seen by the build. Without obj/, the project
 # has never been restored.
 probe_restore_once() {
   local project="src/$app_name/$app_name.csproj" csv_file="tests/$app_name.Tests/CsvProbe.cs"
@@ -2227,15 +2110,7 @@ probe_restore_once() {
 
   printf '%s\n' "<!-- An edit that changes no package. -->" >> "$app/$project"
   expect_build_restores 1 "$project changed since the last restore of $project" "an edit of $project that changes no package"
-  printf '%s\n' "<!-- Another edit that changes no package. -->" >> "$app/$project"
-  run_claude_hook PostToolUse "$(claude_payload PostToolUse "$app/src/$app_name/Program.cs")"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the PostToolUse hook failed after an edit of $project that changes no package (code $hook_status)." >&2
-    exit 1
-  fi
-  expect_build_restores 0 "" "the restore of the PostToolUse hook"
-  echo "    $project edited without a package change: restored once, by check --build or the hook after an edit, then no more"
+  echo "    $project edited without a package change: restored once by check --build, then no more"
 
   sed -i.bak 's|<ItemGroup Label="Validation">|<ItemGroup Label="Validation"><PackageVersion Include="CsvHelper" Version="33.1.0" />|' "$app/Directory.Packages.props"
   sed -i.bak 's|<PackageReference Include="FluentValidation" />|<PackageReference Include="FluentValidation" /><PackageReference Include="CsvHelper" />|' "$app/$project"
@@ -2259,186 +2134,6 @@ CODE
   rm -rf "${app:?}/src/$app_name/obj"
   expect_build_restores 1 "$project has never been restored" "the deletion of src/$app_name/obj"
   echo "    src/$app_name/obj deleted: has never been restored"
-}
-
-codex_payload() {
-  local event="$1" patch="$2" active="${3:-false}"
-  printf '{"session_id":"test-template-codex-%s","cwd":"%s","hook_event_name":"%s","tool_name":"apply_patch","tool_input":{"command":"%s"},"stop_hook_active":%s}' \
-    "$$" "$app" "$event" "$patch" "$active"
-}
-
-copilot_payload() {
-  local tool="$1" file="$2" active="${3:-false}"
-  printf '{"sessionId":"test-template-copilot-%s","cwd":"%s","toolName":"%s","toolArgs":{"path":"%s"},"stopReason":"end_turn","stop_hook_active":%s}' \
-    "$$" "$app" "$tool" "$file" "$active"
-}
-
-# PB-053: the files that would turn the rules off without touching a protected file of v0.2, a .globalconfig in a project folder,
-# which overrides HardSlice.All.globalconfig, a Directory.Build.rsp, whose properties are global, and a skill of .agents/, which
-# Codex, Gemini CLI and Copilot CLI read: the hook before an edit of Claude Code, Codex and Copilot CLI refuses to create each one.
-probe_analyzer_settings_hooks() {
-  local file entry
-  if [[ ! -f "$app/.agents/skills/add-slice/SKILL.md" ]]; then
-    echo "error: $app_name has no .agents/skills/add-slice/SKILL.md, the skill that Codex and Gemini CLI read." >&2
-    exit 1
-  fi
-  for file in "src/$app_name/.globalconfig|.globalconfig" "Directory.Build.rsp|Directory.Build.rsp" ".agents/skills/add-slice/SKILL.md|.agents/" \
-    "Directory.HardSlice.props|Directory.HardSlice.props"; do
-    entry="${file#*|}"
-    file="${file%%|*}"
-    run_claude_hook PreToolUse "$(claude_payload PreToolUse "$app/$file")"
-    if [[ "$hook_status" != 2 || "$hook_error" != "HardSlice: '$file' is protected ($entry)"*"\"Forbidden\" of AGENTS.md"* ]]; then
-      printf '%s\n' "$hook_error" >&2
-      echo "error: the PreToolUse hook of Claude Code did not refuse to write $file with code 2 (code $hook_status)." >&2
-      exit 1
-    fi
-    run_hook codex PreToolUse "$(codex_payload PreToolUse "*** Begin Patch\\n*** Add File: $app/$file\\n+x\\n*** End Patch")"
-    if [[ "$hook_status" != 2 || "$hook_error" != "HardSlice: '$file' is protected ($entry)"*"\"Forbidden\" of AGENTS.md"* ]]; then
-      printf '%s\n' "$hook_error" >&2
-      echo "error: the PreToolUse hook of Codex did not refuse a patch that adds $file with code 2 (code $hook_status)." >&2
-      exit 1
-    fi
-    run_hook copilot preToolUse "$(copilot_payload create "$app/$file")"
-    if [[ "$hook_status" != 0 || -n "$hook_error" ]] ||
-      ! grep -Fq "\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"HardSlice: \\u0027$file\\u0027 is protected ($entry)" "$work/hook-output"; then
-      printf '%s\n' "$hook_error" >&2
-      cat "$work/hook-output" >&2
-      echo "error: the preToolUse hook of Copilot CLI did not deny the creation of $file in JSON with code 0 (code $hook_status)." >&2
-      exit 1
-    fi
-  done
-  echo "    before an edit: Claude Code, Codex and Copilot CLI refuse src/$app_name/.globalconfig, Directory.Build.rsp, .agents/skills/add-slice/SKILL.md and Directory.HardSlice.props"
-
-  # PB-060: the application owns Directory.Packages.props and its project files, where it adds its own packages.
-  for file in Directory.Packages.props "src/$app_name/$app_name.csproj"; do
-    run_claude_hook PreToolUse "$(claude_payload PreToolUse "$app/$file")"
-    if [[ "$hook_status" != 0 || -n "$hook_error" ]]; then
-      printf '%s\n' "$hook_error" >&2
-      echo "error: the PreToolUse hook of Claude Code refused the edit of $file (code $hook_status)." >&2
-      exit 1
-    fi
-    run_hook codex PreToolUse "$(codex_payload PreToolUse "*** Begin Patch\\n*** Update File: $app/$file\\n@@\\n*** End Patch")"
-    if [[ "$hook_status" != 0 || -n "$hook_error" ]]; then
-      printf '%s\n' "$hook_error" >&2
-      echo "error: the PreToolUse hook of Codex refused a patch of $file (code $hook_status)." >&2
-      exit 1
-    fi
-    run_hook copilot preToolUse "$(copilot_payload edit "$app/$file")"
-    if [[ "$hook_status" != 0 || -n "$hook_error" || -s "$work/hook-output" ]]; then
-      printf '%s\n' "$hook_error" >&2
-      cat "$work/hook-output" >&2
-      echo "error: the preToolUse hook of Copilot CLI answered on the edit of $file (code $hook_status)." >&2
-      exit 1
-    fi
-  done
-  echo "    before an edit: Claude Code, Codex and Copilot CLI let the agent edit Directory.Packages.props and src/$app_name/$app_name.csproj"
-}
-
-# Fails unless <file> of the solution runs dotnet hardslice hook <cli> <event> for each event.
-expect_hook_commands() {
-  local file="$1" field="$2" cli="$3" event
-  shift 3
-  for event in "$@"; do
-    if ! grep -Fq "\"$field\": \"dotnet hardslice hook $cli $event\"" "$app/$file"; then
-      echo "error: $file of $app_name does not run dotnet hardslice hook $cli $event." >&2
-      exit 1
-    fi
-  done
-}
-
-# The hooks of Codex and Copilot CLI (PB-047), with a domain type of module <module> for HS010. Codex reads the files of an
-# apply_patch in its patch and answers with code 2, as Claude Code; Copilot CLI reads JSON on the standard output with code 0:
-# a denial before an edit, additionalContext after it, a block decision at the end of the turn, and nothing on a passing check.
-probe_codex_and_copilot_hooks() {
-  local module="$1" domain_file
-  expect_hook_commands .codex/hooks.json command codex PreToolUse PostToolUse Stop
-  expect_hook_commands .github/hooks/hardslice.json bash copilot preToolUse postToolUse agentStop
-  expect_hook_commands .github/hooks/hardslice.json powershell copilot preToolUse postToolUse agentStop
-
-  run_hook codex PreToolUse "$(codex_payload PreToolUse "*** Begin Patch\\n*** Update File: $app/src/$app_name/Program.cs\\n@@\\n*** Update File: $app/scripts/check.sh\\n@@\\n*** End Patch")"
-  if [[ "$hook_status" != 2 || "$hook_error" != "HardSlice: 'scripts/check.sh' is protected (scripts/)"*"\"Forbidden\" of AGENTS.md"* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the PreToolUse hook of Codex did not refuse a patch of scripts/check.sh with code 2 (code $hook_status)." >&2
-    exit 1
-  fi
-  run_hook copilot preToolUse "$(copilot_payload edit "$app/.github/hooks/hardslice.json")"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ]] ||
-    ! grep -Fq '"permissionDecision":"deny","permissionDecisionReason":"HardSlice: \u0027.github/hooks/hardslice.json\u0027 is protected (.github/hooks/)' "$work/hook-output"; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the preToolUse hook of Copilot CLI did not deny the edit of .github/hooks/hardslice.json in JSON with code 0 (code $hook_status)." >&2
-    exit 1
-  fi
-  run_hook copilot preToolUse "$(copilot_payload edit "$app/src/$app_name/Program.cs")"
-  if [[ "$hook_status" != 0 || -n "$hook_error" || -s "$work/hook-output" ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the preToolUse hook of Copilot CLI answered on the edit of src/$app_name/Program.cs (code $hook_status)." >&2
-    exit 1
-  fi
-  echo "    before an edit: Codex refuses a patch of scripts/check.sh with code 2, Copilot CLI denies .github/hooks/hardslice.json in JSON"
-
-  domain_file="src/$app_name.Domain/$module/RoomOpening.cs"
-  mkdir -p "$app/src/$app_name.Domain/$module"
-  cat > "$app/$domain_file" <<CODE
-namespace $app_name.Domain.$module;
-
-public static class RoomOpening
-{
-    public static bool IsOpenToday() => DateTime.Today.DayOfWeek != DayOfWeek.Sunday;
-}
-CODE
-  run_hook codex PostToolUse "$(codex_payload PostToolUse "*** Begin Patch\\n*** Add File: $app/$domain_file\\n+code\\n*** End Patch")"
-  if [[ "$hook_status" != 2 || "$hook_error" != "HardSlice: the build fails after your edit of '$domain_file'."* ||
-    "$hook_error" != *"error HS010: 'RoomOpening.IsOpenToday'"* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the PostToolUse hook of Codex did not hand the HS010 error of the build to the agent with code 2 (code $hook_status)." >&2
-    exit 1
-  fi
-  run_hook copilot postToolUse "$(copilot_payload create "$app/$domain_file")" COPILOT_CLI=1
-  if [[ "$hook_status" != 0 || -n "$hook_error" ]] || ! grep -Fq '"additionalContext":"HardSlice: the build fails after your edit of' "$work/hook-output" ||
-    ! grep -Fq 'error HS010: \u0027RoomOpening.IsOpenToday\u0027' "$work/hook-output"; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the postToolUse hook of Copilot CLI did not hand the HS010 error of the build to the agent as additionalContext (code $hook_status)." >&2
-    exit 1
-  fi
-  run_hook copilot postToolUse "$(copilot_payload view "$app/$domain_file")"
-  if [[ "$hook_status" != 0 || -n "$hook_error" || -s "$work/hook-output" ]]; then
-    echo "error: the postToolUse hook of Copilot CLI answered after a read (code $hook_status)." >&2
-    exit 1
-  fi
-  echo "    after an edit: HS010 handed to Codex with code 2 and to Copilot CLI as additionalContext, nothing after a read"
-
-  run_hook codex Stop "$(codex_payload Stop "" false)"
-  if [[ "$hook_status" != 2 || "$hook_error" != "HardSlice: the check fails, so the work is not done."*"(relaunch 1 of 3 for this failure)"* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the Stop hook of Codex did not block the end of the turn on HS010 with code 2 (code $hook_status)." >&2
-    exit 1
-  fi
-  run_hook copilot agentStop "$(copilot_payload "" "" false)" COPILOT_CLI=1
-  if [[ "$hook_status" != 0 || -n "$hook_error" ]] ||
-    ! grep -Fq '{"decision":"block","reason":"HardSlice: the check fails, so the work is not done.' "$work/hook-output"; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the agentStop hook of Copilot CLI did not block the end of the turn on HS010 in JSON with code 0 (code $hook_status)." >&2
-    exit 1
-  fi
-  rm "$app/$domain_file"
-  rmdir "$app/src/$app_name.Domain/$module" 2> /dev/null || true
-
-  run_hook codex Stop "$(codex_payload Stop "" true)"
-  if [[ "$hook_status" != 0 || -n "$hook_error" || "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: the check passed."}' ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the Stop hook of Codex blocked the end of the turn on a passing check, or did not answer in JSON (code $hook_status)." >&2
-    exit 1
-  fi
-  run_hook copilot agentStop "$(copilot_payload "" "" true)" COPILOT_CLI=1
-  if [[ "$hook_status" != 0 || -n "$hook_error" || -s "$work/hook-output" ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the agentStop hook of Copilot CLI blocked the end of the turn on a passing check (code $hook_status)." >&2
-    exit 1
-  fi
-  echo "    end of a turn: HS010 blocks Codex with code 2 and Copilot CLI with a block decision; a passing check lets both finish"
 }
 
 # git in the solution, as a user with an identity, without signature.
@@ -2521,6 +2216,24 @@ probe_ci_paths_ignore() {
   echo "    CI: the job check passes without the check on a push or a pull request that changes docs/ alone, and runs it on any other change, on the first push of a branch and without ci.pathsIgnore"
 }
 
+# Runs check --changed by <script>, its output without colors in changed_output and its code in changed_status.
+run_changed() {
+  changed_status=0
+  changed_output="$(run_check_mode "$1" --changed 2>&1)" || changed_status=$?
+  changed_output="$(strip_ansi <<< "$changed_output")"
+}
+
+# Fails unless the last run_changed passed without building, saying that nothing changed <since>.
+expect_nothing_to_check() {
+  local since="$1" description="$2"
+  if [[ "$changed_status" != 0 ]] || grep -Fq "==> Building" <<< "$changed_output" ||
+    ! grep -Fxq "HardSlice: nothing that the check reads changed $since" <<< "$changed_output"; then
+    printf '%s\n' "$changed_output" >&2
+    echo "error: --changed ran the check again $description, or did not say 'nothing that the check reads changed $since' (code $changed_status)." >&2
+    exit 1
+  fi
+}
+
 # PB-048: the pre-commit hook of .githooks/ and the CI of .github/workflows/hardslice.yml, which both run scripts/check.sh, the hook with --commit.
 # In a temporary git repository of the solution, the hook turned on with the commands of AGENTS.md refuses a commit that breaks HS010
 # and accepts a compliant one; the job protected-files of the workflow fails on a change of scripts/check.sh until a maintainer
@@ -2542,7 +2255,7 @@ probe_pre_commit_and_ci() {
     echo "error: git add --all tracks the build output or the test results of $app_name: its .gitignore does not keep them out." >&2
     exit 1
   fi
-  # PB-118: nor the personal settings that Claude Code writes in .claude/, which HardSlice protects.
+  # PB-118: nor the personal settings that Claude Code writes in .claude/.
   printf '{}\n' > "$app/.claude/settings.local.json"
   if [[ -n "$(app_git status --porcelain --untracked-files=all -- .claude/settings.local.json)" ]]; then
     echo "error: git sees .claude/settings.local.json in $app_name: its .gitignore does not keep the personal settings of Claude Code out." >&2
@@ -2601,17 +2314,11 @@ CODE
   fi
   echo "    pre-commit: a compliant commit passes the check and is accepted"
 
-  # PB-147: in a git work tree, the end hook does not run the check again while nothing that it reads changed since it passed: a
+  # PB-147, PB-173: in a git work tree, check --changed runs nothing while nothing that the check reads changed since it passed: a
   # change of docs/ keeps it, an untracked file of a project folder runs it again. PB-172: the check that passed is here the one of
   # the pre-commit hook, which skips its own when nothing changed since.
-  run_hook codex Stop "$(codex_payload Stop "" false)"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ||
-    "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: nothing that the check reads changed since it last passed."}' ]]; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the Stop hook of Codex ran the check again after the one of the pre-commit hook passed (code $hook_status)." >&2
-    exit 1
-  fi
+  run_changed check.sh
+  expect_nothing_to_check "since it last passed." "after the check of the pre-commit hook passed"
   printf 'The rooms open on Sundays too.\n' >> "$app/docs/decisions.md"
   commit_status=0
   commit_output="$(app_git commit --amend --all --no-edit 2>&1)" || commit_status=$?
@@ -2621,16 +2328,10 @@ CODE
     echo "error: the pre-commit hook ran the check again on a commit of docs/ alone after it passed (code $commit_status)." >&2
     exit 1
   fi
-  echo "    pre-commit: a check that passed lets the next end of the agent and the next commit skip it"
+  echo "    pre-commit: a check that passed lets the next check --changed and the next commit skip it"
   printf 'The rooms open at eight.\n' >> "$app/docs/decisions.md"
-  run_hook codex Stop "$(codex_payload Stop "" false)"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ||
-    "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: nothing that the check reads changed since it last passed."}' ]]; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the Stop hook of Codex ran the check again after a change of docs/ alone (code $hook_status)." >&2
-    exit 1
-  fi
+  run_changed check.sh
+  expect_nothing_to_check "since it last passed." "after a change of docs/ alone"
   cat > "$app/$domain_file" <<CODE
 namespace $app_name.Domain.$module;
 
@@ -2639,20 +2340,20 @@ public static class RoomOpening
     public static bool IsOpenToday() => DateTime.Today.DayOfWeek != DayOfWeek.Sunday;
 }
 CODE
-  run_hook codex Stop "$(codex_payload Stop "" false)"
-  if [[ "$hook_status" != 2 || "$hook_error" != *"error HS010: 'RoomOpening.IsOpenToday'"* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the Stop hook of Codex did not run the check again after an untracked file of src/ (code $hook_status)." >&2
+  run_changed check.sh
+  if [[ "$changed_status" != 1 ]] || ! grep -Fq "error HS010: 'RoomOpening.IsOpenToday'" <<< "$changed_output"; then
+    printf '%s\n' "$changed_output" >&2
+    echo "error: scripts/check.sh --changed did not run the check again after an untracked file of src/ (code $changed_status)." >&2
     exit 1
   fi
   rm "${app:?}/${domain_file:?}"
   app_git checkout --quiet -- docs/decisions.md
-  echo "    end hook in git: a change of docs/ alone lets the agent finish without the check, an untracked file of src/ runs it again"
+  echo "    --changed: a change of docs/ alone runs nothing, an untracked file of src/ runs the check again"
 
   # PB-150: since the full check passed, a change of the module folders alone runs a targeted check, the integration tests of those
   # modules and of no module, and is never remembered as the full check. A failing test in the namespace of another module, written
-  # in the test folder of the module, does not run: the end hook lets the agent finish, and the pre-commit hook, which runs the full
-  # check, refuses the commit. The same test in a namespace outside Features runs and keeps the agent working.
+  # in the test folder of the module, does not run: --changed passes, and the pre-commit hook, which runs the full check, refuses
+  # the commit. The same test in a namespace outside Features runs and fails.
   probe_test="tests/$app_name.IntegrationTests/Features/$module/TargetedCheckProbeTests.cs"
   write_targeted_probe() {
     cat > "$app/$probe_test" <<CODE
@@ -2665,34 +2366,25 @@ public sealed class TargetedCheckProbeTests
 }
 CODE
   }
-  write_targeted_probe "$app_name.IntegrationTests.Features.Rooms"
-  run_hook codex Stop "$(codex_payload Stop "" false)"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ||
-    "$(cat "$work/hook-output")" != "{\"systemMessage\":\"HardSlice: targeted check passed for module $module. The full check runs before the commit.\"}" ]]; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the Stop hook of Codex did not pass a targeted check on module $module after a change of its test folder alone (code $hook_status)." >&2
-    exit 1
-  fi
-  # PB-172: the targeted check that passed does not run again while nothing changes, and never replaces the check of the commit.
-  run_hook codex Stop "$(codex_payload Stop "" false)"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ||
-    "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs before the commit."}' ]]; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the Stop hook of Codex ran the targeted check again although nothing changed since it passed (code $hook_status)." >&2
-    exit 1
-  fi
+  for script in check.sh check.ps1; do
+    write_targeted_probe "$app_name.IntegrationTests.Features.Rooms"
+    printf '// Written for %s.\n' "$script" >> "$app/$probe_test"
+    run_changed "$script"
+    if [[ "$changed_status" != 0 ]] || ! grep -Fxq "==> check --changed: targeted check for module $module" <<< "$changed_output" ||
+      ! grep -Fxq "==> Running the integration tests of module $module and those outside every module" <<< "$changed_output" ||
+      ! grep -Fxq "==> The full check runs before the commit." <<< "$changed_output"; then
+      printf '%s\n' "$changed_output" >&2
+      echo "error: scripts/$script --changed did not pass a targeted check on module $module (code $changed_status)." >&2
+      exit 1
+    fi
+    # PB-172: the targeted check that passed does not run again while nothing changes, and never replaces the check of the commit.
+    run_changed "$script"
+    expect_nothing_to_check "since the targeted check last passed. The full check runs before the commit." "after scripts/$script --changed passed"
+  done
   # PB-173: where nobody turned the pre-commit hook on, the same message says that the full check runs in CI.
   app_git config --unset core.hooksPath
-  run_hook codex Stop "$(codex_payload Stop "" false)"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ||
-    "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs in CI."}' ]]; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the Stop hook of Codex did not say that the full check runs in CI while the pre-commit hook is off (code $hook_status)." >&2
-    exit 1
-  fi
+  run_changed check.sh
+  expect_nothing_to_check "since the targeted check last passed. The full check runs in CI." "while the pre-commit hook is off"
   app_git config core.hooksPath .githooks
   app_git add "$probe_test"
   commit_status=0
@@ -2706,58 +2398,26 @@ CODE
   fi
   app_git rm --quiet --cached "$probe_test"
   rm "${app:?}/${probe_test:?}"
-  # PB-172: the agent runs the check script itself, then ends its turn: the end hook does not repeat the check, and a later change of a
-  # module folder runs a targeted one.
+  # PB-172: the full check that scripts/check.sh just passed is not repeated, and a later change of a module folder runs a targeted one.
   if ! commit_output="$(cd "$app" && bash scripts/check.sh 2>&1)"; then
     printf '%s\n' "$commit_output" >&2
     echo "error: scripts/check.sh failed on $app_name once the failing test is removed." >&2
     exit 1
   fi
   SECONDS=0
-  run_hook codex Stop "$(codex_payload Stop "" false)"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ||
-    "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: nothing that the check reads changed since it last passed."}' ]]; then
-    printf '%s\n' "$hook_error" >&2
-    cat "$work/hook-output" >&2
-    echo "error: the Stop hook of Codex repeated the check that scripts/check.sh had just passed (code $hook_status)." >&2
-    exit 1
-  fi
-  echo "    end hook in git: the check that scripts/check.sh just passed is not repeated (${SECONDS} s)"
-  # PB-173: the agent runs the same targeted check itself with --changed, by each script, then the end hook does not repeat it. The
-  # failing test in the namespace of another module is left out again.
-  for script in check.sh check.ps1; do
-    write_targeted_probe "$app_name.IntegrationTests.Features.Rooms"
-    printf '// Written for %s.\n' "$script" >> "$app/$probe_test"
-    commit_status=0
-    commit_output="$(run_check_mode "$script" --changed 2>&1)" || commit_status=$?
-    commit_output="$(strip_ansi <<< "$commit_output")"
-    if [[ "$commit_status" != 0 ]] || ! grep -Fxq "==> check --changed: targeted check for module $module" <<< "$commit_output" ||
-      ! grep -Fxq "==> Running the integration tests of module $module and those outside every module" <<< "$commit_output" ||
-      ! grep -Fxq "==> The full check runs before the commit." <<< "$commit_output"; then
-      printf '%s\n' "$commit_output" >&2
-      echo "error: scripts/$script --changed did not pass a targeted check on module $module (code $commit_status)." >&2
-      exit 1
-    fi
-    run_hook codex Stop "$(codex_payload Stop "" false)"
-    if [[ "$hook_status" != 0 || -n "$hook_error" ||
-      "$(cat "$work/hook-output")" != '{"systemMessage":"HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs before the commit."}' ]]; then
-      printf '%s\n' "$hook_error" >&2
-      cat "$work/hook-output" >&2
-      echo "error: the Stop hook of Codex repeated the targeted check that scripts/$script --changed had just passed (code $hook_status)." >&2
-      exit 1
-    fi
-  done
-  echo "    --changed: both scripts run the targeted check of the end hook, which does not repeat it"
+  run_changed check.sh
+  expect_nothing_to_check "since it last passed." "after scripts/check.sh passed"
+  echo "    --changed: the check that scripts/check.sh just passed is not repeated (${SECONDS} s)"
   write_targeted_probe "$app_name.IntegrationTests.Probes"
-  run_hook codex Stop "$(codex_payload Stop "" false)"
-  if [[ "$hook_status" != 2 || "$hook_error" != *"The targeted check probe ran."* ||
-    "$hook_error" != *"==> Running the integration tests of module $module and those outside every module"* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the Stop hook of Codex did not run an integration test outside Features in its targeted check on module $module (code $hook_status)." >&2
+  run_changed check.sh
+  if [[ "$changed_status" != 1 ]] || ! grep -Fq "The targeted check probe ran." <<< "$changed_output" ||
+    ! grep -Fxq "==> Running the integration tests of module $module and those outside every module" <<< "$changed_output"; then
+    printf '%s\n' "$changed_output" >&2
+    echo "error: scripts/check.sh --changed did not run an integration test outside Features in its targeted check on module $module (code $changed_status)." >&2
     exit 1
   fi
   rm "${app:?}/${probe_test:?}"
-  echo "    end hook in git: a change of the test folder of $module alone runs a targeted check, which leaves out a test in the namespace of another module and runs one outside Features, and the pre-commit hook still refuses the commit on the full check"
+  echo "    --changed: a change of the test folder of $module alone runs a targeted check, which leaves out a test in the namespace of another module and runs one outside Features, and the pre-commit hook still refuses the commit on the full check"
 
   printf '# A change of the check\n' >> "$app/scripts/check.sh"
   app_git commit --quiet --no-verify --all --message "Change the check"
@@ -8768,7 +8428,7 @@ echo "==> Checking that HS011 fails both check scripts on a domain type that blo
 probe_blocking_call Bookings
 }
 
-# Group sample-hooks: the modes of the check scripts, the hooks of the agents, the pre-commit hook and the generated CI.
+# Group sample-hooks: the modes of the check scripts, no hook of an agent, the pre-commit hook and the generated CI.
 group_sample_hooks() {
 echo "==> Checking the modes of both check scripts: arguments, --build and the TODO(hardslice): markers"
 probe_check_modes Bookings "src/$app_name/Features/Bookings/ConfirmBooking/ConfirmBooking.cs" "tests/$app_name.IntegrationTests/Features/Bookings/ConfirmBooking/ConfirmBookingTests.cs"
@@ -8776,17 +8436,11 @@ probe_check_modes Bookings "src/$app_name/Features/Bookings/ConfirmBooking/Confi
 echo "==> Checking that check --build skips the OpenAPI document written at build time, and that the application writes it in the environment ApiDocument"
 probe_api_document_at_build "src/$app_name/Features/Bookings/ConfirmBooking/ConfirmBooking.cs"
 
-echo "==> Checking the hooks of Claude Code: protected files, the build after an edit and the check before handing back"
-probe_claude_hooks Bookings
+echo "==> Checking that the solution declares no hook for an agent"
+probe_no_agent_hook
 
 echo "==> Checking that check --build restores once after an edit of a project that changes no package, then no more"
 probe_restore_once
-
-echo "==> Checking the hooks of Codex and Copilot CLI: protected files, the build after an edit and the check before handing back"
-probe_codex_and_copilot_hooks Bookings
-
-echo "==> Checking that the hooks of Claude Code, Codex and Copilot CLI refuse the files that would turn the analyzers off"
-probe_analyzer_settings_hooks
 
 echo "==> Checking the pre-commit hook and the CI of $app_name in a git repository: a commit that breaks a rule refused, a compliant one accepted, protected files"
 probe_pre_commit_and_ci Bookings
@@ -8903,21 +8557,6 @@ probe_hardslice_files() {
     "==> Building" "no Directory.HardSlice.props" --build
   expect_check_message "$upgrade, or sets the 'hardslice.tool' entry of .config/dotnet-tools.json back to the version that generated the solution, then runs 'dotnet tool restore'. $doc" \
     "==> Building" "no Directory.HardSlice.props"
-  # PB-078: only a maintainer can fix it, so the Stop hook reports it once, then lets the agent hand back.
-  run_claude_hook Stop "$(claude_payload Stop "" false)"
-  if [[ "$hook_status" != 2 || "$hook_error" != "HardSlice: the check stops before the build on a protected HardSlice file of the solution"* ||
-    "$hook_error" != *"error: Directory.HardSlice.props was not found in"* || "$hook_error" == *"relaunch 1 of 3"* ]]; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the Stop hook did not report the missing Directory.HardSlice.props once, as a failure for a maintainer, with code 2 (code $hook_status)." >&2
-    exit 1
-  fi
-  run_claude_hook Stop "$(claude_payload Stop "" true)"
-  if [[ "$hook_status" != 0 || -n "$hook_error" ]] || ! grep -Fq '"systemMessage":"HardSlice: the check stops on a protected HardSlice file of the solution' "$work/hook-output"; then
-    printf '%s\n' "$hook_error" >&2
-    echo "error: the Stop hook relaunched the agent a second time on the missing Directory.HardSlice.props (code $hook_status)." >&2
-    exit 1
-  fi
-  echo "    Stop: the missing Directory.HardSlice.props reported once with code 2, then the agent hands back"
   restore_root_file Directory.HardSlice.props
 }
 
@@ -9723,7 +9362,7 @@ PY
 
 # PB-095: the copy of the template of this commit, changed as a later template would be, packed under the same version into the
 # feed three-way-feed-<step> with the analyzers and the tool, once. <step> 2 changes a line of AGENTS.md far from the parts of an
-# application, the sentence of the hooks in the paragraph of the protected files (PB-125), a line of Program.cs and Mediator.cs,
+# application, the sentence of the CI in the paragraph of the protected files (PB-125), a line of Program.cs and Mediator.cs,
 # <step> 3 also changes the first paragraph of AGENTS.md and the sentence of the upgrade that an application changed.
 pack_changed_template() {
   local step="$1"
@@ -9736,7 +9375,7 @@ pack_changed_template() {
   (cd "$repo_root" && tar -c --exclude=bin --exclude=obj --exclude=TestResults Directory.Build.props Directory.Packages.props global.json assets src/HardSlice.Templates) |
     tar -x -C "$source"
   sed -i 's/^\*\*You are not done until the check script exits 0\.\*\*/**You are not done until the check script exits 0, whatever the template changed.**/' "$content/AGENTS.md"
-  sed -i 's/^The hooks refuse any edit of one, its creation included, /The hooks refuse any edit of one, its creation and its deletion included, /' "$content/AGENTS.md"
+  sed -i 's/^Never edit nor create one: /Never edit, create nor delete one: /' "$content/AGENTS.md"
   sed -i 's|^// The clock handlers inject instead of reading DateTime.UtcNow (HS010); the host does not register it\.$|// The clock that handlers inject instead of reading DateTime.UtcNow (HS010), which the host does not register.|' "$content/src/MyApp/Program.cs"
   printf '// The mediator of the application, as a later template writes it.\n' >> "$content/src/MyApp/Shared/Messaging/Mediator.cs"
   if [[ "$step" == 3 ]]; then
@@ -9744,7 +9383,7 @@ pack_changed_template() {
     sed -i 's/^Never run it on your own initiative\.$/Never run it on your own initiative, as a later template says./' "$content/AGENTS.md"
   fi
   if [[ "$(grep -c 'whatever the template changed' "$content/AGENTS.md")" != 1 || "$(grep -c '^// The clock that handlers inject' "$content/src/MyApp/Program.cs")" != 1 ||
-    "$(grep -c '^The hooks refuse any edit of one, its creation and its deletion included, ' "$content/AGENTS.md")" != 1 ||
+    "$(grep -c '^Never edit, create nor delete one: ' "$content/AGENTS.md")" != 1 ||
     ( "$step" == 3 && "$(grep -c '^Never run it on your own initiative, as a later template says\.$' "$content/AGENTS.md")" != 1 ) ]]; then
     echo "error: the copy of the template no longer holds the lines that the three-way upgrade changes." >&2
     exit 1
@@ -9828,7 +9467,7 @@ probe_three_way_upgrade() {
     exit 1
   fi
   for path in "AGENTS.md|^\*\*You are not done until the check script exits 0, whatever the template changed\.\*\*" "AGENTS.md|^$name runs the fleet of vehicles\.$" \
-    "AGENTS.md|^The fleet of vehicles, kept by the upgrade\.$" "AGENTS.md|^The hooks refuse any edit of one, its creation and its deletion included, " \
+    "AGENTS.md|^The fleet of vehicles, kept by the upgrade\.$" "AGENTS.md|^Never edit, create nor delete one: " \
     "AGENTS.md|^Never run it on your own initiative: the roadmap says when\.$" "src/$name/Program.cs|^// The clock that handlers inject " "src/$name/Program.cs|^builder\.Services\.AddFleetModule();$" \
     "src/$name/Program.cs|^app\.MapFleetModule();$" "src/$name/Shared/Messaging/Mediator.cs|^// The mediator of the application, as a later template writes it\.$" \
     ".hardslice/generation/AGENTS.md|whatever the template changed"; do

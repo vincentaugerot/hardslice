@@ -13,14 +13,13 @@ internal static class Cli
                           and fails while a TODO(hardslice): marker is left in src/ or tests/.
                           Stops at the first step that fails, its output left as is. Leaves no step out, ever.
                           Warns, without failing, when the item templates of dotnet new are not at its version.
-          check --changed The check of an agent during its work and before it hands back, the one that the hook runs: when, in a
-                          git work tree, only module folders changed since the full check last passed, the build, the unit
-                          and architecture tests, and the integration tests of those modules, of the modules that read them
-                          and of no module. Runs the full check after any other change, and nothing when a check already
-                          passed on the same files. The full check runs in CI, and before the commit once
-                          .githooks/pre-commit is turned on.
-          check --build   The incremental build alone, errors only, then the TODO(hardslice): markers:
-                          the verification after an edit. Its success does not mean the work is done.
+          check --changed The check of an agent, once, before the commit: when, in a git work tree, only module folders changed
+                          since the full check last passed, the build, the unit and architecture tests, and the integration
+                          tests of those modules, of the modules that read them and of no module. Runs the full check after
+                          any other change, and nothing when a check already passed on the same files. The full check runs
+                          in CI, and before the commit once .githooks/pre-commit is turned on.
+          check --build   The incremental build alone, errors only, then the TODO(hardslice): markers: the quick
+                          verification during the work. Its success does not mean the work is done.
           check --commit  The full check of the pre-commit hook: it runs nothing when, in a git work tree, nothing that
                           check reads changed since the full check last passed, whoever ran it.
           explain <rule>  Prints the sheet of a HardSlice rule, such as HS016.
@@ -45,19 +44,6 @@ internal static class Cli
                           for it, resolves the conflicts in the files of the application alone, never edits a protected
                           file by hand, and commits the result alone, listing every protected file it changed, for a
                           maintainer to review and approve with the label hardslice-approved.
-          hook <cli> <event>
-                          The hooks of an agent: reads the payload of the CLI on the standard input, refuses the edit
-                          of a protected file, runs check --build after the edit of a .cs file and check before the
-                          agent hands back, unless, in a git work tree, nothing that check reads changed since it last
-                          passed, here or run by the agent itself, and answers the way the CLI hands it to its agent. When only module folders changed
-                          since, that check runs only the integration tests of those modules, of the modules that read
-                          them and of no module, as check --changed does.
-                          hook claude PreToolUse|PostToolUse|Stop     Claude Code, .claude/settings.json: code 2,
-                                                                      and code 0 at once under Copilot CLI.
-                          hook codex PreToolUse|PostToolUse|Stop      Codex, .codex/hooks.json: code 2.
-                          hook copilot preToolUse|postToolUse|agentStop
-                                                                      Copilot CLI, .github/hooks/hardslice.json:
-                                                                      JSON on the standard output, code 0.
 
         Options:
           --help, -h      Prints this help, or after a command the help of that command alone, such as upgrade --help.
@@ -67,11 +53,10 @@ internal static class Cli
         Exit codes of upgrade: 0 nothing left to merge (merged files listed, to review), 1 the upgrade failed (with a change in the
         git tree, nothing is written), 2 a wrong command line, 3 conflicts to resolve or files left to merge or to review, listed.
         Exit codes of explain: 0 the sheet printed, 2 a rule without a sheet or a wrong command line.
-        Exit codes of hook: those of its CLI above, 1 an unknown CLI or event, or a payload that is not JSON.
         """;
 
     // The commands that take --help or -h alone, before any other check of their arguments.
-    private static readonly string[] Commands = ["check", "explain", "protected", "upgrade", "hook"];
+    private static readonly string[] Commands = ["check", "explain", "protected", "upgrade"];
 
     // The help of a command, drawn from Usage so that one text describes each command: its paragraphs under Commands, the
     // entries whose first word is the command, then the lines of its exit codes.
@@ -108,23 +93,22 @@ internal static class Cli
         return string.Join(Environment.NewLine, help);
     }
 
-    // Where the end hook counts its relaunches for each failure, one file per session, and where the last check that passed is kept,
-    // one file per solution, in a folder of the user: a shared folder,
-    // created by the first account of the machine that ran a hook, would refuse the writes of every other account.
-    public static string HookStateDirectory { get; } = UserStateDirectory(
+    // Where the last check that passed is kept, one file per solution, in a folder of the user: a shared folder, created by the first
+    // account of the machine that ran a check, would refuse the writes of every other account.
+    public static string StateDirectory { get; } = UserStateDirectory(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Path.GetTempPath(), Environment.UserName);
 
     public static string UserStateDirectory(string localApplicationData, string temporary, string userName) =>
         string.IsNullOrEmpty(localApplicationData)
-            ? Path.Combine(temporary, $"hardslice-{string.Concat(userName.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_'))}", "hooks")
-            : Path.Combine(localApplicationData, "hardslice", "hooks");
+            ? Path.Combine(temporary, $"hardslice-{string.Concat(userName.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_'))}", "checks")
+            : Path.Combine(localApplicationData, "hardslice", "checks");
 
     public static int Run(string[] args, string currentDirectory, ICommandRunner runner, TextWriter output, TextWriter error) =>
-        Run(args, currentDirectory, runner, output, error, TextReader.Null, _ => null, HookStateDirectory);
+        Run(args, currentDirectory, runner, output, error, TextReader.Null, _ => null, StateDirectory);
 
     public static int Run(
         string[] args, string currentDirectory, ICommandRunner runner, TextWriter output, TextWriter error,
-        TextReader input, Func<string, string?> environment, string hookStateDirectory)
+        TextReader input, Func<string, string?> environment, string stateDirectory)
     {
         switch (args)
         {
@@ -132,15 +116,14 @@ internal static class Cli
             case [var command, "--help" or "-h"] when Commands.Contains(command):
                 output.WriteLine(HelpOf(command));
                 return 0;
-            case ["hook", var name, var eventName] when HookCli.Find(name) is { } cli && cli.Events.Contains(eventName):
-                return new AgentHook(cli, runner, output, error, environment, hookStateDirectory).Run(eventName, input, currentDirectory);
             case ["hook", ..]:
-                // Never 2, which Claude Code and Codex would read as a refusal of the edit or of the end of the turn: they show another code to the user.
-                var forms = string.Join(", ", HookCli.All.Select(cli => $"'hook {cli.Name} {string.Join("|", cli.Events)}'"));
-                error.WriteLine($"error: hook takes a CLI and one of its events: {forms}. Unknown arguments: '{string.Join(' ', args[1..])}'.");
-                return CheckCommand.Failure;
+                // PB-178: the hooks of a solution generated by an earlier preview, until dotnet hardslice upgrade removes them. They do
+                // nothing: an unknown command would exit with code 2, which Claude Code and Codex read as a refusal of each edit and
+                // of the end of each turn. The payload is read, so that the CLI never writes it to a closed pipe.
+                input.ReadToEnd();
+                return 0;
             case ["check"] or ["check", "--commit" or "--changed"]:
-                return Check(args.ElementAtOrDefault(1), currentDirectory, runner, output, error, environment, hookStateDirectory);
+                return Check(args.ElementAtOrDefault(1), currentDirectory, runner, output, error, environment, stateDirectory);
             case ["check", "--build"]:
                 return new CheckCommand(runner, output, error).Run(currentDirectory, CheckMode.Build);
             case ["check", ..]:
@@ -182,10 +165,10 @@ internal static class Cli
         }
     }
 
-    // PB-172: the check, whose result is kept for the end hook and the pre-commit hook. Without a mode, by hand or in CI, it always
-    // runs whole: --commit, of the pre-commit hook, skips it on a state on which the full check already passed. PB-173: --changed runs
-    // what the end hook would run (PassedCheck.Plan). The record never changes the verdict nor the exit code: without git or a state
-    // directory, there is none, and --changed runs the full check.
+    // The check, whose result is kept for the next --changed and the pre-commit hook. Without a mode, by hand or in CI, it always runs
+    // whole: --commit, of the pre-commit hook, skips it on a state on which the full check already passed, and --changed runs what
+    // PassedCheck.Plan says. The record never changes the verdict nor the exit code: without git or a state directory, there is none,
+    // and --changed runs the full check.
     private static int Check(
         string? mode, string currentDirectory, ICommandRunner runner, TextWriter output, TextWriter error,
         Func<string, string?> environment, string stateDirectory)

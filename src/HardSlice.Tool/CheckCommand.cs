@@ -11,9 +11,9 @@ internal enum CheckMode
     // The verification after an edit: the incremental build of the solution, errors only, no test.
     Build,
 
-    // PB-150, for the end hook and, since PB-173, check --changed: the full check, but for the integration tests, reduced to those of
-    // the modules of a ModuleScope and to those outside every module. An agent may hand back on it: the full check runs in CI, and
-    // before the commit once the pre-commit hook is on.
+    // check --changed (PB-150, PB-173): the full check, but for the integration tests, reduced to those of the modules of a ModuleScope
+    // and to those outside every module. An agent may hand back on it: the full check runs in CI, and before the commit once the
+    // pre-commit hook is on.
     Targeted,
 }
 
@@ -25,7 +25,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
 
     public const string BuildModeReduction =
         "==> check --build: incremental build only, errors only, no test. "
-        + "It never decides that the work is done: run 'dotnet hardslice check --changed' or 'scripts/check.sh --changed' before handing back.";
+        + "It never decides that the work is done: run 'dotnet hardslice check --changed' or 'scripts/check.sh --changed' once before the commit.";
 
     // The MSBuild property of the build of check --build, which the Directory.Build.targets of the template and a solution read to skip
     // what adds nothing to the verdict of an edit, such as an OpenAPI document written at build time (PB-151).
@@ -38,14 +38,6 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
     // screen as it wrote it. 2 is kept for a command line that the tool does not understand (Cli.UsageError), 0 for success.
     public const int Failure = 1;
 
-    // Set when the only failure is the TODO(hardslice): markers left, after every other step passed: their count.
-    public int? MarkersLeft { get; private set; }
-
-    // Set when the check stops before the build on what only a maintainer can fix: no solution, whose tool manifest is protected,
-    // or a Directory.HardSlice.props, protected too, that is missing, not valid XML or at another version. The end hook relaunches
-    // the agent for it once only.
-    public bool StoppedOnProtectedFile { get; private set; }
-
     public int Run(string currentDirectory, CheckMode mode, ModuleScope? scope = null)
     {
         if (mode == CheckMode.Targeted && scope is null)
@@ -53,10 +45,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
 
         var solution = Solution.Find(currentDirectory, error);
         if (solution is null || !AnalyzerVersion.References(solution, ToolVersion.Current, error))
-        {
-            StoppedOnProtectedFile = true;
             return Failure;
-        }
 
         if (!AnalyzerVersion.Imports(solution, ToolVersion.Current, error))
             return Failure;
@@ -72,7 +61,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
 
     // The full check warns, after its verdict and without changing it, when the item templates that dotnet new serves are not
     // at the version of the tool, as after an upgrade without the dotnet new install of its last line. It says nothing when it
-    // cannot read their version, as on a CI runner that never installed them. check --build, run after each edit, never reads it.
+    // cannot read their version, as on a CI runner that never installed them. check --build never reads it.
     private void TemplatesWarning(string? installed)
     {
         if (installed is not null && !InstalledTemplates.Matches(installed, ToolVersion.Current))
@@ -225,7 +214,6 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
             + "never with an empty test or one that asserts nothing.");
         foreach (var marker in markers)
             error.WriteLine($"{marker.Path}:{marker.Line}: {marker.Text}");
-        MarkersLeft = markers.Count;
         return Failure;
     }
 

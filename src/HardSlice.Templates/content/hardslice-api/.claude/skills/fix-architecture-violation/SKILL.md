@@ -24,14 +24,7 @@ Run every command from the root of the solution, the folder of `MyApp.slnx`.
    - HS000: remove the suppression and fix the code that the suppressed rule reports, with the skill of that rule. Only a maintainer writes a justification: never write one yourself.
    - HS900, or a message that starts with the name of the configuration file: the configuration or one of its contracts is missing or invalid. Restore it as the sheet says, never adapt it to the code. If the code really needs another configuration, stop: that is a decision of a maintainer. `systemCommand` is the only contract a file may leave out, and the only one that HS900 checks against another: `ISystemCommand<T>` derives from `ICommand<T>`.
    - HS901: give the type one role, and split it in two types when the code needs both.
-5. Run the check again, and read the whole output: a fix may reveal another rule, such as code moved into a slice that now needs its tests. Go back to step 1 until the check exits 0.
-
-   ```text
-   bash scripts/check.sh --changed     # macOS, Linux, Git Bash
-   pwsh scripts/check.ps1 --changed    # Windows, PowerShell
-   ```
-
-   It runs the integration tests that your change concerns, as [Verify](../../../AGENTS.md#verify) says: the full check runs in CI, and before the commit once the pre-commit hook is on.
+5. Build again with `bash scripts/check.sh --build` (Windows: `pwsh scripts/check.ps1 --build`), which prints the errors alone: a fix may reveal another rule. Go back to step 1 until it passes, then run `bash scripts/check.sh --changed` (`pwsh scripts/check.ps1 --changed`) once, as [Verify](../../../AGENTS.md#verify) says, for the rules that only the architecture tests report.
 
 6. Stop and explain the conflict instead of handing back a failing check, when every fix of the sheet needs a forbidden workaround, breaks another rule, or changes a behavior that a test describes: name the rule, the offending code, the fixes you tried and why each one fails.
 

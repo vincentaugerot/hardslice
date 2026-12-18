@@ -3,20 +3,18 @@ using System.Text;
 
 namespace HardSlice.Tool;
 
-// PB-147: the end hook runs the full check only when something that the check reads changed since it last passed on the solution.
+// What lets check --changed and the pre-commit hook run less: the state of the solution on which the check last passed (PB-147).
 // The fingerprint of what it reads, in a git work tree only: the version of the tool, the build files of the folders above the
 // solution, the files that git sees at the root, in .config/, scripts/, .hardslice/ and every top-level folder that holds a project
 // of the .slnx, each by its path and its content, and the TODO(hardslice): markers, which the check also finds in the files that git
-// ignores. Its record, one file per solution beside the counts of StopRetries, holds the fingerprint on which the full check last
+// ignores. Its record, one file per solution, holds the fingerprint on which the full check last
 // passed, then each line that the fingerprint hashed, and is removed as soon as the full check fails. Conservative: without git, with
 // an unreadable file or any doubt, there is no fingerprint, and the check runs.
-// PB-150: those lines tell which files changed since the full check last passed, from which the end hook picks the integration tests
+// PB-150: those lines tell which files changed since the full check last passed, from which check --changed picks the integration tests
 // of a targeted check (ModuleScope). A targeted check never writes the record: only a full check that passed does.
-// PB-172: the full check writes it whoever runs it, 'dotnet hardslice check', the pre-commit hook or the end hook, so that the end of
-// the agent does not repeat the check that the agent just passed. A targeted check that passed has a record of its own, for its own
-// fingerprint and the full check that it completes: it lets the next end without a change skip it, never the check of a commit.
-// PB-173: 'dotnet hardslice check --changed' and the end hook take the same decision here (Plan), so that the agent runs during its
-// work the check that the end of its turn would run, which is then not repeated.
+// PB-172: the full check writes it whoever runs it, an agent, a human or the pre-commit hook. A targeted check that passed has a record
+// of its own, for its own fingerprint and the full check that it completes: it lets the next check --changed without a change skip
+// it, never the check of a commit.
 internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, string currentDirectory)
 {
     public const string NothingChanged = "HardSlice: nothing that the check reads changed since it last passed.";
@@ -61,7 +59,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         }
     }
 
-    // What the end hook and check --changed run on the state of the solution: nothing when a check already passed on it, the targeted
+    // What check --changed runs on the state of the solution: nothing when a check already passed on it, the targeted
     // check when only module folders changed since the full check last passed, and the full check otherwise.
     public CheckPlan Plan()
     {
@@ -112,7 +110,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
     {
         // A fingerprint read after the check, so that a file that the build writes in the scope does not run the next check again, but
         // only when it is the one read before it. A file changed while the check ran, by the user or another agent, was perhaps not
-        // seen by the check: nothing is kept, and the next end runs it again.
+        // seen by the check: nothing is kept, and the next check --changed runs it again.
         var after = passed && before is not null ? Read() : null;
         var seen = after is not null && after.Fingerprint == before!.Fingerprint ? after : null;
 
@@ -188,7 +186,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // Without its record, the next end of the agent runs the check again, as before PB-147.
+            // Without its record, the next check runs in full.
         }
     }
 
@@ -306,7 +304,7 @@ internal sealed class PassedCheck(ICommandRunner git, string stateDirectory, str
     }
 }
 
-// What the end hook and check --changed run, from the state read before: nothing when AlreadyPassed says why, the targeted check of
+// What check --changed runs, from the state read before: nothing when AlreadyPassed says why, the targeted check of
 // Scope, or the full check without one.
 internal sealed record CheckPlan(Snapshot? Snapshot, ModuleScope? Scope, string? AlreadyPassed);
 

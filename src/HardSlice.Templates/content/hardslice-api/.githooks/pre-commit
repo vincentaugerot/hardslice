@@ -4,7 +4,8 @@
 #   chmod +x .githooks/pre-commit        (macOS, Linux: dotnet new does not keep the executable bit)
 #   git config core.hooksPath .githooks
 # It checks the working tree, changes left out of the commit included, and runs nothing when the full check, run by an agent, a human
-# or this hook, already passed on the same files: an end of turn that ran only some of the integration tests never counts. git commit --no-verify skips it: the CI of
+# or this hook, already passed on the same files: --changed, which leaves out some of the integration tests, never counts.
+# git commit --no-verify skips it: the CI of
 # .github/workflows/hardslice.yml runs the same check on every push to main and every pull request.
 set -euo pipefail
 

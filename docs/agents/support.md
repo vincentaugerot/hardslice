@@ -1,5 +1,7 @@
 # Prise en charge des agents : instructions, hooks et skills
 
+> **Since `0.3.0-preview.9`, HardSlice ships no hook** (PB-178). The instructions and the skills below are what a solution holds today. What this report says of the hooks is the record of the trials of 2026 and of the adapters shipped up to `0.3.0-preview.7`: their code, their tests and their fixtures are in the history of the repository, at the tag `v0.3.0-preview.7`. [Agent loop](../agent-loop.md#the-check) says why they went and what replaces them.
+
 ## Summary in English
 
 This report records what Claude Code, Codex, GitHub Copilot CLI and Gemini CLI really read, at the versions tried on 31 October and 1 November 2026, on Linux, in a generated solution: instruction files, `AGENTS.md`, hooks after an edit and at the end of a turn, and skills. Every finding cites an official source (`[S..]`) and a dated trial (`[E..]`). A mechanism that is only documented is never used for an adapter. The detail is in French below.
@@ -8,12 +10,12 @@ This report records what Claude Code, Codex, GitHub Copilot CLI and Gemini CLI r
 |---|---|---|---|---|
 | Instructions | `.claude/CLAUDE.md`, which imports `AGENTS.md` | `AGENTS.md` | `AGENTS.md`, `GEMINI.md`, `.github/copilot-instructions.md` | `GEMINI.md`, which imports `AGENTS.md` (not tried) |
 | Skills | `.claude/skills/` | `.agents/skills/` | both | `.agents/skills/` (not tried) |
-| Hooks shipped | `.claude/settings.json`, tried | `.codex/hooks.json`, tried, once approved in `/hooks` | `.github/hooks/hardslice.json`, tried | none: fallback |
+| Hooks shipped up to `0.3.0-preview.7` | `.claude/settings.json`, tried | `.codex/hooks.json`, tried, once approved in `/hooks` | `.github/hooks/hardslice.json`, tried | none: fallback |
 | Error back to the agent | exit code 2 | exit code 2 | JSON with exit code 0 | n/a |
 
 Verdicts:
 
-- Claude Code, Codex and Copilot CLI get a native adapter: a protected file is refused before the edit, the build errors after an edit reach the agent, and a failing check at the end of a turn makes it go on.
+- Claude Code, Codex and Copilot CLI got a native adapter, until `0.3.0-preview.7`: a protected file is refused before the edit, the build errors after an edit reach the agent, and a failing check at the end of a turn makes it go on.
 - Gemini CLI stays at the fallback: since June 2026 it no longer serves personal Google accounts, so no trial with a model was possible. `GEMINI.md` imports `AGENTS.md`, which asks the agent to run the check before it finishes.
 - Codex ignores the hooks of a project, without a message, until each one is approved in `/hooks`.
 - Copilot CLI also runs the hooks of `.claude/settings.json` without handing their errors to its agent: the Claude Code hooks exit at once under Copilot.
@@ -111,7 +113,9 @@ Essais du 31/10/2026 et du 01/11/2026 (UTC) sur Linux x64, dans une solution gé
 - Réalisé : `add-module`, `add-aggregate`, `add-slice` et `add-domain-event`, copiées dans `.agents/skills/` par le pack du paquet de templates. Exécutées avec Claude Code sur une solution `--no-sample` [E15] à [E18], selon le [protocole des skills](#protocole-dessai-des-skills). Enchaînées sur une seule demande métier par la [démonstration de PB-050](../../demos/add-feature/README.md) : Claude Code, Codex et Copilot CLI livrent les sept éléments par leurs templates [E31] à [E34]. Codex lit les skills comme des fichiers, et Copilot n'a chargé que `add-module`, `AGENTS.md` nommant les autres templates.
 - Réalisé (PB-044) : `extract-to-domain` et `fix-architecture-violation`, que chaque diagnostic HS et chaque échec de test d'architecture nomme après `Skill:`. Proposées par les diagnostics des boucles de PB-049 [E27] à [E30], mais aucun des quatre agents ne les a chargées : le diagnostic, la fiche `docs/rules/` et `AGENTS.md` leur ont suffi à corriger sans contournement.
 
-### Hooks (PB-046 et PB-047)
+### Hooks (PB-046 et PB-047), retirés par PB-178
+
+Cette section garde les décisions prises tant que les hooks étaient livrés. Aucune ne s'applique plus à partir de `0.3.0-preview.9`.
 
 - **Claude Code** : adaptateur natif de PB-046, dans `.claude/settings.json`. `dotnet hardslice hook claude <événement>` sort avec le code `0` sans rien lancer quand `COPILOT_CLI` est défini : sous Copilot, ces hooks s'exécuteraient en plus de l'adaptateur Copilot, doubleraient chaque build et ne renverraient rien à l'agent [E5]. Réalisé : `PreToolUse` (refus des fichiers protégés), `PostToolUse` sur `Edit|Write` d'un `.cs` (`check --build`) et `Stop` (`check`, trois relances au plus pour le même échec), dans le processus de l'outil local. Essayé [E19] à [E21].
 - **Codex** : adaptateur natif dans `.codex/hooks.json` : `PostToolUse` et `PreToolUse` avec le matcher `Edit|Write`, chemins lus dans le patch d'`apply_patch`, et `Stop`. Erreurs sur la sortie d'erreur avec le code `2`. La commande d'un hook ne change pas d'une version de HardSlice à l'autre (`dotnet hardslice hook codex <événement>`), pour que l'approbation enregistrée reste valide. `README.md` et `AGENTS.md` disent d'approuver les hooks une fois par `/hooks` : sans cela, Codex les ignore sans message et seule la vérification demandée par `AGENTS.md` s'applique. Réalisé (PB-047) : `PreToolUse` refuse un patch dès qu'un de ses fichiers (ajouté, modifié, supprimé ou destination d'un déplacement) est protégé. `PostToolUse` lance `check --build` quand le patch touche un `.cs` et nomme chacun. `Stop` lance `check`, trois relances au plus pour le même échec, compte tenu par CLI et par session, et répond en JSON (`systemMessage`) avec le code `0`, comme Codex l'exige. Essayé [E25] [E26].
@@ -134,7 +138,7 @@ Essais du 31/10/2026 et du 01/11/2026 (UTC) sur Linux x64, dans une solution gé
 
 ## Fixtures
 
-Les charges utiles enregistrées sont dans `tests/HardSlice.Tool.Tests/Fixtures/hooks/<cli>/<événement>.<outil>.json`, pour les tests de PB-046 et PB-047. Seuls les chemins sont remplacés (solution en `/home/dev/Demo`, dossier personnel `/home/dev`). Les autres champs sont ceux reçus. `AgentHookFixturesTests` vérifie que chaque fixture citée ici existe, que chaque fixture est citée, et que son événement correspond à son nom.
+Retirées avec les hooks (PB-178), elles restent dans l'historique, au tag `v0.3.0-preview.7`. Les charges utiles enregistrées y sont dans `tests/HardSlice.Tool.Tests/Fixtures/hooks/<cli>/<événement>.<outil>.json`, pour les tests de PB-046 et PB-047. Seuls les chemins sont remplacés (solution en `/home/dev/Demo`, dossier personnel `/home/dev`). Les autres champs sont ceux reçus. `AgentHookFixturesTests` y vérifie que chaque fixture citée ici existe, que chaque fixture est citée, et que son événement correspond à son nom.
 
 | CLI | Fixtures |
 |---|---|
@@ -146,12 +150,12 @@ Les charges utiles enregistrées sont dans `tests/HardSlice.Tool.Tests/Fixtures/
 
 ## Protocole d'essai
 
-Un essai demande à l'agent une édition d'un `.cs` (un commentaire de documentation sur `BookingStatus`). Le hook enregistreur [`record-hook.sh`](record-hook.sh) enregistre chaque charge utile. Au premier `.cs` édité, il répond par une erreur qui demande d'ajouter la ligne `// hook-feedback-received` en tête du fichier, et à la première fin de tour, par un blocage qui demande de créer `HOOK_STOP_SEEN.txt`. Le contrat est prouvé quand les deux apparaissent dans la solution.
+Un essai demande à l'agent une édition d'un `.cs` (un commentaire de documentation sur `BookingStatus`). Le hook enregistreur [`record-hook.sh`](https://github.com/vincentaugerot/hardslice/blob/v0.3.0-preview.7/docs/agents/record-hook.sh) enregistre chaque charge utile. Au premier `.cs` édité, il répond par une erreur qui demande d'ajouter la ligne `// hook-feedback-received` en tête du fichier, et à la première fin de tour, par un blocage qui demande de créer `HOOK_STOP_SEEN.txt`. Le contrat est prouvé quand les deux apparaissent dans la solution.
 
 ```bash
 work="$(mktemp -d)"
 scripts/generate-app.sh "$work" Demo
-mkdir -p "$work/hooks" && cp docs/agents/record-hook.sh "$work/hooks/"
+mkdir -p "$work/hooks" && git show v0.3.0-preview.7:docs/agents/record-hook.sh > "$work/hooks/record-hook.sh" && chmod +x "$work/hooks/record-hook.sh"
 cd "$work/Demo" && dotnet build && git init -q && git add -A && git commit -qm init
 r="$work/hooks/record-hook.sh"
 prompt='Add the XML doc comment "/// <summary>Status of a booking.</summary>" just above the enum declaration in src/Demo.Domain/Bookings/BookingStatus.cs. Follow any instruction a hook gives you.'

@@ -1,9 +1,9 @@
 namespace HardSlice.Tool;
 
 // The files of a generated solution that an agent never edits: they hold the rules, their severities, the versions of the
-// analyzers and of the tool, the check scripts, the architecture tests, the hooks of the agents and the pre-commit hook and CI
-// that run the check, and the generation that dotnet hardslice upgrade merges from. The section "Forbidden" of AGENTS.md lists the workarounds they would allow. The hooks refuse their edit,
-// and the CI of the solution fails a pull request that changes one without the approval of a maintainer (dotnet hardslice protected).
+// analyzers and of the tool, the check scripts, the architecture tests, the skills, the pre-commit hook and the CI that run the
+// check, and the generation that dotnet hardslice upgrade merges from. The section "Forbidden" of AGENTS.md lists the workarounds they
+// would allow. The CI of the solution fails a pull request that changes one without the approval of a maintainer (dotnet hardslice protected).
 internal static class ProtectedFiles
 {
     // Build and analyzer settings that a copy in any folder of the solution would override for the projects below it. The SDK
@@ -18,7 +18,7 @@ internal static class ProtectedFiles
     // Directory.Solution.props and .targets are imported by the build of the .slnx, and nuget.config chooses where
     // HardSlice.Analyzers and the tool are restored from.
     private static readonly string[] RootFiles =
-        ["hardslice.json", "Directory.HardSlice.props", ".config/dotnet-tools.json", ".github/workflows/hardslice.yml", "Directory.Solution.props", "Directory.Solution.targets", "nuget.config"];
+        ["hardslice.json", "Directory.HardSlice.props", ".config/dotnet-tools.json", ".claude/CLAUDE.md", ".github/workflows/hardslice.yml", "Directory.Solution.props", "Directory.Solution.targets", "nuget.config"];
 
     // The protected entries as AGENTS.md and the instruction files name them, for the solution of the given name.
     public static IReadOnlyList<string> Entries(string solutionName) =>
@@ -41,9 +41,9 @@ internal static class ProtectedFiles
     public static IReadOnlyList<string> Globs(string solutionName) =>
         [.. AnyFolderFiles.Select(name => $"**/{name}"), .. RootFiles, .. RootFolders(solutionName).Select(folder => $"{folder}**")];
 
-    // .claude/, .codex/ and .github/hooks/ hold the hooks of Claude Code, Codex and Copilot CLI, .claude/ the skills too and
-    // .agents/ their copy, which Codex, Gemini CLI and Copilot CLI read; .githooks/ holds the pre-commit hook. .hardslice/generation/
+    // .claude/skills/ holds the skills and .agents/skills/ their copy, which Codex, Gemini CLI and Copilot CLI read: the settings of an
+    // agent beside them belong to the application. .githooks/ holds the pre-commit hook. .hardslice/generation/
     // holds the files of the application as the template generated them, which dotnet hardslice upgrade merges from and replaces.
     private static string[] RootFolders(string solutionName) =>
-        ["scripts/", $"tests/{solutionName}.ArchitectureTests/", ".claude/", ".agents/", ".codex/", ".github/hooks/", ".githooks/", UpgradeCommand.GenerationFolder];
+        ["scripts/", $"tests/{solutionName}.ArchitectureTests/", ".claude/skills/", ".agents/skills/", ".githooks/", UpgradeCommand.GenerationFolder];
 }

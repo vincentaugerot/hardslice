@@ -37,8 +37,8 @@ public sealed class CliTests
         error.ShouldContain("Rules with a sheet: HS000, HS001");
     }
 
-    // No option skips a step of the full check: --changed, the check of an agent, --build, the mode of the hook after an edit, and
-    // --commit, that of the pre-commit hook, are the only arguments.
+    // No option skips a step of the full check: --changed, the check of an agent, --build, the build alone, and --commit,
+    // the mode of the pre-commit hook, are the only arguments.
     [Theory]
     [InlineData("--skip-integration-tests")]
     [InlineData("--no-build")]
@@ -92,6 +92,31 @@ public sealed class CliTests
         output.ShouldContain("Exit codes of upgrade: 0 nothing left to merge (merged files listed, to review), 1 the upgrade failed");
     }
 
+    // PB-178: a solution of an earlier preview still runs the hooks of its agents between the update of the tool and its upgrade. Code 2
+    // would refuse every edit of the agent, and an output would reach it: they do nothing, outside a solution too.
+    [Theory]
+    [InlineData("claude", "PreToolUse")]
+    [InlineData("claude", "PostToolUse")]
+    [InlineData("claude", "Stop")]
+    [InlineData("codex", "Stop")]
+    [InlineData("copilot", "agentStop")]
+    public void The_hooks_of_an_earlier_preview_do_nothing_until_the_upgrade_removes_them(string cli, string eventName)
+    {
+        var runner = new FakeRunner();
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var input = new StringReader("{\"tool_input\":{\"file_path\":\"scripts/check.sh\"}}");
+
+        var exitCode = Cli.Run(["hook", cli, eventName], Path.GetTempPath(), runner, output, error, input, _ => null, "");
+
+        exitCode.ShouldBe(0);
+        output.ToString().ShouldBeEmpty();
+        error.ToString().ShouldBeEmpty();
+        runner.Commands.ShouldBeEmpty();
+        input.Peek().ShouldBe(-1);
+        Cli.Usage.ShouldNotContain("hook <cli>");
+    }
+
     // PB-086: upgrade takes the variant of the template, or deduces it, and nothing else. A wrong command line runs nothing.
     [Theory]
     [InlineData("--force")]
@@ -135,8 +160,6 @@ public sealed class CliTests
     [InlineData("protected", "-h")]
     [InlineData("upgrade", "--help")]
     [InlineData("upgrade", "-h")]
-    [InlineData("hook", "--help")]
-    [InlineData("hook", "-h")]
     public void Help_of_a_command_prints_its_paragraph_and_exit_codes_and_exits_0(string command, string option)
     {
         var runner = new FakeRunner();
@@ -186,14 +209,13 @@ public sealed class CliTests
                               and fails while a TODO(hardslice): marker is left in src/ or tests/.
                               Stops at the first step that fails, its output left as is. Leaves no step out, ever.
                               Warns, without failing, when the item templates of dotnet new are not at its version.
-              check --changed The check of an agent during its work and before it hands back, the one that the hook runs: when, in a
-                              git work tree, only module folders changed since the full check last passed, the build, the unit
-                              and architecture tests, and the integration tests of those modules, of the modules that read them
-                              and of no module. Runs the full check after any other change, and nothing when a check already
-                              passed on the same files. The full check runs in CI, and before the commit once
-                              .githooks/pre-commit is turned on.
-              check --build   The incremental build alone, errors only, then the TODO(hardslice): markers:
-                              the verification after an edit. Its success does not mean the work is done.
+              check --changed The check of an agent, once, before the commit: when, in a git work tree, only module folders changed
+                              since the full check last passed, the build, the unit and architecture tests, and the integration
+                              tests of those modules, of the modules that read them and of no module. Runs the full check after
+                              any other change, and nothing when a check already passed on the same files. The full check runs
+                              in CI, and before the commit once .githooks/pre-commit is turned on.
+              check --build   The incremental build alone, errors only, then the TODO(hardslice): markers: the quick
+                              verification during the work. Its success does not mean the work is done.
               check --commit  The full check of the pre-commit hook: it runs nothing when, in a git work tree, nothing that
                               check reads changed since the full check last passed, whoever ran it.
 
@@ -237,25 +259,6 @@ public sealed class CliTests
 
             Exit codes of upgrade: 0 nothing left to merge (merged files listed, to review), 1 the upgrade failed (with a change in the
             git tree, nothing is written), 2 a wrong command line, 3 conflicts to resolve or files left to merge or to review, listed.
-            """,
-        ["hook"] = """
-            Usage: dotnet hardslice hook <cli> <event>
-
-              hook <cli> <event>
-                              The hooks of an agent: reads the payload of the CLI on the standard input, refuses the edit
-                              of a protected file, runs check --build after the edit of a .cs file and check before the
-                              agent hands back, unless, in a git work tree, nothing that check reads changed since it last
-                              passed, here or run by the agent itself, and answers the way the CLI hands it to its agent. When only module folders changed
-                              since, that check runs only the integration tests of those modules, of the modules that read
-                              them and of no module, as check --changed does.
-                              hook claude PreToolUse|PostToolUse|Stop     Claude Code, .claude/settings.json: code 2,
-                                                                          and code 0 at once under Copilot CLI.
-                              hook codex PreToolUse|PostToolUse|Stop      Codex, .codex/hooks.json: code 2.
-                              hook copilot preToolUse|postToolUse|agentStop
-                                                                          Copilot CLI, .github/hooks/hardslice.json:
-                                                                          JSON on the standard output, code 0.
-
-            Exit codes of hook: those of its CLI above, 1 an unknown CLI or event, or a payload that is not JSON.
             """,
     };
 

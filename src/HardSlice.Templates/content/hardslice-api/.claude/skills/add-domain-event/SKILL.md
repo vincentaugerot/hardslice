@@ -28,14 +28,7 @@ Run every command from the root of the solution, the folder of `MyApp.slnx`. If 
 7. Implement the handler in `src/MyApp/Features/<ReactionModule>/<Reaction>/<Reaction>.cs`: inject `AppDbContext`, load the aggregate to change with `Set<TAggregate>()`, and call its method. It never calls `SaveChangesAsync`, never sends a request through `IMediator`, and never has an external effect, such as an e-mail or an HTTP call, which would happen even if the transaction rolls back.
 8. Replace every `TODO(hardslice):` marker of the reaction and of its tests, such as the building of an existing event with its values: search for `TODO(hardslice):` under `src/` and `tests/`. The integration test asserts what the handler changed, read back from PostgreSQL. An empty test, or one that asserts nothing, does not replace a marker.
 9. Add the reaction to the entry of its module in the "Modules and slices" map of `AGENTS.md`, as a reaction to `<Event>`.
-10. Run the check, and fix the code until it exits 0:
-
-    ```text
-    bash scripts/check.sh --changed     # macOS, Linux, Git Bash
-    pwsh scripts/check.ps1 --changed    # Windows, PowerShell
-    ```
-
-    It runs the integration tests that your change concerns, as [Verify](../../../AGENTS.md#verify) says: the full check runs in CI, and before the commit once the pre-commit hook is on.
+10. Once the whole task is done, after the last skill that it needs, run `bash scripts/check.sh --changed` (Windows: `pwsh scripts/check.ps1 --changed`), and fix the code until it exits 0, as [Verify](../../../AGENTS.md#verify) says.
 
 ## An external effect after the commit
 

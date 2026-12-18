@@ -1,9 +1,8 @@
-using System.Text.Json.Nodes;
-using static HardSlice.Tool.Tests.HookHarness;
+using static HardSlice.Tool.Tests.CheckHarness;
 
 namespace HardSlice.Tool.Tests;
 
-// PB-150: before the agent hands back, a turn that changed only files of modules since the full check last passed runs a targeted
+// PB-150, PB-173: check --changed, the check of an agent, when only files of modules changed since the full check last passed, is a targeted
 // check: the build, the unit and architecture tests in full, and the integration tests of those modules, of the modules that read
 // them and of no module. Anything else runs the full check, which alone is remembered. Each test puts the temporary solution in a
 // real git repository, with four modules: Rooms reads the contract of Bookings, Reports reads Rooms, Invoices reads none of them.
@@ -12,36 +11,36 @@ public sealed class TargetedCheckTests : IDisposable
 {
     private const string IntegrationTests = "dotnet test --project tests/Demo.IntegrationTests/Demo.IntegrationTests.csproj --no-build";
 
-    private const string Targeted = "HardSlice: targeted check passed for {0}. The full check runs in CI.";
+    private static readonly string FullCheckPassed = "==> Check passed" + Environment.NewLine;
 
-    private readonly HookHarness _hook = new();
+    private readonly CheckHarness _check = new();
 
     public TargetedCheckTests()
     {
-        _hook.Solution.WriteProjects(
-            [("src/Demo/Demo.csproj", true), ("src/Demo.Domain/Demo.Domain.csproj", true), .. _hook.Solution.TestProjects.Select(project => (project, true))]);
-        _hook.Solution.Write(".gitignore", "bin/\nobj/\n");
-        _hook.Solution.Write("hardslice.json", "{ \"version\": 1 }\n");
-        _hook.Solution.Write("src/Demo/Program.cs", "var app = 1;\n");
-        _hook.Solution.Write("src/Demo/Shared/Http/Problems.cs", "namespace Demo.Shared.Http;\n");
-        _hook.Solution.Write("src/Demo/Shared/Persistence/Migrations/20261211_AddRooms.cs", "namespace Demo.Shared.Persistence.Migrations;\n");
-        _hook.Solution.Write("src/Demo.Domain/IEntity.cs", "namespace Demo.Domain;\n");
-        _hook.Solution.Write("src/Demo.Domain/Bookings/Booking.cs", "namespace Demo.Domain.Bookings;\n\npublic sealed class Booking;\n");
-        _hook.Solution.Write("src/Demo/Features/Bookings/BookingsModule.cs", "namespace Demo.Features.Bookings;\n\npublic static class BookingsModule;\n");
-        _hook.Solution.Write("src/Demo/Features/Bookings/ConfirmBooking/ConfirmBooking.cs", "namespace Demo.Features.Bookings.ConfirmBooking;\n");
-        _hook.Solution.Write("src/Demo/Features/Rooms/RoomsModule.cs", "using Demo.Features.Bookings;\n\nnamespace Demo.Features.Rooms;\n\npublic static class RoomsModule;\n");
-        _hook.Solution.Write("src/Demo/Features/Reports/GetReport/GetReport.cs", "namespace Demo.Features.Reports.GetReport;\n\n// Reads Rooms.RoomsModule.\n");
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "namespace Demo.Features.Invoices;\n\n// Bills the bookings, as text only.\n");
-        _hook.Solution.Write("tests/Demo.Tests/Domain/Bookings/BookingTests.cs", "namespace Demo.Tests.Domain.Bookings;\n");
-        _hook.Solution.Write("tests/Demo.IntegrationTests/AppFactory.cs", "namespace Demo.IntegrationTests;\n");
-        _hook.Solution.Write("tests/Demo.IntegrationTests/Features/Invoices/InvoiceTests.cs", "namespace Demo.IntegrationTests.Features.Invoices;\n");
-        _hook.Solution.Write("docs/decisions.md", "# Decisions\n");
+        _check.Solution.WriteProjects(
+            [("src/Demo/Demo.csproj", true), ("src/Demo.Domain/Demo.Domain.csproj", true), .. _check.Solution.TestProjects.Select(project => (project, true))]);
+        _check.Solution.Write(".gitignore", "bin/\nobj/\n");
+        _check.Solution.Write("hardslice.json", "{ \"version\": 1 }\n");
+        _check.Solution.Write("src/Demo/Program.cs", "var app = 1;\n");
+        _check.Solution.Write("src/Demo/Shared/Http/Problems.cs", "namespace Demo.Shared.Http;\n");
+        _check.Solution.Write("src/Demo/Shared/Persistence/Migrations/20261211_AddRooms.cs", "namespace Demo.Shared.Persistence.Migrations;\n");
+        _check.Solution.Write("src/Demo.Domain/IEntity.cs", "namespace Demo.Domain;\n");
+        _check.Solution.Write("src/Demo.Domain/Bookings/Booking.cs", "namespace Demo.Domain.Bookings;\n\npublic sealed class Booking;\n");
+        _check.Solution.Write("src/Demo/Features/Bookings/BookingsModule.cs", "namespace Demo.Features.Bookings;\n\npublic static class BookingsModule;\n");
+        _check.Solution.Write("src/Demo/Features/Bookings/ConfirmBooking/ConfirmBooking.cs", "namespace Demo.Features.Bookings.ConfirmBooking;\n");
+        _check.Solution.Write("src/Demo/Features/Rooms/RoomsModule.cs", "using Demo.Features.Bookings;\n\nnamespace Demo.Features.Rooms;\n\npublic static class RoomsModule;\n");
+        _check.Solution.Write("src/Demo/Features/Reports/GetReport/GetReport.cs", "namespace Demo.Features.Reports.GetReport;\n\n// Reads Rooms.RoomsModule.\n");
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "namespace Demo.Features.Invoices;\n\n// Bills the bookings, as text only.\n");
+        _check.Solution.Write("tests/Demo.Tests/Domain/Bookings/BookingTests.cs", "namespace Demo.Tests.Domain.Bookings;\n");
+        _check.Solution.Write("tests/Demo.IntegrationTests/AppFactory.cs", "namespace Demo.IntegrationTests;\n");
+        _check.Solution.Write("tests/Demo.IntegrationTests/Features/Invoices/InvoiceTests.cs", "namespace Demo.IntegrationTests.Features.Invoices;\n");
+        _check.Solution.Write("docs/decisions.md", "# Decisions\n");
         Git("init", "--quiet");
         Git("add", "--all");
         Git("commit", "--quiet", "--message", "Generated by hardslice-api");
     }
 
-    public void Dispose() => _hook.Dispose();
+    public void Dispose() => _check.Dispose();
 
     // The full check runs first, since no full check passed: then a change of a module runs its tests and those of its readers.
     [Theory]
@@ -54,12 +53,12 @@ public sealed class TargetedCheckTests : IDisposable
     public void A_change_of_a_module_runs_its_integration_tests_and_those_of_the_modules_that_read_it(string file, string changed, string tested)
     {
         var first = new FakeRunner();
-        Stop(first).ExitCode.ShouldBe(0);
+        Changed(first).ExitCode.ShouldBe(0);
         first.Commands.ShouldContain(IntegrationTests);
 
-        _hook.Solution.Write(file, $"// changed by the agent in {changed}\n");
+        _check.Solution.Write(file, $"// changed by the agent in {changed}\n");
         var runner = new FakeRunner();
-        var (exitCode, output, error) = Stop(runner);
+        var (exitCode, output, error) = Changed(runner);
 
         exitCode.ShouldBe(0, error);
         var modules = tested.Split(", ");
@@ -68,7 +67,7 @@ public sealed class TargetedCheckTests : IDisposable
         runner.Commands.ShouldContain("dotnet test --project tests/Demo.ArchitectureTests/Demo.ArchitectureTests.csproj --no-build");
         runner.Commands.ShouldContain($"{IntegrationTests} --filter-query {Query(modules)} --ignore-exit-code 8");
         runner.Commands.ShouldNotContain(IntegrationTests);
-        Message(output).ShouldBe(string.Format(Targeted, (modules.Length == 1 ? "module " : "modules ") + tested));
+        ShouldBeTargeted(output, (modules.Length == 1 ? "module " : "modules ") + tested);
     }
 
     [Theory]
@@ -84,59 +83,59 @@ public sealed class TargetedCheckTests : IDisposable
     [InlineData("scripts/check.sh")]
     public void A_change_outside_the_module_folders_runs_the_full_check(string file)
     {
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write("src/Demo/Features/Rooms/RoomsModule.cs", "// changed by the agent\n");
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Rooms/RoomsModule.cs", "// changed by the agent\n");
         if (file == "Directory.Packages.props")
-            _hook.Solution.WritePackages(TemporarySolution.ImportOfTheReference + "<!-- changed by the agent -->");
+            _check.Solution.WritePackages(TemporarySolution.ImportOfTheReference + "<!-- changed by the agent -->");
         else
-            _hook.Solution.Write(file, "<!-- changed by the agent -->\n");
+            _check.Solution.Write(file, "<!-- changed by the agent -->\n");
 
         var runner = new FakeRunner();
-        var (exitCode, output, _) = Stop(runner);
+        var (exitCode, output, _) = Changed(runner);
 
         exitCode.ShouldBe(0);
         runner.Commands.ShouldContain(IntegrationTests);
         runner.Commands.ShouldNotContain(command => command.Contains("--filter-query", StringComparison.Ordinal));
-        Message(output).ShouldBe("HardSlice: the check passed.");
+        output.ShouldEndWith(FullCheckPassed);
     }
 
-    // PB-172: a targeted check that passed is remembered for its own state alone: the next end without a change skips it, the check of
+    // PB-172: a targeted check that passed is remembered for its own state alone: the next one without a change skips it, the check of
     // a commit runs whole, and any change runs the targeted check again.
     [Fact]
     public void A_targeted_check_that_passed_is_never_remembered_as_the_full_check()
     {
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
         var module = "src/Demo/Features/Invoices/InvoicesModule.cs";
-        var original = File.ReadAllText(Path.Combine(_hook.Root, module));
-        _hook.Solution.Write(module, "// changed by the agent\n");
+        var original = File.ReadAllText(Path.Combine(_check.Root, module));
+        _check.Solution.Write(module, "// changed by the agent\n");
 
-        Message(Stop(new FakeRunner()).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+        ShouldBeTargeted(Changed(new FakeRunner()).Output, "module Invoices");
         var unchanged = new FakeRunner();
-        Message(Stop(unchanged).Output).ShouldBe(
-            "HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs in CI.");
+        Changed(unchanged).Output.ShouldBe(
+            "HardSlice: nothing that the check reads changed since the targeted check last passed. The full check runs in CI." + Environment.NewLine);
         unchanged.Commands.ShouldBeEmpty();
 
-        _hook.Solution.Write(module, "// changed again by the agent\n");
+        _check.Solution.Write(module, "// changed again by the agent\n");
         var again = new FakeRunner();
-        Message(Stop(again).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+        ShouldBeTargeted(Changed(again).Output, "module Invoices");
         again.Commands.ShouldContain(FullBuild);
         again.Commands.ShouldNotContain(IntegrationTests);
 
-        _hook.Solution.Write(module, original);
+        _check.Solution.Write(module, original);
         var skipped = new FakeRunner();
-        Message(Stop(skipped).Output).ShouldBe(PassedCheck.NothingChanged);
+        Changed(skipped).Output.ShouldBe(PassedCheck.NothingChanged + Environment.NewLine);
         skipped.Commands.ShouldBeEmpty();
     }
 
     [Fact]
     public void A_targeted_check_that_passed_never_skips_the_check_of_the_commit()
     {
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
-        Message(Stop(new FakeRunner()).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        ShouldBeTargeted(Changed(new FakeRunner()).Output, "module Invoices");
 
         var commit = new FakeRunner();
-        _hook.Check(commit, "--commit").ExitCode.ShouldBe(0);
+        _check.Check(commit, "--commit").ExitCode.ShouldBe(0);
 
         commit.Commands.ShouldContain(IntegrationTests);
     }
@@ -145,83 +144,79 @@ public sealed class TargetedCheckTests : IDisposable
     [Fact]
     public void A_change_of_a_module_after_a_check_run_by_hand_runs_a_targeted_check()
     {
-        _hook.Check(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        _check.Check(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
 
         var runner = new FakeRunner();
-        Message(Stop(runner).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+        ShouldBeTargeted(Changed(runner).Output, "module Invoices");
 
         runner.Commands.ShouldContain(FullBuild);
         runner.Commands.ShouldNotContain(IntegrationTests);
     }
 
     // The full check may fail on an integration test that the targeted check left out: once it did, the targeted check that passed on
-    // the same files no longer lets the agent finish.
+    // the same files no longer counts.
     [Fact]
     public void A_full_check_that_fails_forgets_the_targeted_check_that_passed_on_the_same_files()
     {
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write("src/Demo/Features/Bookings/BookingsModule.cs", "// changed by the agent\n");
-        Message(Stop(new FakeRunner()).Output).ShouldBe(string.Format(Targeted, "modules Bookings, Rooms"));
-        const string failure = "failed Demo.IntegrationTests.Features.Reports.GetReportTests.Reads_the_rooms";
-        _hook.Check(new FakeRunner().Failing(IntegrationTests, 1, failure)).ExitCode.ShouldBe(1);
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Bookings/BookingsModule.cs", "// changed by the agent\n");
+        ShouldBeTargeted(Changed(new FakeRunner()).Output, "modules Bookings, Rooms");
+        _check.Check(new FakeRunner().Failing(IntegrationTests, 1)).ExitCode.ShouldBe(1);
 
-        var runner = new FakeRunner().Failing(IntegrationTests, 1, failure);
-        var (exitCode, _, error) = Stop(runner);
+        var runner = new FakeRunner().Failing(IntegrationTests, 1);
+        Changed(runner).ExitCode.ShouldBe(1);
 
-        exitCode.ShouldBe(2);
-        error.ShouldContain(failure);
+        runner.Commands.ShouldContain(IntegrationTests);
     }
 
-    // A file that changed while the targeted check ran was perhaps not seen by it: the next end runs it again.
+    // A file that changed while the targeted check ran was perhaps not seen by it: the next one runs it again.
     [Fact]
     public void A_file_changed_during_a_targeted_check_runs_it_again()
     {
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
-        var concurrent = new FakeRunner().After(FullBuild, () => _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed meanwhile\n"));
-        Message(Stop(concurrent).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        var concurrent = new FakeRunner().After(FullBuild, () => _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed meanwhile\n"));
+        ShouldBeTargeted(Changed(concurrent).Output, "module Invoices");
 
         var runner = new FakeRunner();
-        Message(Stop(runner).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+        ShouldBeTargeted(Changed(runner).Output, "module Invoices");
 
         runner.Commands.ShouldContain(FullBuild);
     }
 
-    // A targeted check that fails keeps the record of the full check, which still tells what changed since: once fixed, the next end
+    // A targeted check that fails keeps the record of the full check, which still tells what changed since: once fixed, the next one
     // runs the targeted check again, not the full one.
     [Fact]
-    public void A_failed_targeted_check_keeps_the_scope_of_the_next_end()
+    public void A_failed_targeted_check_keeps_the_scope_of_the_next_one()
     {
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// broken by the agent\n");
-        var failing = new FakeRunner().Failing(IntegrationTests, 1, "failed Demo.IntegrationTests.Features.Invoices.InvoiceTests.Bills");
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// broken by the agent\n");
+        var failing = new FakeRunner().Failing(IntegrationTests, 2);
 
-        var (exitCode, _, error) = Stop(failing);
+        var (exitCode, output, _) = Changed(failing);
 
-        exitCode.ShouldBe(2);
-        error.ShouldContain("HardSlice: the check fails, so the work is not done.");
-        error.ShouldContain("==> Running the integration tests of module Invoices and those outside every module");
-        error.ShouldContain("failed Demo.IntegrationTests.Features.Invoices.InvoiceTests.Bills");
+        exitCode.ShouldBe(1);
+        output.ShouldEndWith($"==> Running the integration tests of module Invoices and those outside every module{Environment.NewLine}");
 
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// fixed by the agent\n");
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// fixed by the agent\n");
         var fixedRunner = new FakeRunner();
-        Message(Stop(fixedRunner).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
+        ShouldBeTargeted(Changed(fixedRunner).Output, "module Invoices");
         fixedRunner.Commands.ShouldNotContain(IntegrationTests);
     }
 
-    // Without a full check that passed, nothing tells what the turn changed: the full check runs, and its success is the reference.
+    // Without a full check that passed, nothing tells what the work changed: the full check runs, and its success is the reference.
     [Fact]
     public void Without_a_full_check_that_passed_the_check_is_full()
     {
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
-        var failing = new FakeRunner().Failing(IntegrationTests, 1, "failed Demo.IntegrationTests.AppFactoryTests.Starts");
-        Stop(failing).ExitCode.ShouldBe(2);
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        var failing = new FakeRunner().Failing(IntegrationTests, 1);
+        Changed(failing).ExitCode.ShouldBe(1);
         failing.Commands.ShouldContain(IntegrationTests);
 
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// fixed by the agent\n");
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// fixed by the agent\n");
         var runner = new FakeRunner();
-        Message(Stop(runner).Output).ShouldBe("HardSlice: the check passed.");
+        Changed(runner).Output.ShouldEndWith(FullCheckPassed);
         runner.Commands.ShouldContain(IntegrationTests);
     }
 
@@ -229,27 +224,27 @@ public sealed class TargetedCheckTests : IDisposable
     [Fact]
     public void A_module_named_by_a_global_using_is_read_by_every_module()
     {
-        _hook.Solution.Write("src/Demo/GlobalUsings.cs", "global using Demo.Features.Invoices;\n");
+        _check.Solution.Write("src/Demo/GlobalUsings.cs", "global using Demo.Features.Invoices;\n");
         Git("add", "--all");
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
 
         var runner = new FakeRunner();
-        var (_, output, _) = Stop(runner);
+        var (_, output, _) = Changed(runner);
 
         runner.Commands.ShouldContain($"{IntegrationTests} --filter-query {Query(["Bookings", "Invoices", "Reports", "Rooms"])} --ignore-exit-code 8");
-        Message(output).ShouldBe(string.Format(Targeted, "modules Bookings, Invoices, Reports, Rooms"));
+        ShouldBeTargeted(output, "modules Bookings, Invoices, Reports, Rooms");
     }
 
     // The scope reads the names of the modules, never their text: an untracked module folder whose name is no identifier is no module.
     [Fact]
     public void A_folder_whose_name_is_no_identifier_is_no_module()
     {
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write("src/Demo/Features/Old Bookings/Notes.cs", "// moved by the agent\n");
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Old Bookings/Notes.cs", "// moved by the agent\n");
 
         var runner = new FakeRunner();
-        Stop(runner).ExitCode.ShouldBe(0);
+        Changed(runner).ExitCode.ShouldBe(0);
 
         runner.Commands.ShouldContain(IntegrationTests);
     }
@@ -258,103 +253,57 @@ public sealed class TargetedCheckTests : IDisposable
     [Fact]
     public void A_record_without_its_lines_runs_the_full_check()
     {
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        var record = Directory.EnumerateFiles(_hook.State, "passed-*.txt").ShouldHaveSingleItem();
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        var record = Directory.EnumerateFiles(_check.State, "passed-*.txt").ShouldHaveSingleItem();
         File.WriteAllText(record, File.ReadAllLines(record)[0]);
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
 
         var runner = new FakeRunner();
-        Stop(runner).ExitCode.ShouldBe(0);
+        Changed(runner).ExitCode.ShouldBe(0);
 
         runner.Commands.ShouldContain(IntegrationTests);
     }
 
-    // PB-173: check --changed, which the agent runs itself, is the check of the end hook: the same steps on the same change, after
-    // which the end hook repeats nothing, the check of a commit stays full and a second --changed has nothing to run.
+    // What check --changed says: which check it runs first, where the full check runs last. Once it passed, a second one has nothing to run,
+    // and the check of a commit stays full after a targeted check.
     [Theory]
     [InlineData("src/Demo/Features/Bookings/ConfirmBooking/ConfirmBooking.cs", "modules Bookings, Rooms")]
     [InlineData("tests/Demo.IntegrationTests/Features/Invoices/InvoiceTests.cs", "module Invoices")]
     [InlineData("src/Demo/Shared/Http/Problems.cs", null)]
     [InlineData("src/Demo/Demo.csproj", null)]
-    public void Changed_runs_the_same_steps_as_the_end_hook_which_does_not_repeat_them(string file, string? modules)
+    public void Changed_says_which_check_it_runs_and_the_check_of_a_commit_stays_full(string file, string? modules)
     {
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write(file, "<!-- changed by the agent -->\n");
-        var hook = new FakeRunner();
-        Stop(hook).ExitCode.ShouldBe(0);
-        _hook.Solution.Write(file, "<!-- changed again by the agent -->\n");
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write(file, "<!-- changed by the agent -->\n");
 
-        var changed = new FakeRunner();
-        var (exitCode, output, error) = _hook.Check(changed, "--changed");
+        var (exitCode, output, error) = Changed(new FakeRunner());
 
         exitCode.ShouldBe(0, error);
-        // After a full check of the hook on Shared/, the second change of the same file runs the full check again.
-        changed.Commands.ShouldBe(hook.Commands);
-        changed.Commands.Contains(IntegrationTests).ShouldBe(modules is null);
         if (modules is null)
         {
             output.ShouldStartWith(Cli.ChangedRunsFullCheck + Environment.NewLine);
-            output.ShouldEndWith("==> Check passed" + Environment.NewLine);
+            output.ShouldEndWith(FullCheckPassed);
         }
         else
         {
             output.ShouldStartWith($"==> check --changed: targeted check for {modules}{Environment.NewLine}");
-            output.ShouldEndWith(
-                $"==> Targeted check passed for {modules}: the integration tests of the other modules did not run.{Environment.NewLine}"
-                + $"==> The full check runs in CI.{Environment.NewLine}");
+            ShouldBeTargeted(output, modules);
         }
 
-        var end = new FakeRunner();
-        var message = Message(Stop(end).Output);
-        end.Commands.ShouldBeEmpty();
-        message.ShouldBe(modules is null ? PassedCheck.NothingChanged : PassedCheck.NothingChangedSinceTargeted + " The full check runs in CI.");
         var again = new FakeRunner();
-        _hook.Check(again, "--changed").ShouldBe((0, message + Environment.NewLine, ""));
+        Changed(again).ShouldBe(
+            (0, (modules is null ? PassedCheck.NothingChanged : PassedCheck.NothingChangedSinceTargeted + " The full check runs in CI.") + Environment.NewLine, ""));
         again.Commands.ShouldBeEmpty();
 
         var commit = new FakeRunner();
-        _hook.Check(commit, "--commit").ExitCode.ShouldBe(0);
+        _check.Check(commit, "--commit").ExitCode.ShouldBe(0);
         commit.Commands.Contains(IntegrationTests).ShouldBe(modules is not null);
-    }
-
-    // Without a full check that passed, --changed runs it, and its success is the reference of the next one.
-    [Fact]
-    public void Changed_runs_the_full_check_until_one_passed()
-    {
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
-        var failing = new FakeRunner().Failing(IntegrationTests, 2, "failed Demo.IntegrationTests.AppFactoryTests.Starts");
-        _hook.Check(failing, "--changed").ExitCode.ShouldBe(1);
-
-        var full = new FakeRunner();
-        _hook.Check(full, "--changed").ExitCode.ShouldBe(0);
-        full.Commands.ShouldContain(IntegrationTests);
-
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed again by the agent\n");
-        var targeted = new FakeRunner();
-        _hook.Check(targeted, "--changed").ExitCode.ShouldBe(0);
-        targeted.Commands.ShouldContain($"{IntegrationTests} --filter-query {Query(["Invoices"])} --ignore-exit-code 8");
-    }
-
-    // A targeted check that fails by --changed exits with code 1, is run again by the end hook, and keeps the scope.
-    [Fact]
-    public void A_failed_changed_is_run_again_at_the_end_with_the_same_scope()
-    {
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// broken by the agent\n");
-        var failing = new FakeRunner().Failing(IntegrationTests, 2, "failed Demo.IntegrationTests.Features.Invoices.InvoiceTests.Bills");
-        var (exitCode, output, _) = _hook.Check(failing, "--changed");
-        exitCode.ShouldBe(1);
-        output.ShouldNotContain("The full check runs");
-
-        var runner = new FakeRunner();
-        Message(Stop(runner).Output).ShouldBe(string.Format(Targeted, "module Invoices"));
-        runner.Commands.ShouldContain(FullBuild);
     }
 
     [Fact]
     public void Outside_git_changed_runs_the_full_check_every_time()
     {
-        using var outside = new HookHarness();
+        using var outside = new CheckHarness();
         for (var run = 0; run < 2; run++)
         {
             var runner = new FakeRunner();
@@ -381,23 +330,23 @@ public sealed class TargetedCheckTests : IDisposable
     {
         WritePreCommitHook(executable);
         if (hooksPath is not null)
-            Git("config", "core.hooksPath", hooksPath.Replace("{root}", _hook.Root, StringComparison.Ordinal));
+            Git("config", "core.hooksPath", hooksPath.Replace("{root}", _check.Root, StringComparison.Ordinal));
         // git for Windows runs a hook without the executable bit.
         if (!executable && OperatingSystem.IsWindows())
             where = "before the commit";
-        Stop(new FakeRunner()).ExitCode.ShouldBe(0);
-        _hook.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
+        Changed(new FakeRunner()).ExitCode.ShouldBe(0);
+        _check.Solution.Write("src/Demo/Features/Invoices/InvoicesModule.cs", "// changed by the agent\n");
 
-        Message(Stop(new FakeRunner()).Output).ShouldBe($"HardSlice: targeted check passed for module Invoices. The full check runs {where}.");
-        Message(Stop(new FakeRunner()).Output).ShouldBe($"{PassedCheck.NothingChangedSinceTargeted} The full check runs {where}.");
+        Changed(new FakeRunner()).Output.ShouldEndWith($"==> The full check runs {where}.{Environment.NewLine}");
+        Changed(new FakeRunner()).Output.ShouldBe($"{PassedCheck.NothingChangedSinceTargeted} The full check runs {where}.{Environment.NewLine}");
     }
 
     [Fact]
-    public void Without_the_file_of_the_pre_commit_hook_the_full_check_runs_in_CI()
+    public void Without_the_file_of_the_pre_commit_check_the_full_check_runs_in_CI()
     {
         Git("config", "core.hooksPath", ".githooks");
 
-        PreCommitHook.IsActive(new ProcessRunner(_ => null), _hook.Root).ShouldBeFalse();
+        PreCommitHook.IsActive(new ProcessRunner(_ => null), _check.Root).ShouldBeFalse();
     }
 
     // git resolves a relative core.hooksPath from the root of the work tree: in a solution kept in a folder of its repository,
@@ -405,7 +354,7 @@ public sealed class TargetedCheckTests : IDisposable
     [Theory]
     [InlineData(".githooks", false)]
     [InlineData("apps/demo/.githooks", true)]
-    public void A_solution_in_a_folder_of_its_repository_reads_the_hooks_path_from_the_root_of_the_work_tree(string hooksPath, bool active)
+    public void A_solution_in_a_folder_of_its_repository_reads_the_checks_path_from_the_root_of_the_work_tree(string hooksPath, bool active)
     {
         var repository = Directory.CreateTempSubdirectory("hardslice-hooks-path-").FullName;
         try
@@ -423,7 +372,7 @@ public sealed class TargetedCheckTests : IDisposable
         }
     }
 
-    private void WritePreCommitHook(bool executable) => WriteHook(_hook.Root, executable);
+    private void WritePreCommitHook(bool executable) => WriteHook(_check.Root, executable);
 
     private static void WriteHook(string root, bool executable)
     {
@@ -445,12 +394,14 @@ public sealed class TargetedCheckTests : IDisposable
 
     private static string Query(IEnumerable<string> modules) => new ModuleScope([], [.. modules]).IntegrationTestsQuery("Demo");
 
-    private static string Message(string output) => JsonNode.Parse(output)!["systemMessage"]!.GetValue<string>();
+    private static void ShouldBeTargeted(string output, string modules) =>
+        output.ShouldEndWith(
+            $"==> Targeted check passed for {modules}: the integration tests of the other modules did not run.{Environment.NewLine}"
+            + $"==> The full check runs in CI.{Environment.NewLine}");
 
-    private (int ExitCode, string Output, string Error) Stop(FakeRunner runner) =>
-        _hook.Run("claude", "Stop", _hook.Payload("claude/Stop.json"), runner);
+    private (int ExitCode, string Output, string Error) Changed(FakeRunner runner) => _check.Check(runner, "--changed");
 
-    private void Git(params string[] arguments) => GitIn(_hook.Root, arguments);
+    private void Git(params string[] arguments) => GitIn(_check.Root, arguments);
 
     private static void GitIn(string directory, params string[] arguments)
     {

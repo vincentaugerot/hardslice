@@ -1,6 +1,6 @@
 name: Performance
 
-# Cost of HardSlice analyzers on real builds of the PerfApp fixture, and duration of the verifications of the agent hooks,
+# Cost of HardSlice analyzers on real builds of the PerfApp fixture, and duration of the check,
 # against the thresholds and budgets of docs/performance/analyzers.md. The full check needs Docker, which ubuntu-latest provides.
 on:
   push:

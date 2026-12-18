@@ -24,14 +24,7 @@ Run every command from the root of the solution, the folder of `MyApp.slnx`.
    A rule that a query runs in the database is a static member of the aggregate instead, in one of two forms: an `Expression<Func<T, bool>>` that the handler passes to `Where`, or a method from `IQueryable<T>` to `IQueryable<TResult>` that receives every query it composes as a parameter and only adds operators to them. It never creates its source, never reads and never references EF Core. Its unit tests call it on lists, through `AsQueryable()`: one element the rule keeps and one it drops, for each condition.
 5. Make each slice call the method of the aggregate: its handler loads the aggregate with `Set<TAggregate>()`, calls the method and returns its response. A query handler passes its sources to a rule for a query, each one started with `AsNoTracking()`, then projects the result to a DTO of values and runs it, as the section A rule of the domain in a query of `docs/rules/HS006.md` shows. Remove the copy of the rule from each slice, and delete the type that the other slice used once no slice uses it. The request, the validator and the endpoint of each slice stay as they are.
 6. Keep the integration tests of both slices: they describe the behavior, which does not change, and they still pass as they are. A unit test of a type you deleted becomes a unit test of the aggregate.
-7. Run the check, and fix the code until it exits 0:
-
-   ```text
-   bash scripts/check.sh --changed     # macOS, Linux, Git Bash
-   pwsh scripts/check.ps1 --changed    # Windows, PowerShell
-   ```
-
-   It runs the integration tests that your change concerns, as [Verify](../../../AGENTS.md#verify) says: the full check runs in CI, and before the commit once the pre-commit hook is on.
+7. Once the whole task is done, after the last skill that it needs, run `bash scripts/check.sh --changed` (Windows: `pwsh scripts/check.ps1 --changed`), and fix the code until it exits 0, as [Verify](../../../AGENTS.md#verify) says.
 
 ## Never
 

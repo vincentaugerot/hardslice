@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace HardSlice.Tool.Tests;
 
 // dotnet hardslice protected, which the CI of a generated solution runs on the files of a pull request
@@ -16,9 +18,8 @@ public sealed class ProtectedCommandTests : IDisposable
     [InlineData(".config/dotnet-tools.json", ".config/dotnet-tools.json")]
     [InlineData("scripts/check.sh", "scripts/")]
     [InlineData("tests/Demo.ArchitectureTests/SliceTests.cs", "tests/Demo.ArchitectureTests/")]
-    [InlineData(".claude/settings.json", ".claude/")]
-    [InlineData(".codex/hooks.json", ".codex/")]
-    [InlineData(".github/hooks/hardslice.json", ".github/hooks/")]
+    [InlineData(".claude/CLAUDE.md", ".claude/CLAUDE.md")]
+    [InlineData(".claude/skills/add-slice/SKILL.md", ".claude/skills/")]
     [InlineData(".githooks/pre-commit", ".githooks/")]
     [InlineData(".github/workflows/hardslice.yml", ".github/workflows/hardslice.yml")]
     [InlineData("src/Demo/.globalconfig", ".globalconfig")]
@@ -29,7 +30,7 @@ public sealed class ProtectedCommandTests : IDisposable
     [InlineData("Directory.Solution.targets", "Directory.Solution.targets")]
     [InlineData("nuget.config", "nuget.config")]
     [InlineData("NuGet.Config", "nuget.config")]
-    [InlineData(".agents/skills/add-slice/SKILL.md", ".agents/")]
+    [InlineData(".agents/skills/add-slice/SKILL.md", ".agents/skills/")]
     [InlineData(".hardslice/generation/src/Demo/Program.cs", ".hardslice/generation/")]
     public void A_protected_path_is_listed_with_its_entry_and_exits_1(string path, string entry)
     {
@@ -51,6 +52,32 @@ public sealed class ProtectedCommandTests : IDisposable
         exitCode.ShouldBe(0);
         output.ShouldBe($"HardSlice: none of the 10 paths read is protected.{Environment.NewLine}");
         error.ShouldBeEmpty();
+    }
+
+    // PB-178: the settings of an agent hold nothing of HardSlice since it has no hook: the application owns them.
+    [Theory]
+    [InlineData(".claude/settings.json")]
+    [InlineData(".claude/commands/deploy.md")]
+    [InlineData(".codex/config.toml")]
+    [InlineData(".github/hooks/format.json")]
+    public void The_settings_of_an_agent_belong_to_the_application(string path)
+    {
+        var (exitCode, output, _) = Run(path + "\n");
+
+        exitCode.ShouldBe(0);
+        output.ShouldBe($"HardSlice: none of the 1 paths read is protected.{Environment.NewLine}");
+    }
+
+    // The list of protected files of AGENTS.md is the only one written for agents, which the skills link to: it names exactly the
+    // entries that the CI protects, no more, no less.
+    [Fact]
+    public void Forbidden_in_AGENTS_md_lists_exactly_the_protected_files()
+    {
+        var forbidden = File.ReadAllText(Path.Combine(Repository.Template, "AGENTS.md")).Split("## Forbidden")[1];
+        var list = forbidden.Split('\n').Where(line => line.StartsWith("Protected files: ", StringComparison.Ordinal)).ShouldHaveSingleItem();
+        var named = Regex.Matches(list.Split(". ")[0], "`(?<entry>[^`]+)`").Select(match => match.Groups["entry"].Value);
+
+        named.Order(StringComparer.Ordinal).ShouldBe(ProtectedFiles.Entries("MyApp").Order(StringComparer.Ordinal));
     }
 
     [Fact]

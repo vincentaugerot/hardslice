@@ -162,7 +162,7 @@ public sealed class CheckCommandTests
             "==> Looking for TODO(hardslice): markers in src/ and tests/",
             "==> Build passed. Tests did not run: check --changed runs them.",
         ]);
-        output.ShouldContain("It never decides that the work is done: run 'dotnet hardslice check --changed' or 'scripts/check.sh --changed' before handing back.");
+        output.ShouldContain("It never decides that the work is done: run 'dotnet hardslice check --changed' or 'scripts/check.sh --changed' once before the commit.");
         error.ShouldBeEmpty();
     }
 

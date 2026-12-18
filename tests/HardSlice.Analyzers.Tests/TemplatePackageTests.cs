@@ -92,8 +92,7 @@ public sealed class TemplatePackageTests
     }
 
     // PB-055: git never tracks the build output, the test results the check writes, nor the files of IDEs. PB-118: nor the personal
-    // settings of Claude Code, in .claude/, which HardSlice protects, and AGENTS.md, in both variants, says that the file of another tool
-    // in .claude/ stays out of git through .git/info/exclude.
+    // settings of Claude Code.
     [Fact]
     public void Generated_solution_ignores_its_build_output_test_results_and_IDE_files()
     {
@@ -101,9 +100,6 @@ public sealed class TemplatePackageTests
             .Where(line => line.Length > 0 && !line.StartsWith('#'));
 
         gitignore.ShouldBe(["bin/", "obj/", "TestResults/", ".vs/", ".idea/", "*.user", ".claude/settings.local.json"], ignoreOrder: true);
-        foreach (var noSample in new[] { false, true })
-            ProtectedFilesParagraph(AgentGuidance(File.ReadAllLines(Path.Combine(TemplateRoot(FindRepositoryRoot()), "AGENTS.md")), noSample))
-                .ShouldContain("A file that another tool writes in `.claude/`, such as its command, stays out of git, through `.git/info/exclude`, as `.gitignore` keeps out `.claude/settings.local.json`.");
         var gettingStarted = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "docs", "getting-started.md"));
         gettingStarted.ShouldContain("\n### Generating into an existing repository\n");
         gettingStarted.ShouldContain("dotnet new hardslice-api --name Rooms --output .");
@@ -4517,14 +4513,14 @@ public sealed class TemplatePackageTests
         var agents = AgentGuidance(File.ReadAllLines(Path.Combine(TemplateRoot(repositoryRoot), "AGENTS.md")), noSample);
         var paragraph = ProtectedFilesParagraph(agents);
 
-        paragraph.Length.ShouldBe(9);
+        paragraph.Length.ShouldBe(8);
         foreach (var sentence in paragraph)
         {
             sentence.ShouldEndWith(".");
             Regex.IsMatch(sentence, @"\. [A-Z]").ShouldBeFalse($"'{sentence}' holds more than one sentence.");
         }
 
-        paragraph[4..8].ShouldBe([
+        paragraph[3..7].ShouldBe([
             "Run `dotnet hardslice upgrade`, which rewrites them from a newer template, only when the task asks for it, from a git tree without changes, then the `dotnet new install` of its last line.",
             "Resolve its conflicts in the files of the application alone, and never edit a protected file by hand.",
             "Commit its result alone, in a commit that lists every protected file it changed, for a maintainer to review.",
@@ -4574,7 +4570,18 @@ public sealed class TemplatePackageTests
             .ShouldBeEmpty("AGENTS.md cites paths that the generated solution does not contain.");
     }
 
-    // PB-173: every instruction that the generated solution gives an agent asks for the targeted check of its hook, never for the full
+    // PB-178: the hooks cost 15.6 hours of waiting on three real projects and never caught a broken rule at the end of a turn that the build
+    // had not shown: the template has none, for any CLI.
+    [Fact]
+    public void The_template_declares_no_hook_for_any_agent()
+    {
+        var root = TemplateRoot(FindRepositoryRoot());
+
+        foreach (var file in HardSlice.Tool.RetiredHooks.Files)
+            File.Exists(Path.Combine(root, file)).ShouldBeFalse(file);
+    }
+
+    // PB-173: every instruction that the generated solution gives an agent asks for the targeted check, once, never for the full
     // check, and AGENTS.md, under 150 lines in both variants, says where the full check runs.
     [Theory]
     [InlineData(false)]
@@ -4587,6 +4594,8 @@ public sealed class TemplatePackageTests
         MarkdownLines(agents).ShouldBeLessThan(150);
         text.ShouldContain("\nbash scripts/check.sh --changed     # macOS, Linux, Git Bash\npwsh scripts/check.ps1 --changed    # Windows, PowerShell\n");
         text.ShouldContain("**You are not done until the check script exits 0.**");
+        text.ShouldContain("Run it once, when the whole task is done, before you commit or hand back, then again only after a fix.");
+        text.ShouldNotContain("dotnet hardslice hook");
         text.ShouldContain("Do not run the full check, the same script without argument, on top of it: CI runs it, and the pre-commit hook where it is on.");
         text.ShouldContain("`.githooks/pre-commit` runs `scripts/check.sh --commit`, the full check unless it already passed on the same files");
         text.ShouldContain("CI, `.github/workflows/hardslice.yml`, runs the full check on every push to `main` and every pull request");
@@ -4609,7 +4618,7 @@ public sealed class TemplatePackageTests
         }
 
         foreach (var skill in skills)
-            File.ReadAllText(skill).ShouldContain("the full check runs in CI, and before the commit once the pre-commit hook is on.", customMessage: skill);
+            File.ReadAllText(skill).ShouldContain("(../../../AGENTS.md#verify) says", customMessage: skill);
         sheets.Length.ShouldBeGreaterThan(20);
         foreach (var sheet in sheets)
         {
@@ -4717,8 +4726,6 @@ public sealed class TemplatePackageTests
         instructions.ShouldContain("AGENTS.md#agent-kit)");
         SkillNames.Where(skill => instructions.Contains(skill, StringComparison.Ordinal))
             .ShouldBeEmpty($"{file} lists skills that the Agent kit of AGENTS.md already lists.");
-        if (file != "GEMINI.md")
-            instructions.ShouldContain("Until it is restored, the hooks do nothing.", Case.Sensitive, $"{file} does not say that the hooks wait for the tool.");
     }
 
     // PB-065: the slice templates take the route of the slice from --route and call it under <Module>Module.Route, the group of a
@@ -5305,7 +5312,7 @@ public sealed class TemplatePackageTests
     }
 
     // The files that an agent never edits (PB-046, PB-048, PB-053), as the list of "Forbidden" in AGENTS.md names them, the only
-    // one written for agents: ClaudeHookTests of HardSlice.Tool checks that it is exactly what the hooks and the CI protect.
+    // one written for agents: ProtectedCommandTests of HardSlice.Tool checks that it is exactly what the CI protects.
     private static string[] ProtectedPaths()
     {
         var agents = File.ReadAllLines(Path.Combine(TemplateRoot(FindRepositoryRoot()), "AGENTS.md"));
@@ -5474,7 +5481,7 @@ public sealed class TemplatePackageTests
     }
 
     // A skill recalls the forbidden workarounds in its own Never section, which links to Forbidden for the list of the protected
-    // files instead of copying it (PB-053: six copies had drifted from what the hooks protect). It never names a protected file,
+    // files instead of copying it (PB-053: six copies had drifted from what the CI protects). It never names a protected file,
     // except to run the check scripts.
     [Theory]
     [MemberData(nameof(SkillFiles))]
@@ -5492,7 +5499,7 @@ public sealed class TemplatePackageTests
         neverText.ShouldContain("stop and explain the conflict");
         neverText.ShouldContain("- Create, edit or delete a protected file: the list of [Forbidden](../../../AGENTS.md#forbidden) names them all.");
         var protectedPaths = ProtectedPaths();
-        protectedPaths.ShouldContain(".agents/");
+        protectedPaths.ShouldContain(".agents/skills/");
         foreach (var path in protectedPaths)
             steps.ShouldNotContain($"`{path}", Case.Sensitive, $"{file} names the protected {path}: link to the list of Forbidden instead.");
     }

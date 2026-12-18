@@ -8,14 +8,14 @@
 #   C: full build with --no-incremental, as a reference.
 # Each scenario has one warm-up build per variant, then five measured ones; the median is kept. A build without any change
 # is never measured: it may analyze nothing. A last full build with -p:ReportAnalyzer=true explains the cost of each analyzer.
-# Then measures the verifications of the agent hooks, the same way, against their budgets (PB-045):
-#   D: scripts/check.sh --build, the hook after an edit, on the fixture with analyzers after the change of scenario A;
-#   E: scripts/check.sh, the full check that the hook before an agent hands back runs, on the application generated with
+# Then measures the check, the same way, against its budgets (PB-045):
+#   D: scripts/check.sh --build, the quick verification during the work, on the fixture with analyzers after the change of scenario A;
+#   E: scripts/check.sh, the full check, on the application generated with
 #      Bookings alone (the synthetic modules have no tests), after a change to its GetBooking slice, PostgreSQL container included.
 #
 # Writes the measurement into the report (docs/performance/analyzers.md unless --report is given): replaces its latest measurement
 # and adds a line to its history. On GitHub Actions, also writes the measurement to the job summary and the verdict to the step outputs.
-# Exit code: 0 when the thresholds hold, or when only the build without HardSlice or a hook exceeds a budget (arbitrage, not a failure);
+# Exit code: 0 when the thresholds hold, or when only the build without HardSlice or a check exceeds a budget (arbitrage, not a failure);
 # 3 when a threshold is exceeded by an unstable series (no conclusion: measure again on another runner);
 # 4 when a stable series exceeds a threshold because of the analyzers.
 set -euo pipefail
@@ -82,7 +82,7 @@ overhead_a=1000
 budget_b=20000
 overhead_b=2000
 overhead_c_percent=15
-# Budgets of the hook verifications: after an edit, and before the agent hands back, the full check.
+# Budgets of the check: the quick verification during the work, then the full check.
 budget_d=10000
 budget_e=60000
 # Beyond this spread of a series (maximum minus minimum, over the median), its exceedances are not qualified.
@@ -180,8 +180,8 @@ edit() {
       grep -qF "public int Revision$n() => $n;" "$dir/$aggregate_file"
       ;;
     E)
-      sed -i -E '/^\/\/ measure-analyzers: end hook [0-9]+$/d' "$dir/$check_slice_file"
-      echo "// measure-analyzers: end hook $n" >> "$dir/$check_slice_file"
+      sed -i -E '/^\/\/ measure-analyzers: full check [0-9]+$/d' "$dir/$check_slice_file"
+      echo "// measure-analyzers: full check $n" >> "$dir/$check_slice_file"
       ;;
   esac
 }
@@ -226,10 +226,10 @@ for scenario in A B C; do
   done
 done
 
-# Sets duration to the length of one run of the check script of a hook scenario, which must pass, in milliseconds.
+# Sets duration to the length of one run of the check script of scenario D or E, which must pass, in milliseconds.
 # D runs scripts/check.sh --build on the fixture with analyzers, E scripts/check.sh on the application with Bookings alone.
 check_log="$work/check.log"
-measure_hook() {
+measure_check() {
   local scenario="$1"
   local dir="$with"
   local variant=with
@@ -262,10 +262,10 @@ measure_hook() {
 
 for scenario in D E; do
   echo "==> Scenario $scenario: one warm-up run, then $runs measured runs"
-  measure_hook "$scenario"
+  measure_check "$scenario"
   for run in $(seq "$runs"); do
-    measure_hook "$scenario"
-    durations[$scenario/hook]+="$duration "
+    measure_check "$scenario"
+    durations[$scenario/check]+="$duration "
     echo "    $scenario run $run: $duration ms"
   done
 done
@@ -332,15 +332,15 @@ qualify() {
   fi
 }
 
-# Qualifies the budget of a hook scenario: an unstable series concludes nothing; a stable one above the budget reopens the
-# decision of docs/performance/analyzers.md on the verification of the hooks.
-hook_rows=""
-check_hook() {
+# Qualifies the budget of scenario D or E: an unstable series concludes nothing; a stable one above the budget reopens the
+# decision of docs/performance/analyzers.md on the duration of the check.
+check_rows=""
+check_duration() {
   local scenario="$1"
   local budget="$2"
   local label="$3"
   local command="$4"
-  local key="$scenario/hook"
+  local key="$scenario/check"
   result="respecté"
   if above "${median[$key]}" "$budget"; then
     if above "${spread[$key]}" "$max_spread_percent"; then
@@ -348,13 +348,13 @@ check_hook() {
       result="dépassé, série instable : à mesurer de nouveau sur un autre runner, sans conclusion"
     else
       raise_verdict arbitrage
-      result="dépassé : arbitrage sur la vérification du hook (la décision du mainteneur prévoit alors une vérification réduite aux slices touchées)"
+      result="dépassé : arbitrage sur la durée de la vérification"
     fi
   fi
-  hook_rows+="| $scenario | $label | \`$command\` | $(seconds "${min[$key]}") | $(seconds "${median[$key]}") | $(seconds "${max[$key]}") | ${spread[$key]} % | ≤ $(seconds "$budget") s | $result |"$'\n'
+  check_rows+="| $scenario | $label | \`$command\` | $(seconds "${min[$key]}") | $(seconds "${median[$key]}") | $(seconds "${max[$key]}") | ${spread[$key]} % | ≤ $(seconds "$budget") s | $result |"$'\n'
 }
-check_hook D "$budget_d" "après édition" "scripts/check.sh --build"
-check_hook E "$budget_e" "avant de rendre la main" "scripts/check.sh"
+check_duration D "$budget_d" "pendant le travail" "scripts/check.sh --build"
+check_duration E "$budget_e" "vérification complète" "scripts/check.sh"
 
 threshold_rows=""
 check_scenario() {
@@ -382,7 +382,7 @@ threshold_rows+="| C | Surcoût des analyseurs | $overhead_c % | ≤ $overhead_c
 
 case "$verdict" in
   pass) verdict_text="seuils respectés" ;;
-  arbitrage) verdict_text="seuils respectés par les analyseurs, mais le build sans HardSlice ou un hook dépasse un budget : arbitrage à ouvrir" ;;
+  arbitrage) verdict_text="seuils respectés par les analyseurs, mais le build sans HardSlice ou une vérification dépasse un budget : arbitrage à ouvrir" ;;
   unstable) verdict_text="seuil dépassé par une série instable : sans conclusion, à mesurer de nouveau sur un autre runner" ;;
   overhead) verdict_text="seuil dépassé par les analyseurs sur une série stable : une seconde exécution stable consécutive au-dessus du seuil confirme la régression" ;;
 esac
@@ -442,11 +442,11 @@ Seuils, sur la médiane :
 | Scénario | Mesure | Valeur | Seuil | Résultat |
 |---|---|---:|---:|---|
 ${threshold_rows}
-Vérifications des hooks des agents, une exécution de chauffe puis $runs exécutions mesurées, en secondes. D sur la fixture avec analyseurs, E sur $app_name généré avec Bookings seul ($check_cs_files fichiers C# sous \`src/\` et \`tests/\`), conteneur PostgreSQL compris :
+Durée des vérifications, une exécution de chauffe puis $runs exécutions mesurées, en secondes. D sur la fixture avec analyseurs, E sur $app_name généré avec Bookings seul ($check_cs_files fichiers C# sous \`src/\` et \`tests/\`), conteneur PostgreSQL compris :
 
-| Scénario | Hook | Commande | Minimum | Médiane | Maximum | Dispersion | Budget | Résultat |
+| Scénario | Moment | Commande | Minimum | Médiane | Maximum | Dispersion | Budget | Résultat |
 |---|---|---|---:|---:|---:|---:|---:|---|
-${hook_rows}
+${check_rows}
 \`-p:ReportAnalyzer=true\`, build complet avec analyseurs : temps cumulé de chaque analyseur HardSlice, puis de tous les analyseurs du projet.
 Ces temps se chevauchent (exécution concurrente) : ils expliquent un surcoût, seuls les seuils sur la durée totale font foi.
 
@@ -454,7 +454,7 @@ Ces temps se chevauchent (exécution concurrente) : ils expliquent un surcoût, 
 |---|---|---:|---:|
 ${analyzer_rows}"
 
-history_row="| $date | \`${commit%%,*}\` | $rules | $runner | $(seconds "${median[A/with]}") / $(seconds "${median[A/without]}") | $(seconds "${median[B/with]}") / $(seconds "${median[B/without]}") | $(seconds "${median[C/with]}") / $(seconds "${median[C/without]}") | $(seconds "${median[D/hook]}") | $(seconds "${median[E/hook]}") | $verdict |"
+history_row="| $date | \`${commit%%,*}\` | $rules | $runner | $(seconds "${median[A/with]}") / $(seconds "${median[A/without]}") | $(seconds "${median[B/with]}") / $(seconds "${median[B/without]}") | $(seconds "${median[C/with]}") / $(seconds "${median[C/without]}") | $(seconds "${median[D/check]}") | $(seconds "${median[E/check]}") | $verdict |"
 
 # Replaces the latest measurement and adds the history line, leaving the rest of the report untouched.
 awk -v measurement="$measurement" -v history="$history_row" '
@@ -482,7 +482,7 @@ case "$verdict" in
     echo "==> Thresholds respected"
     ;;
   arbitrage)
-    echo "::warning::The build without HardSlice or the verification of a hook exceeds a budget of docs/performance/analyzers.md: open an arbitrage on the fixture, the runner, the budget or the verification of the hook."
+    echo "::warning::The build without HardSlice or a check exceeds a budget of docs/performance/analyzers.md: open an arbitrage on the fixture, the runner, the budget or the check."
     ;;
   unstable)
     echo "::error::A threshold is exceeded by an unstable series: no conclusion, measure again on another runner."

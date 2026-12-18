@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace HardSlice.Tool;
 
-// PB-150: the modules whose integration tests the end hook and check --changed run when only files of modules changed: the modules
+// PB-150: the modules whose integration tests check --changed runs when only files of modules changed: the modules
 // changed, and those that read them. A file of a module lies in one of its folders, by the layout that the templates generate: src/<App>/Features/<Module>/, src/<App>.Domain/<Module>/, and the same paths under
 // tests/<App>.Tests/ (Features/ and Domain/) and tests/<App>.IntegrationTests/ (Features/). Any other file, such as Shared/,
 // Program.cs, a migration, a build file, hardslice.json or a test outside a module folder, may change every module: no scope, and the

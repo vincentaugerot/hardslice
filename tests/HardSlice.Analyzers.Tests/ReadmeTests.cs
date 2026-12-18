@@ -127,14 +127,14 @@ public sealed partial class ReadmeTests
         readme.ShouldContain("except for HS000");
     }
 
-    // PB-059: the page of HardSlice.Templates names the hooks that make the agents follow the rules, and the approval Codex needs.
+    // PB-059: the page of HardSlice.Templates names what makes the agents follow the rules: their instructions, the pre-commit hook and the CI.
     [Fact]
-    public void Templates_package_readme_names_the_hooks_of_each_CLI_and_the_approval_of_Codex()
+    public void Templates_package_readme_names_the_instructions_of_each_CLI_the_pre_commit_hook_and_the_CI()
     {
         var repositoryRoot = FindRepositoryRoot();
         var readme = File.ReadAllText(Path.Combine(repositoryRoot, "src", "HardSlice.Templates", "README.md"));
 
-        foreach (var expected in new[] { "`.claude/settings.json`", "`.codex/hooks.json`", "`.github/hooks/hardslice.json`", "`/hooks`", "`.githooks/pre-commit`", "`.github/workflows/hardslice.yml`" })
+        foreach (var expected in new[] { "`.claude/CLAUDE.md`", "`GEMINI.md`", "`.github/copilot-instructions.md`", "`scripts/check.sh --changed`", "`.githooks/pre-commit`", "`.github/workflows/hardslice.yml`" })
             readme.ShouldContain(expected);
     }
 

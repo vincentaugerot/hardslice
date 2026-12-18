@@ -483,6 +483,89 @@ public sealed class UpgradeCommandTests : IDisposable
         Lines(output)[^2].ShouldContain(" 1 file left to merge or to review. Merge the files listed above");
     }
 
+    // PB-178: the hooks that a preview up to 0.3.0-preview.7 generated go away, with their file when it held nothing else. What a
+    // maintainer added beside them stays, and nothing is left to merge.
+    [Fact]
+    public void The_hooks_of_an_earlier_preview_are_removed_and_what_a_maintainer_added_beside_them_stays()
+    {
+        _generator.Files["AGENTS.md"] = Read("AGENTS.md");
+        _solution.Write(".claude/settings.json", """
+            {
+              "permissions": { "allow": ["Bash(dotnet test:*)"] },
+              "hooks": {
+                "PreToolUse": [{ "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": "dotnet hardslice hook claude PreToolUse", "timeout": 30 }] }],
+                "PostToolUse": [
+                  {
+                    "matcher": "Edit|Write",
+                    "hooks": [
+                      { "type": "command", "command": "dotnet hardslice hook claude PostToolUse", "timeout": 120 },
+                      { "type": "command", "command": "npx prettier --write ." }
+                    ]
+                  }
+                ],
+                "Stop": [{ "hooks": [{ "type": "command", "command": "dotnet hardslice hook claude Stop", "timeout": 600 }] }]
+              }
+            }
+            """);
+        _solution.Write(".codex/hooks.json", """{ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "dotnet hardslice hook codex Stop" }] }] } }""");
+        _solution.Write(".github/hooks/hardslice.json", """
+            { "version": 1, "hooks": { "agentStop": [{ "type": "command", "bash": "dotnet hardslice hook copilot agentStop", "powershell": "dotnet hardslice hook copilot agentStop" }] } }
+            """);
+        Commit();
+
+        var (exitCode, output, _) = Upgrade();
+
+        exitCode.ShouldBe(0);
+        File.Exists(Path.Combine(_solution.Root, ".codex/hooks.json")).ShouldBeFalse();
+        File.Exists(Path.Combine(_solution.Root, ".github/hooks/hardslice.json")).ShouldBeFalse();
+        Read(".claude/settings.json").ReplaceLineEndings("\n").ShouldBe("""
+            {
+              "permissions": {
+                "allow": [
+                  "Bash(dotnet test:*)"
+                ]
+              },
+              "hooks": {
+                "PostToolUse": [
+                  {
+                    "matcher": "Edit|Write",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "npx prettier --write ."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+
+            """.ReplaceLineEndings("\n"));
+        var lines = Lines(output);
+        lines.ShouldContain(line => line.StartsWith("==> Hooks of the agents removed, which HardSlice no longer has, each file deleted when it held nothing else (3).", StringComparison.Ordinal));
+        lines.ShouldContain("    .claude/settings.json");
+        lines.ShouldContain("    .codex/hooks.json");
+        lines.ShouldContain("    .github/hooks/hardslice.json");
+        lines[^2].ShouldContain(", 3 removed, 0 conflicts to resolve, 0 files left to merge or to review.");
+    }
+
+    // The settings of an agent without a hook of HardSlice, and a file that cannot be read as JSON, belong to the application.
+    [Theory]
+    [InlineData("""{ "permissions": { "allow": [] } }""")]
+    [InlineData("""{ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "npm test" }] }] } }""")]
+    [InlineData("""{ "hooks": [] }""")]
+    [InlineData("{ not json")]
+    public void The_settings_of_an_agent_without_a_hook_of_HardSlice_are_left_as_is(string settings)
+    {
+        _solution.Write(".claude/settings.json", settings);
+        Commit();
+
+        var (_, output, _) = Upgrade();
+
+        Read(".claude/settings.json").ShouldBe(settings);
+        output.ShouldNotContain("Hooks of the agents removed");
+    }
+
     // Ghostline: the template moved the HTTP answers from Shared/Behaviors to Shared/Http. The new file is added, and the old one,
     // which the application may have changed and which would clash with it, is left and listed with the file that replaces it, and
     // its diff against it (PB-096): the five files of Ghostline differed only by their namespace, which a diff by hand showed.
@@ -640,8 +723,7 @@ public sealed class UpgradeCommandTests : IDisposable
         owned.ShouldContain("Directory.HardSlice.props");
         owned.ShouldContain(".config/dotnet-tools.json");
         owned.ShouldContain(".claude/skills/add-slice/SKILL.md");
-        owned.ShouldContain(".codex/hooks.json");
-        owned.ShouldContain(".github/hooks/hardslice.json");
+        owned.ShouldContain(".claude/CLAUDE.md");
         owned.ShouldContain("scripts/check.sh");
         owned.ShouldContain("tests/MyApp.ArchitectureTests/SliceTests.cs");
         owned.ShouldContain("docs/rules/HS016.md");

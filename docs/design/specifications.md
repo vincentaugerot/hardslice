@@ -14,6 +14,7 @@ Historique :
 - v2.3 (préparation de v0.3) : les templates d'éléments génèrent sans modifier les fichiers existants et leurs tests échouent tant que l'élément n'est pas complété. Les événements de domaine sont publiés dans la transaction de la commande. Le hook de fin lance la vérification complète si elle tient dans son budget. HS000 porte sur les suppressions écrites dans le code source.
 - v2.4 (préparation de la publication) : la première préversion publiée sur NuGet.org est `0.3.0-preview.1`, qui couvre v0.2 et v0.3. `hardslice.json` porte une version de format. `.agents/` est protégé. La structure générée et les exemples suivent le template livré.
 - v2.5 (boîte d'envoi, `0.3.0-preview.5`) : un effet externe d'une commande passe par la boîte d'envoi, après la validation de sa transaction, au moins une fois, avec une clé d'idempotence (arbitrage 33). Les réactions internes restent dans la transaction. HS020 refuse le port d'un effet externe à tout autre gestionnaire.
+- v2.6 (sans hooks, `0.3.0-preview.9`) : HardSlice ne livre plus aucun hook d'agent. Les règles restent dans le build, l'agent lance une vérification ciblée avant son commit, la CI lance la vérification complète (arbitrage de PB-178).
 
 ## 1. En une phrase
 
@@ -24,7 +25,7 @@ Slogan : « des vertical slices, maintenues propres par le build ».
 ## 2. Pourquoi
 
 - **Le problème** : un agent lit `AGENTS.md`, puis l'oublie ou le contourne dès que la tâche est longue. Les consignes en prose sont des conseils, pas des garde-fous.
-- **La réponse** : des règles que le build applique, avec des messages écrits pour qu'un agent se corrige seul, et des chemins officiels (templates, skills, hooks) qui rendent la bonne structure moins chère que le contournement.
+- **La réponse** : des règles que le build applique, avec des messages écrits pour qu'un agent se corrige seul, et des chemins officiels (templates, skills) qui rendent la bonne structure moins chère que le contournement.
 
 ## 3. Ce qui existe déjà (vérifié le 27 octobre 2026, à approfondir)
 
@@ -36,7 +37,7 @@ Slogan : « des vertical slices, maintenues propres par le build ».
 
 **Conséquence : un template de plus ne suffit pas.** HardSlice se distingue sur quatre points, et chacun doit rester vrai :
 
-1. **Appliqué par le build, pour tous les agents** : les règles sont des analyseurs Roslyn et des tests. `dotnet build` et `dotnet test` échouent, quel que soit l'agent ou l'humain. Les skills et les hooks accélèrent, ils ne sont pas le garde-fou.
+1. **Appliqué par le build, pour tous les agents** : les règles sont des analyseurs Roslyn et des tests. `dotnet build` et `dotnet test` échouent, quel que soit l'agent ou l'humain. Les skills accélèrent, elles ne sont pas le garde-fou.
 2. **Des erreurs écrites pour un agent** : chaque violation dit quoi corriger, comment, et pointe vers la fiche de la règle. L'agent se corrige seul.
 3. **Adoption sur une solution existante**, en couches ou en slices : un outil ajoute le kit à une solution qui existe déjà, avec une base des violations existantes et un cliquet (le nombre de violations ne peut que baisser). C'est là que sont les vrais projets d'entreprise.
 4. **Un benchmark public et reproductible** : le même travail donné à plusieurs agents, avec et sans HardSlice, en couches et en slices, avec des chiffres.
@@ -95,8 +96,8 @@ Sans garde-fous, les agents dégradent une architecture en slices plus vite qu'u
 | Templates d'éléments | `dotnet new hardslice-command`, `hardslice-query` (une slice complète chacun, endpoint et test compris), `hardslice-module`, `hardslice-aggregate`, `hardslice-event` | Générer le code répétitif de façon déterministe. Les skills les appellent au lieu d'écrire le code à la main. Un template crée les fichiers de son élément et affiche les enregistrements à ajouter. Le code généré compile, mais ses tests et la vérification échouent tant que l'élément n'est pas complété (marqueur `TODO(hardslice):`) |
 | Analyseurs Roslyn | Paquet NuGet `HardSlice.Analyzers` dès le premier incrément | Règles appliquées à la compilation, dans l'IDE et en CI, sans copie susceptible de dériver |
 | Tests d'architecture | Projet `tests/MyApp.ArchitectureTests` | Règles de dépendances entre projets, modules et slices |
-| Kit agents | `AGENTS.md`, `.claude/CLAUDE.md`, `.github/copilot-instructions.md`, `GEMINI.md`, skills, hooks de Claude Code, Codex et Copilot CLI, pre-commit et CI générée | Guider les agents et boucler sur les erreurs |
-| Script de vérification | `scripts/check.sh` et `scripts/check.ps1` | Point unique appelé par les hooks, le pre-commit git et la CI |
+| Kit agents | `AGENTS.md`, `.claude/CLAUDE.md`, `.github/copilot-instructions.md`, `GEMINI.md`, skills, pre-commit facultatif et CI générée | Guider les agents et boucler sur les erreurs |
+| Script de vérification | `scripts/check.sh` et `scripts/check.ps1` | Point unique appelé par l'agent, le pre-commit git et la CI |
 | Outil `dotnet hardslice` | Outil local `HardSlice.Tool`, restauré avec `dotnet tool restore` et épinglé à la version des analyseurs : `check` et `explain` dès v0.2, puis `init`, `map`, `baseline`, `report` et `verify` | Vérifier, expliquer une règle, puis ajouter HardSlice à une solution existante, en couches ou en slices |
 | Benchmark | Dossier `bench/` et page de résultats | Mesurer l'effet, nourrir les articles |
 | Documentation | Une fiche par règle (`docs/rules/HS001.md`…) et un site simple | Comprendre et corriger |
@@ -116,7 +117,6 @@ hardslice.json               # version du format, style (slices), contrats de cl
 .config/dotnet-tools.json    # dotnet-ef (version d'EF Core), HardSlice.Tool (version des analyseurs)
 AGENTS.md  GEMINI.md  .github/copilot-instructions.md
 .claude/CLAUDE.md            # importe ../AGENTS.md
-.claude/settings.json  .codex/hooks.json  .github/hooks/hardslice.json   # hooks des agents
 .claude/skills/  .agents/skills/                                          # skills, la seconde copiée de la première au pack
 .githooks/pre-commit  .github/workflows/hardslice.yml                     # vérification avant commit et en CI
 scripts/check.sh  scripts/check.ps1
@@ -206,7 +206,7 @@ Chaque règle a un identifiant Roslyn propre, une sévérité par défaut (modif
 
 | Id | Règle | Mécanisme | Style |
 |---|---|---|---|
-| HS000 | Toute suppression d'une règle HS écrite dans le code source (`#pragma warning disable`, `[SuppressMessage]`) porte un commentaire `// hardslice-justification: …`. Les suppressions globales (`<NoWarn>`, `.editorconfig`, `.globalconfig`) sont protégées par les hooks et la CI, puis par la baseline en v0.5 | Analyseur | Les deux |
+| HS000 | Toute suppression d'une règle HS écrite dans le code source (`#pragma warning disable`, `[SuppressMessage]`) porte un commentaire `// hardslice-justification: …`. Les suppressions globales (`<NoWarn>`, `.editorconfig`, `.globalconfig`) sont protégées par la CI, puis par la baseline en v0.5 | Analyseur | Les deux |
 | HS001 | Le Domain ne dépend d'aucun autre projet ni d'EF Core, d'ASP.NET Core ou de la DI | Test d'architecture | Les deux |
 | HS002 | Couches : Application ne dépend ni d'Infrastructure ni d'Api, ni d'EF Core, ni de `HttpContext` | Test d'architecture | Couches |
 | HS003 | Un endpoint n'accède jamais directement à la base : il envoie une commande ou une requête | Analyseur | Les deux |
@@ -273,10 +273,12 @@ Critères : dire ce qui est fautif (le symbole exact et sa slice), la règle en 
    - Règle d'or n°1 : « pour un cas d'usage, lis sa slice et l'agrégat qu'elle utilise, rien d'autre ».
    - `.claude/CLAUDE.md` importe `AGENTS.md` (`@../AGENTS.md`). Il vit dans `.claude/` parce que Copilot CLI lit un `CLAUDE.md` racine et développerait l'import une seconde fois. `GEMINI.md` importe aussi `AGENTS.md`, que Codex et Copilot CLI lisent nativement.
 2. **Contraindre** : les analyseurs et les tests d'architecture font échouer `dotnet build` et `dotnet test`, pour tous les agents.
-3. **Boucler** (Claude Code d'abord) :
-   - Après chaque édition d'un `.cs` (`PostToolUse`), un build incrémental. Les erreurs HS reviennent à l'agent (code de sortie 2). Budget : moins de 10 secondes.
-   - Avant que l'agent rende la main (`Stop`), la vérification complète tourne : build, tests unitaires, d'architecture et d'intégration, marqueurs `TODO(hardslice):`. En cas d'échec, l'agent continue de corriger. Budget : moins de 60 secondes. Si la vérification complète dépasse ce budget, le hook lance une vérification réduite aux slices touchées. Seule la vérification complète fait foi (décision du 31/10/2026, selon la mesure de PB-045). Mesure de PB-045 : la vérification complète tient le budget, le hook de fin lance la vérification de `dotnet hardslice check` dans le processus de l'outil local, sans mode réduit. Le hook après édition lance celle de `dotnet hardslice check --build` ([coût mesuré](../performance/analyzers.md)). Réalisé par PB-046 dans `.claude/settings.json` : `dotnet hardslice hook claude <événement>` refuse aussi l'édition des fichiers protégés (`PreToolUse`), et le hook de fin relance l'agent au plus trois fois pour le même échec et huit fois par session (PB-055). Un hook qui plante ne laisse jamais passer l'agent : l'édition est refusée, ou l'échec rendu à l'agent comme une vérification en échec. `check` sort avec `0` (vérification réussie), `1` (une étape a échoué, sa sortie affichée telle quelle) ou `2` (mauvais usage seulement). Fichiers protégés (PB-053), dans l'outil (`ProtectedFiles`) et dans la seule liste écrite pour les agents, « Forbidden » de `AGENTS.md`, à laquelle les skills renvoient : `.editorconfig`, `.globalconfig`, `Directory.Build.props`, `Directory.Build.targets` et `Directory.Build.rsp` dans tout dossier. `hardslice.json`, `Directory.HardSlice.props`, `.config/dotnet-tools.json`, `.github/workflows/hardslice.yml`, `Directory.Solution.props`, `Directory.Solution.targets` et `nuget.config` à la racine. Les dossiers `scripts/`, `tests/<App>.ArchitectureTests/`, `.claude/`, `.agents/`, `.codex/`, `.github/hooks/` et `.githooks/`. `Directory.Packages.props` appartient à l'application, qui y ajoute ses paquets (PB-060) : `check` échoue quand il n'importe plus `Directory.HardSlice.props` ou qu'un projet de la solution ne reçoit plus `HardSlice.Analyzers` à sa restauration.
-   - Les autres CLI : hooks équivalents quand ils existent, sinon `AGENTS.md` leur demande de lancer `scripts/check.sh` avant de finir. Codex (`.codex/hooks.json`) et Copilot CLI (`.github/hooks/`) ont un adaptateur natif, mais Gemini CLI garde le fallback en v0.3 ([prise en charge des agents](../agents/support.md), PB-034).
+3. **Vérifier**, sans rien lancer dans le dos de l'agent (PB-178) :
+   - Pendant le travail, `scripts/check.sh --build` : un build incrémental, qui n'affiche que les erreurs.
+   - Une fois la tâche finie, avant le commit, `scripts/check.sh --changed` : build, tests unitaires et d'architecture, tests d'intégration des modules changés et de ceux qui les lisent, marqueurs `TODO(hardslice):`. `check` sort avec `0` (vérification réussie), `1` (une étape a échoué, sa sortie affichée telle quelle) ou `2` (mauvais usage seulement).
+   - En CI, `scripts/check.sh` : la vérification complète, la seule qui fait foi.
+   - Les hooks de Claude Code, Codex et Copilot CLI (PB-046, PB-047), livrés jusqu'à `0.3.0-preview.7`, sont retirés : 15,6 heures d'attente mesurées sur trois projets réels, sans un seul refus de fin de tour dû à une règle d'architecture. `dotnet hardslice upgrade` les enlève.
+   - Fichiers protégés (PB-053), dans l'outil (`ProtectedFiles`) et dans la seule liste écrite pour les agents, « Forbidden » de `AGENTS.md`, à laquelle les skills renvoient. `.editorconfig`, `.globalconfig`, `Directory.Build.props`, `Directory.Build.targets` et `Directory.Build.rsp` dans tout dossier. `hardslice.json`, `Directory.HardSlice.props`, `.config/dotnet-tools.json`, `.claude/CLAUDE.md`, `.github/workflows/hardslice.yml`, `Directory.Solution.props`, `Directory.Solution.targets` et `nuget.config`. Les dossiers `scripts/`, `tests/<App>.ArchitectureTests/`, `.claude/skills/`, `.agents/skills/`, `.githooks/` et `.hardslice/generation/`. Les réglages d'un agent appartiennent à l'application. `Directory.Packages.props` aussi, qui y ajoute ses paquets (PB-060) : `check` échoue quand il n'importe plus `Directory.HardSlice.props` ou qu'un projet de la solution ne reçoit plus `HardSlice.Analyzers` à sa restauration.
 
 ### Skills
 
@@ -295,8 +297,8 @@ Les skills sont au format Agent Skills (`SKILL.md`), lu par les quatre CLI : la 
 
 ### Garde-fous pour les agents
 
-- `scripts/check.sh` est le seul juge : l'agent n'a pas fini tant qu'il ne passe pas.
-- Désactiver une règle (`#pragma warning disable HS…`, `[SuppressMessage]`, modifier `.editorconfig`, `hardslice.json` ou `tests/MyApp.ArchitectureTests`) est interdit sans justification (HS000). Le hook peut aussi bloquer l'édition de ces fichiers.
+- `scripts/check.sh` est le seul juge : l'agent n'a pas fini tant que `scripts/check.sh --changed` ne passe pas, et la CI lance la vérification complète.
+- Désactiver une règle (`#pragma warning disable HS…`, `[SuppressMessage]`, modifier `.editorconfig`, `hardslice.json` ou `tests/MyApp.ArchitectureTests`) est interdit sans justification (HS000). La CI générée refuse une pull request qui change ces fichiers sans l'accord d'un mainteneur.
 
 ## 10. Adoption sur une solution existante
 

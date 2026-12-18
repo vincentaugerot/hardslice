@@ -27,7 +27,7 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
     public const string GenerationFolder = ".hardslice/generation/";
 
     // The instruction files of the agents that the application owns. The generation leaves them out with the protected files, which
-    // hold the skills and the hooks, so that no CLI reads an instruction twice: Gemini CLI reads GEMINI.md in every folder.
+    // hold the skills, so that no CLI reads an instruction twice: Gemini CLI reads GEMINI.md in every folder.
     // AGENTS.md stays, which every CLI reads only in the folder it runs in and its parents (docs/agents/support.md).
     public static readonly string[] AgentInstructionFiles = ["GEMINI.md", ".github/copilot-instructions.md"];
 
@@ -178,6 +178,22 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
                 plan.NoLongerGenerated.Add(path);
         }
 
+        // PB-178: the hooks that an older template generated for the agents.
+        foreach (var path in RetiredHooks.Files.Where(path => !generatedPaths.Contains(path) && File.Exists(Path.Combine(solution.Root, path))))
+        {
+            switch (RetiredHooks.Without(Text(Path.Combine(solution.Root, path))))
+            {
+                case null:
+                    break;
+                case "":
+                    plan.Delete(plan.Hooks, path);
+                    break;
+                case var rest:
+                    plan.Write(plan.Hooks, path, Encoding.UTF8.GetBytes(rest));
+                    break;
+            }
+        }
+
         // A HardSlice file that the solution tracks in a folder of the template and that the template no longer generates: an
         // older template generated it, or a maintainer added it. Only the second must stay.
         var folders = ProtectedFiles.Folders(solution.Name).Where(folder => folder != GenerationFolder).Append(RuleSheetsFolder).ToArray();
@@ -238,6 +254,7 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
         foreach (var (old, path) in moved)
             DiffMoved(old, path, Path.Combine(solution.Root, old), Path.Combine(target, path));
         WriteList(notGenerated, $"HardSlice files that the template does not generate, left as is ({notGenerated.Length}). Delete each one that an older template generated, keep one that a maintainer added");
+        WriteList(plan.Hooks, $"Hooks of the agents removed, which HardSlice no longer has, each file deleted when it held nothing else ({plan.Hooks.Count}). The agent runs 'scripts/check.sh --changed' once before the commit, and CI the full check");
         WriteList(plan.NoLongerGenerated, $"Files of the application that the template no longer generates, changed by the application, left as is ({plan.NoLongerGenerated.Count}). Delete each one that the application no longer needs");
         WriteList(plan.DeletedChanged, $"Files that the application deleted and the template changed, left deleted ({plan.DeletedChanged.Count}). Restore one that the application needs from {GenerationFolder}, which holds the new generation");
         WriteList(plan.Conflicts, $"Conflicts to resolve ({plan.Conflicts.Count}). Each file holds both changes between git conflict markers: '<<<<<<< solution', then '||||||| {plan.BaseLabel}' before the lines as the template generated them, then '=======' before '>>>>>>> template {version}'. Keep what each side needs, then remove the markers");
@@ -251,7 +268,7 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
 
         var left = plan.ToMerge.Count + moved.Length + notGenerated.Length + plan.NoLongerGenerated.Count + plan.DeletedChanged.Count + plan.SnapshotsLeft.Count;
         var summary = $"{Count(plan.Rewritten.Count, "HardSlice file")} rewritten, {Count(plan.Added.Count, "file")} added, {plan.Updated.Count} updated, "
-            + $"{plan.Merged.Count + plan.Settings.Count + plan.Snapshots.Count} merged, {plan.Removed.Count} removed, {Count(plan.Conflicts.Count, "conflict")} to resolve, {Count(left, "file")} left to merge or to review";
+            + $"{plan.Merged.Count + plan.Settings.Count + plan.Snapshots.Count} merged, {plan.Removed.Count + plan.Hooks.Count} removed, {Count(plan.Conflicts.Count, "conflict")} to resolve, {Count(left, "file")} left to merge or to review";
         if (left + plan.Conflicts.Count == 0)
         {
             output.WriteLine($"==> Upgrade done: {summary}. Review the changes with 'git diff', then run 'dotnet hardslice check'.");
@@ -296,6 +313,7 @@ internal sealed class UpgradeCommand(ICommandRunner runner, ITemplateGenerator g
         public List<string> KeptSettings { get; } = [];
         public List<string> Conflicts { get; } = [];
         public List<string> Removed { get; } = [];
+        public List<string> Hooks { get; } = [];
         public List<string> NoLongerGenerated { get; } = [];
         public List<string> DeletedChanged { get; } = [];
         public List<string> ToMerge { get; } = [];

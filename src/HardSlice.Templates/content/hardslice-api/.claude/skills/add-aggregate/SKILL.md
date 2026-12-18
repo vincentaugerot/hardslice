@@ -40,14 +40,7 @@ Run every command from the root of the solution, the folder of `MyApp.slnx`. If 
 
    Read the generated migration: it must create the table of the aggregate and nothing else. Its column `xmin` is the concurrency token, which Npgsql never creates: PostgreSQL gives that system column to every table, and the migration only records the token in the model snapshot. A change of a table that already holds rows follows [Changing the shape of stored rows](#changing-the-shape-of-stored-rows). A constraint EF Core cannot model goes in it through `migrationBuilder.Sql`. If you change the mapping again before committing, remove the migration with `dotnet ef migrations remove --project src/MyApp` and add it again; never edit a migration that may already be applied.
 8. Add the aggregate to the entry of its module in the "Modules and slices" map of `AGENTS.md`, as `Mapping: <Aggregate>Configuration`.
-9. Run the check, and fix the code until it exits 0:
-
-   ```text
-   bash scripts/check.sh --changed     # macOS, Linux, Git Bash
-   pwsh scripts/check.ps1 --changed    # Windows, PowerShell
-   ```
-
-   It runs the integration tests that your change concerns, as [Verify](../../../AGENTS.md#verify) says: the full check runs in CI, and before the commit once the pre-commit hook is on.
+9. Once the whole task is done, after the last skill that it needs, run `bash scripts/check.sh --changed` (Windows: `pwsh scripts/check.ps1 --changed`), and fix the code until it exits 0, as [Verify](../../../AGENTS.md#verify) says.
 
 10. Continue with the `add-slice` skill for each use case that creates, changes or reads the aggregate.
 

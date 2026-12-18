@@ -1,8 +1,8 @@
 namespace HardSlice.Tool;
 
-// dotnet hardslice protected: the protected files among the paths read on the standard input, the list of the hooks
-// (ProtectedFiles). The CI of the solution runs it on the files that a pull request changes, and fails it on a protected one
-// unless a maintainer approved it: the same protection as the hook before an edit, for every CLI and for humans.
+// dotnet hardslice protected: the protected files among the paths read on the standard input (ProtectedFiles). The CI of the
+// solution runs it on the files that a pull request changes, and fails it on a protected one unless a maintainer approved it,
+// whoever wrote the change, with any CLI or by hand.
 internal static class ProtectedCommand
 {
     // A path read is protected. Any other failure, such as no solution, exits with Cli.UsageError, so that the CI never reads it

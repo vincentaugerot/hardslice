@@ -17,15 +17,11 @@ internal interface ICommandRunner
     // start exits with CheckCommand.Failure and says why in its errors. With a timeout, a command still running after it is killed
     // with the processes it started, and exits with CheckCommand.Failure, its errors saying so.
     CommandOutput Capture(string fileName, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan? timeout = null);
-
-    // The same runner, except that Run writes the output and the errors of its commands to the writer, line by line, instead of
-    // the console: a hook hands them to the agent on its own streams.
-    ICommandRunner WithOutput(TextWriter writer);
 }
 
 internal sealed record CommandOutput(int ExitCode, string Output, string Error);
 
-internal sealed class ProcessRunner(Func<string, string?> environment, TextWriter? writer = null) : ICommandRunner
+internal sealed class ProcessRunner(Func<string, string?> environment) : ICommandRunner
 {
     // Set by the dotnet muxer for the processes it starts: the muxer that runs this tool, even when 'dotnet' is not on the PATH.
     public const string HostPathVariable = "DOTNET_HOST_PATH";
@@ -38,52 +34,16 @@ internal sealed class ProcessRunner(Func<string, string?> environment, TextWrite
     {
         try
         {
-            return writer is null ? RunInConsole(fileName, arguments, workingDirectory) : RunCaptured(fileName, arguments, workingDirectory);
+            using var process = Process.Start(StartInfo(fileName, arguments, workingDirectory))!;
+            process.WaitForExit();
+            return process.ExitCode;
         }
         catch (Win32Exception exception)
         {
             // The command cannot start, for example dotnet absent from the PATH: a failed step, never a crash of the tool.
-            var message = $"error: '{fileName}' cannot start: {exception.Message}";
-            if (writer is null)
-                Console.Error.WriteLine(message);
-            else
-                Write(message);
+            Console.Error.WriteLine($"error: '{fileName}' cannot start: {exception.Message}");
             return CheckCommand.Failure;
         }
-    }
-
-    private int RunInConsole(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
-    {
-        using var console = Process.Start(StartInfo(fileName, arguments, workingDirectory))!;
-        console.WaitForExit();
-        return console.ExitCode;
-    }
-
-    private int RunCaptured(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
-    {
-        var startInfo = StartInfo(fileName, arguments, workingDirectory);
-        startInfo.RedirectStandardOutput = true;
-        startInfo.RedirectStandardError = true;
-        // A hook has read its payload from the standard input: no command may wait on it.
-        startInfo.RedirectStandardInput = true;
-        using var process = Process.Start(startInfo)!;
-        process.StandardInput.Close();
-        process.OutputDataReceived += (_, line) => Write(line.Data);
-        process.ErrorDataReceived += (_, line) => Write(line.Data);
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        process.WaitForExit();
-        return process.ExitCode;
-    }
-
-    public ICommandRunner WithOutput(TextWriter output) => new ProcessRunner(environment, output);
-
-    private void Write(string? line)
-    {
-        if (line is null)
-            return;
-        lock (writer!)
-            writer.WriteLine(line);
     }
 
     public bool Succeeds(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
