@@ -2,7 +2,7 @@
 
 Every version of the three packages, `HardSlice.Templates`, `HardSlice.Analyzers` and `HardSlice.Tool`, which always share one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While HardSlice is in preview, a version may change its rules, its template and its commands, but a solution keeps the template and the versions it was generated with.
 
-## [Unreleased]
+## [0.3.0-preview.9] - 2026-12-18
 
 HardSlice gets out of the way of the agent: no hook runs after its edits nor at the end of its turns any longer. The rules stay in the build, the agent runs one targeted check before its commit, and CI runs the full one. The version `0.3.0-preview.8` was tagged and never published.
 
@@ -15,7 +15,6 @@ HardSlice gets out of the way of the agent: no hook runs after its edits nor at 
 
 - `app.WaitUntilAdvisoryLockAwaitedAsync` and `app.WaitUntilAdvisoryLockOfClassAwaitedAsync` of `AppFactory` take the number of connections to wait for, `waiting`, 1 by default: a test that sends two commands behind the one that holds the lock passes `waiting: 2`, where the wait returned at the first of them and no longer proved that the three had met. A number that is not positive is refused, and the message of a wait that times out says the number expected, the last one seen and the most seen. The skill `add-aggregate` names the parameter.
 - The skill `add-slice` shows how to order the cycles at start of two modules: the module whose cycle goes first declares in its contract an extension of `RecurringSchedule` that calls `.After<TCommand>()`, and the other module calls that extension, since HS012 refuses the command of another module. The comment of `After<TCommand>()` and the page of the item templates say it too.
-
 - `dotnet hardslice check --changed`, and `scripts/check.sh --changed`, give an agent one check to run before its commit. In a git work tree, when only module folders changed since the full check last passed, they run the build, the unit and architecture tests, and the integration tests of those modules, of the modules that read them and of no module. After any other change they run the full check, and nothing when a check already passed on the same files. `check` without argument still runs every step.
 
 ### Changed
@@ -32,6 +31,8 @@ HardSlice gets out of the way of the agent: no hook runs after its edits nor at 
 - `AppFactoryTests` started the real `OutboxPublisher` on the shared database. In an application with an after-commit handler, it could reserve up to ten messages of a test that ran at the same time, then stop without publishing them: `OutboxPublisherTests.Publishes_each_message_once_when_two_instances_publish_at_the_same_time` then failed now and then, with 15 messages published instead of 24. Only the tests were at fault: the publication of the outbox does not change, and no application lost a message. When that test fails, it now says what became of each message: published, attempted again, failed, taken over, reserved by another publisher, or never reserved with the instant it is due.
 
 ### Upgrading from 0.3.0-preview.7
+
+From a git tree without changes, run `dotnet tool update hardslice.tool --version 0.3.0-preview.9`, `dotnet hardslice upgrade`, then the `dotnet new install` of its last line, as [Upgrading a generated solution](docs/getting-started.md#upgrading-a-generated-solution) describes.
 
 `dotnet hardslice upgrade` removes the hooks of the three CLIs, deleting each file that held nothing else and keeping what you added beside them. Until you run it, they exit at once and do nothing. A hook that you want back, such as a build after each edit, is yours to write in the settings of your agent: `dotnet hardslice check --build` and `--changed` are its commands.
 
@@ -311,6 +312,7 @@ The first preview published on NuGet.org. No earlier version was published.
 - Gemini CLI stays at the fallback level, without hooks. Codex runs the hooks only once a human approves them in `/hooks`.
 - The limits of each rule are listed in [docs/rules.md](docs/rules.md).
 
+[0.3.0-preview.9]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.9
 [0.3.0-preview.7]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.7
 [0.3.0-preview.6]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.6
 [0.3.0-preview.5]: https://github.com/vincentaugerot/hardslice/releases/tag/v0.3.0-preview.5

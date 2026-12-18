@@ -6854,7 +6854,7 @@ Le mainteneur, après les deux séries du benchmark et avant la publication de `
     1. Le hook de fin de tour, dans les sessions de Claude sur trois projets réels (Brenier, Ottawa, Ghostline) : 627 exécutions, environ 15,6 heures d'attente. Médiane de 76 s sur Brenier, 63 s sur Ottawa. 20 refus : 13 pour des tests en échec, 4 pour des marqueurs, 3 pour une compilation, **aucun pour une règle HardSlice**. 28 exécutions ont fini avec le code 1 sans message, cause non étudiée. L'essentiel de cette attente date d'avant `0.3.0-preview.7`, plus rapide.
     2. Le hook après édition : 185 refus pour 292 éditions de fichiers C#, dont 118 erreurs de compilation ou de xUnit, 35 diagnostics HS015 ou HS004, tous passagers, et 32 marqueurs. Il signale surtout un changement en cours.
     3. Le hook avant édition : aucun refus réel dans ces projets, ni dans les 90 runs du benchmark.
-    4. Ce que le benchmark montre : les violations de conception tombent de 33 à 0 avec les consignes et les skills (configuration B), et restent à 0 avec les contrôles en plus (configuration C). Les contrôles n'y ont rien ajouté de mesurable. Les skills seules n'ont pas été testées.
+    4. Ce que le benchmark montre : les violations de conception tombent de 33 à 0 dans la série avec Haiku, et de 31 à 0 dans celle avec Sonnet, avec les consignes et les skills (configuration B), et restent à 0 avec les contrôles en plus (configuration C). Les contrôles n'y ont rien ajouté de mesurable. Les skills seules n'ont pas été testées.
     5. Les agents lancent déjà la vérification eux-mêmes : 318 fois par un script, 110 fois par `check --build`.
     6. Gardé : les règles dans le build, les templates, les skills, `AGENTS.md`, `check --build` pendant le travail, `check --changed` une fois avant le commit, le hook pre-commit facultatif, la CI complète et sa protection des fichiers qui portent les règles.
     7. Retiré : les hooks des trois CLI, les trois niveaux de PB-176 et le plafond de PB-174, jamais publiés, et la protection des réglages d'agents.
@@ -6862,7 +6862,7 @@ Le mainteneur, après les deux séries du benchmark et avant la publication de `
 
 ### PB-178 : Retirer les hooks, les trois niveaux et le plafond
 
-Statut : codé le 18/12/2026, CI complète à lancer. Arbitrage 37.
+Statut : terminé le 18/12/2026. Arbitrage 37.
 
 - `.claude/settings.json`, `.codex/hooks.json` et `.github/hooks/hardslice.json` ne sont plus générés. `dotnet hardslice hook` ne fait rien et sort avec le code `0`, pour une solution pas encore mise à niveau.
 - `dotnet hardslice upgrade` enlève les hooks de HardSlice de ces trois fichiers, garde ce que l'application y a ajouté et supprime un fichier qui ne tenait rien d'autre.
@@ -6872,17 +6872,17 @@ Statut : codé le 18/12/2026, CI complète à lancer. Arbitrage 37.
 
 ### PB-179 : Ramener les dates en UTC à un seul endroit
 
-Statut : à faire avant `0.3.0-preview.9`. Arbitrage 37.
+Statut : terminé le 18/12/2026. Arbitrage 37. `UtcParametersInterceptor`, que `AppDbContext` s'ajoute lui-même, envoie tout `DateTimeOffset` en UTC, et `UtcParametersTests` échoue sans lui.
 
 Dans la série du benchmark avec Haiku, trois échecs viennent du même défaut : une date reçue avec un décalage autre que UTC, comme `+05:00`, fait répondre 500, Npgsql n'écrivant que de l'UTC dans `timestamp with time zone`. Le code généré convertit en un seul endroit, avec un test qui envoie un décalage autre que UTC.
 
 ### PB-180 : Raccourcir les consignes et les skills
 
-Statut : codé le 18/12/2026, CI complète à lancer. Arbitrage 37. Les six skills chargeaient environ 28 400 mots, dont 11 600 pour `add-slice` seule. `SKILL.md` ne garde que les étapes et les cas courants (9 800 mots, dont 4 600 pour `add-slice`). Chaque cas rare a sa fiche dans `references/`, lue seulement quand la tâche le demande, et aucune consigne n'est supprimée. L'effet sur le coût et sur les erreurs n'est pas mesuré : proposer au mainteneur une série du benchmark.
+Statut : terminé le 18/12/2026. Arbitrage 37. Les six skills chargeaient environ 28 400 mots, dont 11 600 pour `add-slice` seule. `SKILL.md` ne garde que les étapes et les cas courants (9 800 mots, dont 4 600 pour `add-slice`). Chaque cas rare a sa fiche dans `references/`, lue seulement quand la tâche le demande, et aucune consigne n'est supprimée. L'effet sur le coût et sur les erreurs n'est pas mesuré : proposer au mainteneur une série du benchmark.
 
 ### PB-181 : Préparer `0.3.0-preview.9`
 
-Statut : à faire après PB-178 et PB-179. Commit de version, section du changelog, CI complète verte. **L'étiquette et la publication attendent l'accord du mainteneur.**
+Statut : version préparée le 18/12/2026, avec la section du changelog. **L'étiquette et la publication attendent l'accord du mainteneur.**
 
 ## 8. Incréments suivants
 
