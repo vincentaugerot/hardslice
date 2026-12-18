@@ -6868,7 +6868,7 @@ Statut : terminé le 18/12/2026. Arbitrage 37.
 - `dotnet hardslice upgrade` enlève les hooks de HardSlice de ces trois fichiers, garde ce que l'application y a ajouté et supprime un fichier qui ne tenait rien d'autre.
 - Les fichiers protégés ne comprennent plus les réglages des agents : restent `.claude/skills/`, `.claude/CLAUDE.md` et `.agents/skills/`, que la mise à niveau réécrit.
 - `AGENTS.md` et les six skills demandent une seule vérification, quand toute la tâche est finie. Chaque skill demandait la sienne, donc un enchaînement `add-module`, `add-aggregate`, `add-slice` en lançait trois.
-- Piste laissée de côté : `check --changed` lance la vérification complète tant qu'aucune n'est passée dans le dossier, ce que paie chaque nouveau worktree. Une base prise dans la branche amont de git l'éviterait.
+- Piste laissée de côté, puis prise par PB-182 : `check --changed` lançait la vérification complète tant qu'aucune n'était passée dans le dossier, ce que payait chaque nouveau worktree.
 
 ### PB-179 : Ramener les dates en UTC à un seul endroit
 
@@ -6882,7 +6882,39 @@ Statut : terminé le 18/12/2026. Arbitrage 37. Les six skills chargeaient enviro
 
 ### PB-181 : Préparer `0.3.0-preview.9`
 
-Statut : version préparée le 18/12/2026, avec la section du changelog. **L'étiquette et la publication attendent l'accord du mainteneur.**
+Statut : version préparée le 18/12/2026, avec la section du changelog. **L'étiquette et la publication attendent PB-182 à PB-184 (arbitrage 38), puis l'accord du mainteneur.**
+
+### Arbitrage du 18/12/2026 : trois points à solidifier avant l'étiquette
+
+La version était prête et verte. Le mainteneur a préféré y mettre d'abord trois améliorations que la conclusion du benchmark laissait ouvertes.
+
+38. **Une première vérification ciblée, un `AGENTS.md` court, des règles justifiées (PB-182 à PB-184).** Le numéro reste `0.3.0-preview.9`, jamais publié. Une règle qui n'a rien attrapé dans aucun relevé part, sauf si son absence laisse les autres se taire. Écarté : garder ces règles en simple suggestion, puisqu'une suggestion que personne ne lit coûte sa fiche, ses tests et sa place dans les consignes.
+
+### PB-182 : Partir de la branche principale pour la vérification ciblée
+
+Statut : terminé le 18/12/2026. Arbitrage 38.
+
+- `check --changed` compare avec la dernière vérification passée ou avec la base commune de la branche principale d'`origin`, et prend ce qui laisse le moins de modules à tester. La première vérification d'un nouveau worktree n'est donc plus complète d'office.
+- Une migration accompagnée d'un module changé, les lignes de `Program.cs` qui enregistrent un module et les documents à la racine ne font plus basculer vers la vérification complète.
+- Une vérification complète qui échoue impose la suivante complète, jusqu'à ce qu'une passe.
+- Mesure, par rejeu de l'historique de Brenier, Ottawa et Ghostline (159 commits qui changent un module) : la vérification ciblée suffisait pour 43 (27 %), elle suffit pour 95 (60 %). Par projet : 4 puis 19 sur 53, 31 puis 58 sur 77, 8 puis 18 sur 29.
+- Limite : l'hypothèse est que la CI a vérifié la branche principale. Si elle y est rouge, la vérification ciblée ne le voit pas, la CI de la branche de travail le voit.
+- Restent complets : `.slnx`, `.csproj`, `Directory.Packages.props`, `AppFactory.cs`, `Shared/`, les autres lignes de `Program.cs`.
+
+### PB-183 : Raccourcir `AGENTS.md`
+
+Statut : terminé le 18/12/2026. Arbitrage 38. `AGENTS.md` passe d'environ 4 900 mots à environ 3 000 dans les deux variantes. Ce qui en sort était déjà dans les skills, les fiches des règles ou `docs/deploying.md`, vérifié point par point avant la coupe. La limite de 150 lignes laissait passer des lignes de 300 mots : un test limite maintenant les mots. L'effet sur le coût et sur les erreurs n'est pas mesuré, comme pour PB-180.
+
+### PB-184 : Trier les règles sur ce qu'elles attrapent
+
+Statut : terminé le 18/12/2026. Arbitrage 38. Relevé sur les 30 runs sans consignes du benchmark (15 avec Sonnet, 15 avec Haiku) et sur 199 traces de sessions de trois projets réels.
+
+- HS009, HS019 et HS901 n'ont rien attrapé : supprimées, avec l'avertissement du nom dans `hardslice-event`.
+- HS014 signalait les mêmes tests manquants que HS018 : fusionnée dans HS018, qui demande une méthode de test dans le dossier de chaque slice, et non plus un fichier.
+- HS000, HS900 et HS902 restent : sans elles, les autres peuvent se taire sans que personne le voie. HS902 a servi une fois avec Haiku.
+- Restent 19 règles. `docs/rules.md` dit pour chacune pourquoi elle est là. Les numéros retirés ne sont jamais réutilisés.
+- Le contrat `domainEvent` de `hardslice.json` reste, bien qu'aucun analyseur ne le lise plus : l'enlever casserait la mise à niveau des solutions existantes pour rien.
+- Les règles coûtent environ 0,2 s par compilation incrémentale : le tri allège les consignes et l'entretien, pas le temps de l'agent.
 
 ## 8. Incréments suivants
 

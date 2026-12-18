@@ -589,11 +589,8 @@ public sealed class TemplatePackageTests
     public void Agent_guidance_says_how_to_schedule_a_command_every_day_with_retries()
     {
         var template = TemplateRoot(FindRepositoryRoot());
-        var agents = File.ReadAllText(Path.Combine(template, "AGENTS.md"));
         var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
 
-        agents.ShouldContain("`--every <interval>` or `--daily-at <hh:mm> --time-zone <id>` for one sent at regular intervals or every day (`--retry <delay>x<count>` after a failed cycle)");
-        agents.ShouldContain("The same line schedules a command without parameter that keeps its endpoint.");
         addSlice.ShouldContain("--name <Slice> --daily-at 04:30 --time-zone America/Toronto --retry 01:00:00x3");
         addSlice.ShouldContain("its endpoint and its schedule both send it, and its endpoint stays (HS004)");
         addSlice.ShouldContain("`FailNext(count)` fails the next cycles before the pipeline");
@@ -625,14 +622,13 @@ public sealed class TemplatePackageTests
     }
 
     // PB-109: the handler of a recurring command reads the cycle that sent it from RecurringCycleContext, which the service fills in
-    // the scope of each send, and add-slice and AGENTS.md name it.
+    // the scope of each send, and add-slice names it.
     [Fact]
     public void The_handler_of_a_recurring_command_reads_the_cycle_that_sent_it()
     {
         var template = TemplateRoot(FindRepositoryRoot());
         var service = File.ReadAllText(Path.Combine(template, "src", "MyApp", "Shared", "Messaging", "RecurringCommand.cs"));
         var tests = File.ReadAllText(Path.Combine(template, "tests", "MyApp.Tests", "Shared", "Messaging", "RecurringCommandTests.cs"));
-        var agents = File.ReadAllText(Path.Combine(template, "AGENTS.md"));
         var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
 
         service.ShouldContain("public sealed class RecurringCycleContext\n{\n    public RecurringCycle? Current { get; internal set; }\n}");
@@ -640,7 +636,6 @@ public sealed class TemplatePackageTests
         service.ShouldContain("scope.ServiceProvider.GetRequiredService<RecurringCycleContext>().Current = cycle;");
         tests.ShouldContain("public async Task Tells_the_handler_the_cycle_that_sent_its_command()");
         tests.ShouldContain("public async Task Tells_no_cycle_to_the_handler_of_a_command_sent_through_IMediator()");
-        agents.ShouldContain("Its handler reads the instant of its cycle from `RecurringCycleContext.Current`, `null` when the command comes another way.");
         addSlice.ShouldContain("injects `RecurringCycleContext` and reads `Current.Due`, the instant of the cycle, rather than `TimeProvider`");
     }
 
@@ -649,12 +644,8 @@ public sealed class TemplatePackageTests
     public void Agent_guidance_says_how_a_job_decides_whether_to_run()
     {
         var template = TemplateRoot(FindRepositoryRoot());
-        var agents = File.ReadAllText(Path.Combine(template, "AGENTS.md"));
         var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
 
-        agents.ShouldContain("A job decides whether to run through an `IRecurringCommandCondition<TCommand>` in the folder of its slice, checked before each send, which reads options or `AppDbContext` and never writes (HS006)");
-        agents.ShouldContain("The setting a job needs is checked there, never by a hosted service that only logs it nor `ValidateOnStart`.");
-        agents.ShouldContain("and the logs name each one removed.");
         addSlice.ShouldContain("registered after its handler with `.AddScoped<IRecurringCommandCondition<TCommand>, <Slice>Condition>()`");
         addSlice.ShouldContain("the cycle sends nothing and is not retried, the reason is logged once until it changes");
         addSlice.ShouldContain("`AlsoAtStart()` on the `RecurringSchedule`, which `--at-start` chains, or the key `<Module>:<Slice>:AtStart`");
@@ -671,7 +662,6 @@ public sealed class TemplatePackageTests
         var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
         var sheet = File.ReadAllText(Path.Combine(template, "docs", "rules", "HS006.md"));
 
-        agents.ShouldContain("Any other hosted service lives in the folder of the slice it triggers, sends each command through `IMediator` in a scope of its own, never writes nor tracks (HS006)");
         addSlice.ShouldContain("HS006 reports a write or a tracked read in a condition");
         addSlice.ShouldContain("never writes itself and reads, if it must, with `AsNoTracking()` on a query that loads an entity");
         sheet.ShouldStartWith("# HS006: a query handler, a hosted service or a condition of a slice reads without tracking and never writes");
@@ -699,9 +689,6 @@ public sealed class TemplatePackageTests
         agents.SkipWhile(line => line != "## Golden rules").Single(line => line.StartsWith("5. A command handler", StringComparison.Ordinal)).ShouldContain(
             "A query handler never writes, never calls `Find` nor `AsTracking`, starts each query that loads an entity with `AsNoTracking()`, "
             + $"and projects to a DTO of values: a read that loads no entity, {noEntity}, needs no `AsNoTracking()` (HS006).");
-        var background = agents.Single(line => line.StartsWith("   - **Background work**", StringComparison.Ordinal));
-        background.ShouldContain($"which reads options or `AppDbContext` and never writes (HS006): `AsNoTracking()` on a query that loads an entity, none on a read that loads none, {noEntity}.");
-        background.ShouldNotContain("`AppDbContext` with `AsNoTracking()`");
 
         addSlice.ShouldContain($"A query that loads an entity starts with `AsNoTracking()`, and a read that loads none, {noEntity}, needs none: HS006 reports a write or a tracked read in a condition.");
         addSlice.ShouldContain($"with `AsNoTracking()` on a query that loads an entity, which a read that loads none, {noEntity}, does not need (HS006)");
@@ -980,14 +967,11 @@ public sealed class TemplatePackageTests
     {
         var template = TemplateRoot(FindRepositoryRoot());
         var cycles = File.ReadAllText(Path.Combine(template, "tests", "MyApp.IntegrationTests", "RecurringCommandCycles.cs"));
-        var agents = File.ReadAllText(Path.Combine(template, "AGENTS.md"));
         var addSlice = SkillText(Path.Combine(template, ".claude", "skills", "add-slice"));
 
         cycles.ShouldContain("public RecurringCommandCycles(AppFactory app, Action<IWebHostBuilder>? configure = null, DateTimeOffset? start = null)");
         cycles.ShouldContain("        Clock = new FakeTimeProvider(start ?? TestInstants.Start);");
         cycles.ShouldContain("Clock is\n    // set to it before the host starts, so a test never moves Clock with SetUtcNow before the first use of Services.");
-        agents.ShouldContain("`dotnet new hardslice-condition --project src/MyApp/MyApp.csproj --module <Module> --command <Slice>` generates it with its tests, for a new or an existing command.");
-        agents.ShouldContain("which `--every`, `--daily-at`, `--retry` and `--at-start` (`AlsoAtStart()`, also sent once at start, or alone `RecurringSchedule.AtStart()`, at start only");
         addSlice.ShouldContain("dotnet new hardslice-condition --project src/MyApp/MyApp.csproj --module <Module> --command <Slice>\n");
         addSlice.ShouldContain("With either, `--at-start` also sends the command once when the application starts, before the first instant of its schedule");
         addSlice.ShouldContain("An existing command without parameter gets its schedule the same way. No template writes that line: test its cycles with `RecurringCommandCycles`");
@@ -1017,7 +1001,7 @@ public sealed class TemplatePackageTests
         context.ShouldContain("root.State = EntityState.Modified;");
         context.ShouldContain("but its mapping has no column besides its key and its concurrency token");
 
-        agents.ShouldContain("Concurrent commands fall in three cases, as `add-slice` details: one that creates an aggregate under a unique key relies on its unique index, whose violation the pipeline answers with 409; one that changes a stored aggregate, its root or only a child, relies on the concurrency token `RowVersion` on `xmin` that `hardslice-aggregate` maps, and a change saved by another request since the load is answered with 409 too, for the caller or the next cycle to retry; a merge that must never fail takes a transaction lock.");
+        agents.ShouldContain("The unique index of a key and the concurrency token `RowVersion` of an aggregate already answer concurrent commands with 409.");
         addSlice.ShouldNotContain("the index and the 409 cover the others");
         addSlice.ShouldContain("keep it for a merge that must never fail, as the next item says.");
         addSlice.ShouldContain("three cases, each with its own protection. A creation under a unique key relies on the unique index and its 409");
@@ -4145,7 +4129,7 @@ public sealed class TemplatePackageTests
         var extension = File.ReadAllText(Path.Combine(templateRoot, "src", "MyApp", "Shared", "Persistence", "BuiltAtStartServiceCollectionExtensions.cs"));
 
         agents.Single(line => line.StartsWith("| `src/MyApp/Shared/Persistence/` |", StringComparison.Ordinal))
-            .ShouldContain("`AddSingletonBuiltAtStart` builds a service when the application starts, such as reference data read from files, whose exception stops it (`add-module`).");
+            .ShouldContain("`AddSingletonBuiltAtStart` builds a service when the application starts (`add-module`).");
         MarkdownLines(agents).ShouldBeLessThan(150);
         sharedRule.ShouldContain("`AddSingletonBuiltAtStart` registers a service that the host builds when it starts");
         addModule.ShouldContain("\n## Values built when the application starts\n");
@@ -4157,17 +4141,14 @@ public sealed class TemplatePackageTests
     // PB-123: a test reads the exception that stopped the start of the application through app.StartFailure<TException>(), on an
     // AppFactory or an instance derived from it, which reads it in the logs of the host. BuiltAtStartTests uses it and keeps no logger
     // of its own, and add-module says that a test that replaces a store rebuilds every service built at start from it.
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AppFactory_reads_the_exception_that_stopped_the_start_of_the_application(bool noSample)
+    [Fact]
+    public void AppFactory_reads_the_exception_that_stopped_the_start_of_the_application()
     {
         var templateRoot = TemplateRoot(FindRepositoryRoot());
         var integrationTests = Path.Combine(templateRoot, "tests", "MyApp.IntegrationTests");
         var appFactory = File.ReadAllText(Path.Combine(integrationTests, "AppFactory.cs"));
         var builtAtStartTests = File.ReadAllText(Path.Combine(integrationTests, "Shared", "Persistence", "BuiltAtStartTests.cs"));
         var addModule = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-module"));
-        var agents = AgentGuidance(File.ReadAllLines(Path.Combine(templateRoot, "AGENTS.md")), noSample);
 
         appFactory.ShouldContain("public static TException StartFailure<TException>(this WebApplicationFactory<Program> app) where TException : Exception");
         appFactory.ShouldContain("using var instance = app.WithWebHostBuilder(builder => builder.ConfigureLogging(logging => logging.AddProvider(logs)));");
@@ -4180,9 +4161,6 @@ public sealed class TemplatePackageTests
         addModule.ShouldContain("rebuilds every service built at start from it, in its module and in the others: give that store data that every one of their "
             + "factories accepts, or register those services too, built from it");
         addModule.ShouldContain("app.StartFailure<ReferenceDataException>().Message.ShouldBe(\"data/2026/rates.json: $.rate is missing.\");");
-        agents.Single(line => line.StartsWith("| `tests/MyApp.IntegrationTests/` |", StringComparison.Ordinal))
-            .ShouldContain("`app.StartFailure<TException>()` reads the exception that stopped its start (`add-module`).");
-        MarkdownLines(agents).ShouldBeLessThan(150);
     }
 
     // PB-126: add-aggregate says the third form of a domain service, a stateless sealed class built once at start that holds one
@@ -4548,6 +4526,8 @@ public sealed class TemplatePackageTests
         var agents = string.Join('\n', lines);
 
         MarkdownLines(lines).ShouldBeLessThan(150, "AGENTS.md must stay short enough for an agent to keep in context.");
+        // PB-183: every session of every agent loads it, and the limit in lines let it grow to 4 900 words, most of them copies of the skills.
+        agents.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length.ShouldBeLessThan(3300, "AGENTS.md is long again: move its rare cases to the skills.");
         agents.ShouldNotContain("<!--#", customMessage: "AGENTS.md uses a template condition other than (NoSample) or (!NoSample).");
         if (noSample)
             agents.ShouldNotContain("Booking", Case.Insensitive, "AGENTS.md generated with --no-sample must not mention the Bookings sample.");
@@ -4560,7 +4540,7 @@ public sealed class TemplatePackageTests
 
         citedPaths.ShouldContain("scripts/check.sh");
         citedPaths.ShouldContain("scripts/check.ps1");
-        citedPaths.ShouldContain("docs/rules/HS016.md");
+        citedPaths.ShouldContain("docs/rules/HS015.md");
         // Forbidden names protected files that the template does not ship, so that an agent never creates one.
         citedPaths
             .Except(["Directory.Solution.props"])
@@ -4858,11 +4838,7 @@ public sealed class TemplatePackageTests
         var addSlice = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-slice"));
 
         agents.ShouldContain("an invalid request included for a command with parameters.");
-        agents.ShouldContain("The tests of a command without parameters cover a failure of the domain, or its success, instead");
-        agents.ShouldContain("`--parameters none` for a command without parameters");
         agents.ShouldContain("A command without parameters, an empty record, has none: never an empty validator;");
-        agents.ShouldContain("A command handler may read from outside, such as a download or a file, through services its module registers, such as `IHttpClientFactory`");
-        agents.ShouldContain("An effect it has outside survives a rollback, so it must stay harmless then");
         // PB-143: an effect that a rollback must cancel is produced after the commit, by an after-commit handler.
         agents.ShouldContain("never happens in a command, a query or a reaction (HS020): the aggregate raises a domain event, and an after-commit handler produces the effect once the command has committed (`add-domain-event`).");
         agents.ShouldNotContain("has no mechanism in this solution yet");
@@ -4887,8 +4863,6 @@ public sealed class TemplatePackageTests
         var addAggregate = SkillText(Path.Combine(skills, "add-aggregate"));
         var addSlice = SkillText(Path.Combine(skills, "add-slice"));
 
-        agents.ShouldContain("Save early only to translate a database error into a domain exception, or to save a root before a bulk write of its "
-            + "children in the same transaction, as `add-aggregate` details.");
         agents.ShouldContain("A command handler never calls `SaveChangesAsync`: each command runs in one transaction that the pipeline saves and commits");
         addAggregate.ShouldContain("\n## Children written in bulk\n");
         addAggregate.ShouldContain("The solution generates no helper for it");
@@ -4920,10 +4894,9 @@ public sealed class TemplatePackageTests
         var addAggregate = SkillText(Path.Combine(templateRoot, ".claude", "skills", "add-aggregate"));
 
         var database = agents.SkipWhile(line => line != "## Changing the database").TakeWhile(line => line != "## Running the API").ToArray();
-        database.Single(line => line.StartsWith("2. After any mapping change, add a migration.", StringComparison.Ordinal))
-            .ShouldContain("Read the migration before applying it: the change of a table that holds rows comes as drops and adds that lose them, "
-                + "to rewrite as a conversion in both directions, and a state stored in another shape than the one the entity shows maps "
-                + "private fields, as `add-aggregate` details.");
+        database.Single(line => line.StartsWith("2. After any mapping change, add a migration", StringComparison.Ordinal))
+            .ShouldContain("read it before applying it: the change of a table that holds rows comes as drops and adds that lose them, "
+                + "to rewrite as a conversion in both directions (`add-aggregate`).");
         MarkdownLines(agents).ShouldBeLessThan(150);
 
         addAggregate.ShouldContain("Also use when a mapping changes a table that already holds rows, when an entity stores its state in another shape");
@@ -4987,7 +4960,7 @@ public sealed class TemplatePackageTests
                 .ShouldBeInRange(0, addAggregate.IndexOf("\n## Never\n", StringComparison.Ordinal), $"add-aggregate has no section '{heading}' before Never.");
 
         var database = agents.SkipWhile(line => line != "## Changing the database").TakeWhile(line => line != "## Running the API").ToArray();
-        database.Single(line => line.StartsWith("1. Map a new aggregate", StringComparison.Ordinal))
+        database.Single(line => line.StartsWith("1. Map each aggregate", StringComparison.Ordinal))
             .ShouldEndWith("An aggregate that never changes, a value object stored in the row of its entity and rows deleted in bulk, such as a purge, "
                 + "follow `add-aggregate`.");
         MarkdownLines(agents).ShouldBeLessThan(150);
@@ -5087,12 +5060,9 @@ public sealed class TemplatePackageTests
 
         var golden = agents.SkipWhile(line => line != "## Golden rules").ToArray();
         golden.Single(line => line.StartsWith("2. A slice never uses", StringComparison.Ordinal)).ShouldEndWith(
-            "Share through the domain, a domain event or the module public contract, which also holds a service for one use case run by two "
-            + "slices, such as a job and its administration endpoint (`add-slice`).");
-        agents.Single(line => line.StartsWith("| `src/MyApp/Shared/Persistence/` |", StringComparison.Ordinal)).ShouldBe(
-            "| `src/MyApp/Shared/Persistence/` | `AppDbContext`, its registration and the migrations, and the stores outside the database that "
-            + "several modules use, such as a file or object store. It declares no module type, and a store that builds the domain types of a module goes in the contract of that module. "
-                + "`AddSingletonBuiltAtStart` builds a service when the application starts, such as reference data read from files, whose exception stops it (`add-module`). |");
+            "Share through the domain, a domain event or the public contract of the module.");
+        agents.Single(line => line.StartsWith("| `src/MyApp/Shared/Persistence/` |", StringComparison.Ordinal)).ShouldContain(
+            "the stores outside the database that several modules use. It declares no module type");
         MarkdownLines(agents).ShouldBeLessThan(150);
 
         hs017.ShouldContain("| `Persistence` | `AppDbContext`, its registration and the migrations, and the stores outside the database that several "
@@ -5794,10 +5764,8 @@ public sealed class TemplatePackageTests
         addSlice.ShouldContain("## Limits of requests of a module or an endpoint");
         addSlice.ShouldContain("`.RequireRateLimiting(<name>)`");
         agents.ShouldContain(line => line.StartsWith("| `src/MyApp/Shared/Http/` | ", StringComparison.Ordinal)
-            && line.Contains("The limit of requests of the API, per signed-in user or per address (section `RateLimiting` of `src/MyApp/appsettings.json`)")
-            && line.Contains("where CORS goes"));
-        agents.ShouldContain(line => line.Contains("Behind a proxy, name it in `ForwardedHeaders:KnownProxies`"));
-        agents.ShouldContain(line => line.Contains("`KeepRateLimits()`") && line.Contains("`app.CreateClientFrom(address)`"));
+            && line.Contains("limit of requests, forwarded headers")
+            && line.Contains("CORS go here too, never in a module (`docs/rules/HS015.md`)"));
         MarkdownLines(agents).ShouldBeLessThan(150);
         gettingStarted.ShouldContain("100 requests per address and per minute, 300 per signed-in user once the API signs its users in, set in the section `RateLimiting` of `src/Rooms/appsettings.json`");
         gettingStarted.ShouldContain("Name the proxy in `ForwardedHeaders:KnownProxies`, or the network of the platform in `ForwardedHeaders:KnownNetworks`");
@@ -5875,7 +5843,7 @@ public sealed class TemplatePackageTests
         deploying.ShouldContain("| `PORT` | The port on which the API listens, 8080 without it. |");
         deploying.ShouldNotContain("Booking", Case.Insensitive);
         sheet.ShouldContain("The health check `GET /health`");
-        agents.ShouldContain(line => line.Contains("the image that `Dockerfile` builds, with `.dockerignore`, on the port of `PORT`: `docs/deploying.md` says"));
+        agents.ShouldContain(line => line.Contains("`docs/deploying.md` says how the API runs in production: its image, its proxy, its health check and its migrations."));
         agents.ShouldContain(line => line.StartsWith("| `src/MyApp/Shared/Http/` | ", StringComparison.Ordinal) && line.Contains("`GET /health`"));
         agents.ShouldContain(line => line.Contains("In production, apply them before you deploy the API that needs them, as `docs/deploying.md` says."));
         MarkdownLines(agents).ShouldBeLessThan(150);
@@ -6007,7 +5975,7 @@ public sealed class TemplatePackageTests
         addSlice.ShouldContain("\n## The OpenAPI document\n");
         addSlice.ShouldContain("Keep the `.ProducesValidationProblem()` that the template chains on the endpoint of a request that has a validator");
         agents.ShouldContain(line => line.StartsWith("| `src/MyApp/Shared/Http/` | ", StringComparison.Ordinal) && line.Contains("`GET /openapi/v1.json`"));
-        agents.ShouldContain(line => line.Contains("naming the fields as the client writes them, such as `year`, before the handler runs, and the endpoint declares it with `.ProducesValidationProblem()`"));
+        agents.ShouldContain(line => line.Contains("naming the fields as the client writes them, such as `year`, before the handler runs."));
         MarkdownLines(agents).ShouldBeLessThan(150);
     }
 
