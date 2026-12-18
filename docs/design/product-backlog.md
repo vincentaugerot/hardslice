@@ -6557,6 +6557,8 @@ CI de ci/pb-169, chaque groupe vert
 
 Statut : fait le 16/12/2026, sur `main` depuis le 17/12/2026, donc public avant l'article. Les 45 runs ont réussi sans régression ni relance, pour 35,99 $ au prix catalogue. Violations de conception après la cinquième tâche : A 12, 9 et 10, B et C 0. Aucun écart net entre B et C, ni entre les trois sur le coût et la durée. Résultats, cas défavorables et limites dans `bench/results/2026-12-16-sonnet-5-5/`. Demandé par le mainteneur le 16/12/2026 pour un article prévu vers le 5 janvier 2027. Le protocole, les cinq tâches, le lanceur et l'outil de mesure sont dans `bench/`. Après un pilote sans aucune violation, le mainteneur a demandé d'enchaîner les tâches, puis donné son accord pour les 45 runs. Rien n'est poussé avant son accord.
 
+Seconde série, demandée par le mainteneur le 17/12/2026 et faite le 18/12/2026 : les mêmes 45 runs avec Claude Haiku 5.5, pour 13,14 $, sur `main` avec son accord. Violations de conception après la cinquième tâche : A 12, 6 et 15, B et C 0. Les consignes suffisent donc pour ce modèle aussi, et rien n'y justifie un niveau de fin de tour plus strict pour un modèle moins cher. Elles doublent à peu près le coût d'une séquence. Trois runs, un de B et deux de C, échouent au même test caché, un instant dont le décalage n'est pas UTC, que ni les consignes ni les contrôles ne couvrent. Le protocole est dans `bench/series/haiku-5-5.md`, les résultats, cas défavorables et limites dans `bench/results/2026-12-17-haiku-5-5/`.
+
 **Constat**
 
 HardSlice n'a aucun chiffre sur son effet : les démonstrations prouvent qu'un agent sait suivre le parcours, pas qu'il ferait moins bien sans. La v0.4 du plan prévoit un protocole A/B/C sur Bookings.
