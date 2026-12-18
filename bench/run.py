@@ -32,15 +32,16 @@ from duplication import duplication  # noqa: E402
 TASKS = sorted(p.name for p in (HERE / "tasks").iterdir() if p.is_dir())
 CONFIGS = ["a", "b", "c"]
 SEQUENCES = 3
-MODEL = "claude-sonnet-5-5"
-# The default of Claude Code for this model on a new installation, written so that it stays the same.
+# The model is the one thing that a series changes: bench/series/ holds the protocol of each one after the first.
+MODEL = os.environ.get("BENCH_MODEL", "claude-sonnet-5-5")
+# The same for every series, written so that it stays the same whatever the default of Claude Code for a model.
 EFFORT = "medium"
 TOOLS = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "Skill"]
 # The limits of a run, the same for every configuration.
 MAX_MINUTES = 45
 MAX_TURNS = 250
 # The launcher stops before a run that could take the total above this cost, at list price.
-MAX_COST = 70
+MAX_COST = float(os.environ.get("BENCH_MAX_COST", "70"))
 CREDENTIALS = pathlib.Path.home() / ".claude/.credentials.json"
 DAEMON = str(HERE / "docker/daemon.sh")
 

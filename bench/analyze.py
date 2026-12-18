@@ -60,7 +60,9 @@ def traced(folder, config):
     The agent mostly reads and edits through the shell, so the tools Read, Edit and Write alone say little."""
     received, attempts, tools, edits = set(), [], collections.Counter(), collections.Counter()
     for event in events(folder):
-        content = (event.get("message") or {}).get("content")
+        # A refusal of a permission carries its message as text, not as a message of the conversation.
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
         if event.get("type") == "user":
             for text in texts(content):
                 # The tool Read puts a number in front of each line.
