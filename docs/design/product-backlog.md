@@ -7043,7 +7043,7 @@ Critères d'acceptation :
 
 ### PB-187 : Refuser par défaut un endpoint qui oublie sa politique
 
-Statut : à faire, option A allégée. Arbitrage 40. Reprend la ligne différée de la section 9 sur l'autorisation des endpoints d'écriture (arbitrage 2, option B).
+Statut : terminé le 19/12/2026, option A allégée, consigne seule. Arbitrage 40. Reprend la ligne différée de la section 9 sur l'autorisation des endpoints d'écriture (arbitrage 2, option B).
 
 **D'où vient la question.** [Yatt.Templates](https://github.com/YattuX-Pro/dotnet-architecture-templates) génère un test, `EndpointSecurityConventionTests`, qui lit les routes enregistrées par l'application (`EndpointDataSource`) et échoue si un endpoint d'écriture n'exige pas d'autorisation. L'arbitrage 2 avait différé notre règle parce que l'existence d'une politique se lit à l'exécution : un test de ce genre lève cet obstacle.
 

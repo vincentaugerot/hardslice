@@ -8,6 +8,10 @@ Every version of the three packages, `HardSlice.Templates`, `HardSlice.Analyzers
 
 - When tests fail, the last lines of `dotnet hardslice check`, and of the check scripts, name the first ten with their messages and give the number of the others. The names came before all the logs of the application, 2,200 lines for one integration test that fails in the generated solution, and the output ended with counts alone. In 61 checks that failed on a test, in the benchmark and in real projects, the agent needed 51 more commands to learn which one, and ran the whole check again four times. The whole output stays in `TestResults/hardslice-check.log` until the next check that runs the tests. Nothing else changes: the output of each step, the exit codes, and the output in a terminal ([the agent loop](docs/agent-loop.md#the-check)).
 
+### Changed
+
+- The skill `add-slice` asks, with the first authentication scheme of an application, what becomes of an endpoint that names no policy. An application whose endpoints mostly ask for a session sets the `FallbackPolicy` of `docs/rules/HS015.md`, says `AllowAnonymous()` on its public endpoints and tests that an endpoint without a policy answers 401. A mostly public one sets none and passes `--require` to each protected slice or module. Only the guidance changes: no rule, no option and no generated code.
+
 ## [0.3.0-preview.9] - 2026-12-18
 
 HardSlice gets out of the way of the agent: no hook runs after its edits nor at the end of its turns any longer, its instructions are less than half of what they were, and the rules that caught nothing are gone. The others stay in the build, the agent runs one targeted check before its commit, and CI runs the full one. The version `0.3.0-preview.8` was tagged and never published.

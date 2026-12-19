@@ -1611,6 +1611,16 @@ public sealed class TemplatePackageTests
         section.ShouldNotContain("CreateAuthorizedClient(");
         section.ShouldContain("`docs/rules/HS015.md`");
         addSlice.ShouldNotContain("add-authorization");
+        // PB-187: the first scheme comes with the choice of what becomes of an endpoint without policy, in step 1 alone. The recipe
+        // of the FallbackPolicy stays in HS015.md.
+        var firstStep = section[section.IndexOf("\n1. ", StringComparison.Ordinal)..section.IndexOf("\n2. ", StringComparison.Ordinal)];
+        firstStep.ShouldContain("decide what becomes of an endpoint that names no policy");
+        firstStep.ShouldContain("set the `FallbackPolicy` of `docs/rules/HS015.md`");
+        firstStep.ShouldContain("say `AllowAnonymous()` on the public ones");
+        firstStep.ShouldContain("an endpoint without a policy answers 401 to a client without a session");
+        firstStep.ShouldContain("When the application is mostly public, set none");
+        section.Replace(firstStep, "").ShouldNotContain("FallbackPolicy");
+        section.ShouldNotContain("SetFallbackPolicy");
     }
 
     // PB-056: a DTO named Guid, or after a type of the slice, would hide that type and break the build of the slice (CS0118, CS0102).
