@@ -6882,7 +6882,7 @@ Statut : terminé le 18/12/2026. Arbitrage 37. Les six skills chargeaient enviro
 
 ### PB-181 : Préparer `0.3.0-preview.9`
 
-Statut : version préparée le 18/12/2026, avec la section du changelog. PB-182 à PB-184 (arbitrage 38), PB-185 et PB-186 (arbitrage 39) sont terminés. **L'étiquette et la publication attendent l'accord du mainteneur.**
+Statut : terminé, `0.3.0-preview.9` publiée le 19/12/2026 avec l'accord du mainteneur, avec PB-182 à PB-184 (arbitrage 38), PB-185 et PB-186 (arbitrage 39). Étiquette sur `5c65258`, CI 50403006850 et publication 50406690553 vertes, paquets vérifiés depuis NuGet.org par `scripts/verify-published.sh`, prerelease GitHub créée.
 
 ### Arbitrage du 18/12/2026 : trois points à solidifier avant l'étiquette
 
@@ -6932,7 +6932,7 @@ Statut : terminé le 18/12/2026. Arbitrage 39. Documentation seule : ni règle, 
 
 ### PB-186 : Mesurer `0.3.0-preview.9` avec Haiku 5.5
 
-Statut : terminé le 18/12/2026, en local, rien n'est poussé. Arbitrage 39. 15 runs de la configuration C, « guidance and checks », comparés aux 15 de la série précédente sur `0.3.0-preview.7`. Protocole figé avant le premier run dans `bench/series/haiku-5-5-preview9.md`, résultats dans `bench/results/2026-12-18-haiku-5-5-preview9/`.
+Statut : terminé le 18/12/2026, sur `main`. Arbitrage 39. 15 runs de la configuration C, « guidance and checks », comparés aux 15 de la série précédente sur `0.3.0-preview.7`. Protocole figé avant le premier run dans `bench/series/haiku-5-5-preview9.md`, résultats dans `bench/results/2026-12-18-haiku-5-5-preview9/`.
 
 | Par séquence (s1, s2, s3) | `0.3.0-preview.7` | `0.3.0-preview.9` | Lecture |
 |---|---|---|---|
