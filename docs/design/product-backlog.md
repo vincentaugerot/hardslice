@@ -6953,6 +6953,66 @@ Statut : terminé le 18/12/2026, sur `main`. Arbitrage 39. 15 runs de la configu
 
 Décision prévue par le protocole : publier, sans promettre d'économie.
 
+### Arbitrage du 19/12/2026 : une sortie courte et une consigne, pour la préversion suivante
+
+40. **Deux tickets après `0.3.0-preview.9` (PB-188, puis PB-187).** PB-188 raccourcit ce que l'agent lit quand un test échoue. PB-187 ajoute à une fiche la question qui évite un endpoint ouvert par oubli, option A allégée. Écarté : un test généré sur les politiques (option B), qui n'aurait attrapé aucun oubli réel dans trois projets. Ni étiquette ni publication : la version suivante attend aussi ce que Brenier relèvera en développant sur `0.3.0-preview.9`.
+
+### PB-188 : Dire à la fin quel test a échoué
+
+Statut : à faire. Arbitrage 40. Reprend la ligne de la section 9 sur la sortie courte de `check`.
+
+**Ce qui est relevé.** Quand un test d'intégration échoue, son nom et son message sont mêlés aux journaux de l'application. Dans la série PB-186, trois runs sur 15 ont eu un `--changed` en échec :
+
+- `s2-c-t5` : trois commandes pour trouver le test dans plus de 3 200 lignes,
+- `s3-c-t1` : toute la vérification relancée, seulement pour filtrer sa sortie autrement.
+
+Les agents ne lisent pas ces lignes en entier : ils coupent la sortie avec `tail` ou `grep`. Le coût est donc surtout fait de commandes et de vérifications refaites, pas de jetons lus. Ce qui compte est ce que montrent les dernières lignes.
+
+1. **Mesurer d'abord**, sur les traces des séries et les sessions d'agents des projets réels : après une vérification en échec sur un test, combien de commandes, et combien de vérifications relancées sans modification du code, avant de connaître le test et son message. Si les deux cas ci-dessus sont isolés, s'arrêter là et le dire.
+2. **Le plus petit changement qui suffit.** Regarder d'abord les options du lanceur de tests de la solution générée, comme `--show-stdout`, avant d'écrire du code dans l'outil.
+
+Critères d'acceptation :
+
+- Après l'échec d'un test, quel que soit son projet, les 40 dernières lignes de `scripts/check.sh` nomment les tests en échec, avec le message de chacun. Au-delà de dix tests, les dix premiers et le nombre des autres.
+- Les journaux de l'application restent accessibles sans relancer la vérification, et la sortie dit où : ils servent à comprendre un 500.
+- Une vérification qui passe, les codes de sortie, la sortie du compilateur et la durée ne changent pas. La sortie reste visible pendant l'exécution, en local comme en CI.
+- Un test qui ne démarre pas, comme un hôte qui tombe ou un conteneur absent, garde son erreur à l'écran.
+- `AGENTS.md` ne grossit pas.
+
+### PB-187 : Refuser par défaut un endpoint qui oublie sa politique
+
+Statut : à faire, option A allégée. Arbitrage 40. Reprend la ligne différée de la section 9 sur l'autorisation des endpoints d'écriture (arbitrage 2, option B).
+
+**D'où vient la question.** [Yatt.Templates](https://github.com/YattuX-Pro/dotnet-architecture-templates) génère un test, `EndpointSecurityConventionTests`, qui lit les routes enregistrées par l'application (`EndpointDataSource`) et échoue si un endpoint d'écriture n'exige pas d'autorisation. L'arbitrage 2 avait différé notre règle parce que l'existence d'une politique se lit à l'exécution : un test de ce genre lève cet obstacle.
+
+**Ce que ce test aurait attrapé chez nous : rien.** Rejeu du code de chaque commit de trois projets réels, le 19/12/2026, en cherchant les endpoints d'écriture sans `RequireAuthorization` ni `AllowAnonymous`, sur l'endpoint ou sur le groupe de son module.
+
+| Projet | Commits | Endpoints d'écriture distincts | Sans politique déclarée |
+|---|---|---|---|
+| Brenier | 106 | 49 | 2 (`Logout`, et `ChangePassword` pendant un temps), tous deux couverts par la `FallbackPolicy` |
+| Ghostline | 58 | 3 | 2, avant que l'application ait une authentification, aucun depuis |
+| Ottawa vs Gatineau | 194 | 1 | 1, public par choix, dans une application sans authentification |
+
+Limites du rejeu : il lit le texte du code, pas les routes à l'exécution, et ne voit pas un oubli corrigé avant le commit. Un seul des trois projets a beaucoup d'endpoints d'écriture.
+
+**Ce qui reste à améliorer.** Brenier est protégé par sa `FallbackPolicy`, qui refuse un endpoint oublié, lecture comprise, alors que le test ne regarde que les écritures. Or `references/protected-endpoints.md` ne la cite qu'en passant à l'étape 2, et l'étape 1, qui fait écrire le premier schéma d'authentification, n'en parle pas.
+
+Options :
+
+- **Option A, retenue : la consigne.** L'étape 1 de `protected-endpoints.md` demande de choisir, avec le premier schéma, ce que devient un endpoint sans politique :
+  - application dont la plupart des endpoints demandent une session : poser la `FallbackPolicy` de `HS015.md`, qui laisse passer une requête sans endpoint, et dire `AllowAnonymous()` sur les endpoints publics,
+  - application surtout publique, comme Ghostline : pas de `FallbackPolicy`, et `--require` sur chaque slice protégée.
+- **Option B : A, plus un test généré** qui lit `EndpointDataSource` et ne s'active que si l'application a un schéma d'authentification. Il servirait au second cas de A. Écartée pour l'instant : aucun oubli relevé, et un test de plus à entretenir dans chaque solution. À rouvrir au premier oubli réel dans une application sans `FallbackPolicy`.
+- **Option C, écartée : ne rien faire.**
+
+Critères d'acceptation de l'option A :
+
+- L'étape 1 donne le choix et ses deux cas, l'étape 2 ne répète pas la `FallbackPolicy`. La recette reste dans `HS015.md` seul, vers laquelle la fiche renvoie.
+- La fiche demande, avec une `FallbackPolicy`, un test d'intégration dans l'application : un endpoint sans politique répond 401 à un client sans session. Rien de plus : les tests générés couvrent déjà le 404 d'un chemin inconnu, `GET /health` ouvert sans session et le document OpenAPI sous une `FallbackPolicy`.
+- Aucune règle, aucun diagnostic, aucune option de template ni aucun code généré ne change. `AGENTS.md` ne grossit pas.
+
+Version : la première préversion après `0.3.0-preview.9`. Rien ne presse, ce ticket ne justifie pas une préversion à lui seul.
+
 ## 8. Incréments suivants
 
 | Incrément | Résultat produit | Contenu principal | Acceptation globale |
@@ -6980,7 +7040,7 @@ Décision prévue par le protocole : publier, sans promettre d'économie.
 | Contrat de données de référence immuables hors `IEntity` (HS902), vu par Ghostline | à arbitrer après PB-066 |
 | Template d'un service hébergé que ne déclenche pas une horloge (consommer une file, par exemple), et horloge de test générique qui expose ses minuteries (`WaitingClock`, vu par Ghostline) | à arbitrer sur un cas réel. L'heure quotidienne et les reprises passent par le service des commandes récurrentes depuis PB-082, dont `RecurringCommandCycles` donne l'instant attendu |
 | Aide d'écriture en masse et verrou consultatif dans `Shared/Persistence` | écarté par l'arbitrage de la section 7, documenté par PB-069 et PB-072 |
-| Règle qui exige qu'un endpoint d'écriture déclare son autorisation (`RequireAuthorization` ou `AllowAnonymous`), vue par Ghostline | à arbitrer après PB-081 (arbitrage 2) |
+| Règle qui exige qu'un endpoint d'écriture déclare son autorisation (`RequireAuthorization` ou `AllowAnonymous`), vue par Ghostline | repris par PB-187 en consigne seule (arbitrage 40) : aucun oubli réel dans l'historique de trois projets |
 | Skill `add-authorization` | écarté par l'arbitrage 3 : la consigne va dans `add-slice` (PB-081) et `HS015.md` (PB-079) |
 | HS003 étendue, ou une nouvelle règle, pour les services hébergés d'une slice | écarté par l'arbitrage 5 : HS006 étendue par PB-084 |
 | Skill `reshape-entity` ou option `--reshape` de `hardslice-entity` | écarté par l'arbitrage 6 : documenté dans `add-aggregate` par PB-085 |
@@ -7002,7 +7062,7 @@ Décision prévue par le protocole : publier, sans promettre d'économie.
 | Comparaison d'une slice existante à la forme de son template (`--dry-run`), vue par Ottawa vs Gatineau | à arbitrer (arbitrage 30) : régénérer en déplaçant la slice marche, comme pour `CompareHouseholds` |
 | Option `--built-at-start <Service>` de `hardslice-module`, qui écrit l'enregistrement d'un service construit au démarrage et ses tests, vue par Ottawa (3.14) | à arbitrer sur un second cas : écarté par l'arbitrage 31, l'enregistrement tient en une ligne qu'`add-module` donne |
 | Instantané des réponses d'une slice dans `AppFactory` (horloge fixée, limites levées, dossier des instantanés, variable qui les régénère), vu par Ottawa (5.2) | à arbitrer sur un second cas (arbitrage 31) |
-| Sortie courte de `check` quand un test d'intégration échoue : le nom du test et son message sont mêlés aux journaux de l'application, plus de 3 200 lignes dans un run du benchmark (PB-186). Un agent a mis trois commandes à trouver le test, un autre a relancé toute la vérification | à arbitrer : chaque ligne lue grossit le contexte, donc le coût |
+| Sortie courte de `check` quand un test d'intégration échoue : le nom du test et son message sont mêlés aux journaux de l'application, plus de 3 200 lignes dans un run du benchmark (PB-186). Un agent a mis trois commandes à trouver le test, un autre a relancé toute la vérification | repris par PB-188 (arbitrage 40) |
 | Méthode `ToQueryString()` générée sur la requête d'une slice, vue par Ottawa (4.2) | à arbitrer sur un second cas : la consigne de PB-136 suffit d'ici là (arbitrage 31) |
 | Option qui ajoute un champ au DTO d'une slice existante, vue par Ottawa (4.8) | à arbitrer avec l'option qui ajoute un champ à un objet valeur (arbitrage 31) |
 | Objet valeur calculé sur des collections par un service du module (constructeur privé, fabrique statique, tests qui lui donnent des listes), vu par Ghostline (17/11/2026) | à arbitrer sur un second cas (arbitrage 32) |
