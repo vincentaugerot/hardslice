@@ -2,6 +2,12 @@
 
 Every version of the three packages, `HardSlice.Templates`, `HardSlice.Analyzers` and `HardSlice.Tool`, which always share one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While HardSlice is in preview, a version may change its rules, its template and its commands, but a solution keeps the template and the versions it was generated with.
 
+## [Unreleased]
+
+### Added
+
+- When tests fail, the last lines of `dotnet hardslice check`, and of the check scripts, name the first ten with their messages and give the number of the others. The names came before all the logs of the application, 2,200 lines for one integration test that fails in the generated solution, and the output ended with counts alone. In 61 checks that failed on a test, in the benchmark and in real projects, the agent needed 51 more commands to learn which one, and ran the whole check again four times. The whole output stays in `TestResults/hardslice-check.log` until the next check that runs the tests. Nothing else changes: the output of each step, the exit codes, and the output in a terminal ([the agent loop](docs/agent-loop.md#the-check)).
+
 ## [0.3.0-preview.9] - 2026-12-18
 
 HardSlice gets out of the way of the agent: no hook runs after its edits nor at the end of its turns any longer, its instructions are less than half of what they were, and the rules that caught nothing are gone. The others stay in the build, the agent runs one targeted check before its commit, and CI runs the full one. The version `0.3.0-preview.8` was tagged and never published.

@@ -6959,7 +6959,69 @@ Décision prévue par le protocole : publier, sans promettre d'économie.
 
 ### PB-188 : Dire à la fin quel test a échoué
 
-Statut : à faire. Arbitrage 40. Reprend la ligne de la section 9 sur la sortie courte de `check`.
+Statut : terminé le 19/12/2026, sur `ci/pb-188`, dont la CI est lue par PB-187. Arbitrage 40. Reprend la ligne de la section 9 sur la sortie courte de `check`.
+
+**Mesure, avant tout code.** Les traces des trois séries du benchmark (105 runs) et les sessions d'agents de Brenier, de Ghostline et d'Ottawa vs Gatineau. Un cas est une vérification qui échoue sur un test. On compte les commandes lancées ensuite par l'agent jusqu'à ce qu'il ait sous les yeux le test et son message, sans l'attente d'une commande en arrière-plan.
+
+| Source | Cas | Aucune commande | Une | Deux ou trois | Commandes en tout | Vérifications relancées sans changer le code |
+|---|---|---|---|---|---|---|
+| Série Sonnet 5.5 | 4 | 1 | 3 | 0 | 3 | 2 |
+| Série Haiku 5.5, `0.3.0-preview.7` | 23 | 9 | 11 | 3 | 17 | 0 |
+| Série Haiku 5.5, `0.3.0-preview.9` | 3 | 1 | 1 | 1 | 4 | 1 |
+| Brenier | 15 | 5 | 8 | 2 | 12 | 1 |
+| Ottawa vs Gatineau | 16 | 5 | 7 | 4 | 15 | 0 |
+| Ghostline | 0 | | | | | |
+| **Total** | **61** | **21** | **30** | **10** | **51** | **4** |
+
+- Les deux cas connus ne sont pas isolés : 40 cas sur 61 ont demandé au moins une commande de plus, et 34 des 46 cas dont l'échec est un test d'intégration.
+- Le coût est modeste, le plus souvent un `grep` dans un journal que l'agent avait gardé. Les quatre vérifications relancées en entier sont ce qui coûte.
+- Classement fait par un script, puis relu à la main pour les cas douteux : à une ou deux unités près.
+
+**Les options du lanceur ne suffisent pas.** Essayées sur une solution générée (SDK 10.0.401, xUnit v3 4.0.2, Microsoft.Testing.Platform 2.5) avec un test d'intégration qui échoue :
+
+- `--show-stdout None` et `--show-stderr None` existent et ne retirent que 3 lignes sur 2 211 : les journaux sont la sortie du processus, que `dotnet test` recopie à la fin, pas la sortie capturée d'un test.
+- Les rapports de xUnit v3 (`--report-xunit-ctrf` et les autres) donnent le nom et le message, mais ni les journaux ni rien à l'écran. Un projet de tests d'un autre lanceur refuserait l'option, et la vérification échouerait à tort.
+
+**Solution retenue, dans l'outil seul** (`FailedTests.cs`, `ProcessRunner.RunKept`) : la sortie de `dotnet test` passe à l'écran octet pour octet et dans `TestResults/hardslice-check.log`, que le `.gitignore` du template écarte. Après un échec, la vérification ajoute les dix premiers tests, chacun avec son message sur une ligne de 400 caractères au plus, le nombre des autres et la place du journal. Aucun paquet ni fichier généré ne change.
+
+- Le journal reste jusqu'à la prochaine vérification qui lance les tests. `check --build` le garde, puisque l'agent le lit pendant qu'il corrige.
+- Dans un terminal, rien ne change, ni récapitulatif ni journal : `dotnet test` n'y dessine sa progression que s'il écrit lui-même à l'écran. Les agents et la CI lisent une sortie redirigée.
+- La lecture suit la forme des lignes et non leurs mots, que `dotnet test` traduit : vérifiée en français et avec les couleurs de la CI. Si un SDK change cette forme, la dernière ligne dit encore où lire, et la sonde du groupe `sample-hooks` échoue.
+
+**Preuve** sur une solution générée, avant et après, avec la même erreur injectée :
+
+| Cas | Lignes de la sortie | Tests nommés dans les 40 dernières lignes, avant | Après | Code |
+|---|---|---|---|---|
+| Un endpoint répond 500 | environ 2 300 | aucun des 5 | les 5 | 1 |
+| Un test unitaire | 46 | le seul | le seul, en dernières lignes | 1 |
+| 26 tests en échec | environ 2 700 | aucun | 10, puis `... and 16 more` | 1 |
+| Un hôte qui ne démarre pas | environ 3 000 | aucun des 121 | 10, avec l'erreur de démarrage, puis `... and 111 more` | 1 |
+| Un processus de test qui tombe | 270 | aucun, `dotnet test` n'en nomme pas | la place du journal, qui a l'erreur | 1 |
+| Docker absent | 42 | sans objet | le même message | 1 |
+| Vérification verte | 53 | sans objet | les mêmes étapes, aucun journal laissé, 27,0 s contre 27,3 s | 0 |
+
+Dernières lignes avant, pour le 500 :
+
+```text
+Test run summary: Failed!
+  total: 140
+  failed: 5
+  succeeded: 135
+  skipped: 0
+  duration: 13s 520ms
+Test run completed with non-success exit code: 2 (see: https://aka.ms/testingplatform/exitcodes)
+```
+
+Après, elles sont suivies de celles-ci, dont deux tests sur cinq sont repris ici :
+
+```text
+==> 5 tests failed
+failed Demo.IntegrationTests.Features.Bookings.GetBooking.GetBookingTests.Reads_a_confirmed_booking_at_the_location_returned_by_its_creation (70ms)
+  Shouldly.ShouldAssertException : response.StatusCode should be HttpStatusCode.OK but was HttpStatusCode.InternalServerError
+failed Demo.IntegrationTests.Features.Bookings.GetBooking.GetBookingTests.Returns_404_for_an_unknown_booking (10ms)
+  Shouldly.ShouldAssertException : response.StatusCode should be HttpStatusCode.NotFound but was HttpStatusCode.InternalServerError
+==> The whole output of these tests, with the logs of the application, is in TestResults/hardslice-check.log: read it there, without running the check again.
+```
 
 **Ce qui est relevé.** Quand un test d'intégration échoue, son nom et son message sont mêlés aux journaux de l'application. Dans la série PB-186, trois runs sur 15 ont eu un `--changed` en échec :
 
@@ -7062,7 +7124,7 @@ Version : la première préversion après `0.3.0-preview.9`. Rien ne presse, ce 
 | Comparaison d'une slice existante à la forme de son template (`--dry-run`), vue par Ottawa vs Gatineau | à arbitrer (arbitrage 30) : régénérer en déplaçant la slice marche, comme pour `CompareHouseholds` |
 | Option `--built-at-start <Service>` de `hardslice-module`, qui écrit l'enregistrement d'un service construit au démarrage et ses tests, vue par Ottawa (3.14) | à arbitrer sur un second cas : écarté par l'arbitrage 31, l'enregistrement tient en une ligne qu'`add-module` donne |
 | Instantané des réponses d'une slice dans `AppFactory` (horloge fixée, limites levées, dossier des instantanés, variable qui les régénère), vu par Ottawa (5.2) | à arbitrer sur un second cas (arbitrage 31) |
-| Sortie courte de `check` quand un test d'intégration échoue : le nom du test et son message sont mêlés aux journaux de l'application, plus de 3 200 lignes dans un run du benchmark (PB-186). Un agent a mis trois commandes à trouver le test, un autre a relancé toute la vérification | repris par PB-188 (arbitrage 40) |
+| Sortie courte de `check` quand un test d'intégration échoue : le nom du test et son message sont mêlés aux journaux de l'application, plus de 3 200 lignes dans un run du benchmark (PB-186). Un agent a mis trois commandes à trouver le test, un autre a relancé toute la vérification | fait par PB-188 le 19/12/2026 (arbitrage 40) |
 | Méthode `ToQueryString()` générée sur la requête d'une slice, vue par Ottawa (4.2) | à arbitrer sur un second cas : la consigne de PB-136 suffit d'ici là (arbitrage 31) |
 | Option qui ajoute un champ au DTO d'une slice existante, vue par Ottawa (4.8) | à arbitrer avec l'option qui ajoute un champ à un objet valeur (arbitrage 31) |
 | Objet valeur calculé sur des collections par un service du module (constructeur privé, fabrique statique, tests qui lui donnent des listes), vu par Ghostline (17/11/2026) | à arbitrer sur un second cas (arbitrage 32) |

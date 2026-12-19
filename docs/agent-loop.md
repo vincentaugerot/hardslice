@@ -25,6 +25,17 @@ The agent verifies its work at three moments, and nothing runs by itself between
 | once, when the task is done and before the commit | `scripts/check.sh --changed` | the rules that only the architecture tests report, the unit tests, and the integration tests that the change concerns |
 | on each pull request and each push to `main` | `scripts/check.sh` in CI | everything |
 
+When tests fail, the last lines of the check name the first ten, each with its message on one line, and give the number of the others. An agent that reads the end of the output with `tail` has them, after the thousands of lines of logs that an application writes in its integration tests:
+
+```text
+==> 1 test failed
+failed Shop.IntegrationTests.Features.Orders.GetOrder.GetOrderTests.Returns_404_for_an_unknown_order (118ms)
+  Shouldly.ShouldAssertException : response.StatusCode should be HttpStatusCode.NotFound but was HttpStatusCode.InternalServerError
+==> The whole output of these tests, with the logs of the application, is in TestResults/hardslice-check.log: read it there, without running the check again.
+```
+
+That file holds what `dotnet test` printed, the exception behind a 500 included, until the next check that runs the tests. The template leaves `TestResults/` out of git. In a terminal, `dotnet test` draws its progress itself: the check adds nothing to its output there and keeps no file.
+
 The first previews ran hooks for Claude Code, Codex and Copilot CLI: a build after each edit, and the check at the end of each turn. They are gone. On three real projects, the hook at the end of a turn ran 627 times, for about 15.6 hours of waiting, most of it before `0.3.0-preview.7` made the check faster. It refused 20 times, for tests that failed, markers left or code that did not compile, never for a broken rule of the architecture, and CI finds the same failures. The hook after an edit refused 185 edits, nearly all of them in the middle of a change that the next edits completed. `dotnet hardslice upgrade` removes them from a solution that has them.
 
 `scripts/check.sh --changed`, or `dotnet hardslice check --changed`, runs the least that the change needs. In a git work tree, it compares the files with a state that passed:

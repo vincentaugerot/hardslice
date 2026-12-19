@@ -2296,6 +2296,18 @@ CODE
     echo "error: the pre-commit hook did not refuse a commit whose full check fails after a targeted check that passed (code $commit_status)." >&2
     exit 1
   fi
+  # PB-188: after the logs of the application, the last lines name the test with its message, and the kept output holds those logs.
+  local last_lines
+  last_lines="$(strip_ansi <<< "$commit_output" | tail -n 40)"
+  if ! grep -Fxq "==> 1 test failed" <<< "$last_lines" ||
+    ! grep -Eq '^failed .*\.TargetedCheckProbeTests\.Fails_whenever_it_runs \(' <<< "$last_lines" ||
+    ! grep -Fxq "  The targeted check probe ran." <<< "$last_lines" ||
+    ! grep -Fq "is in TestResults/hardslice-check.log" <<< "$last_lines" ||
+    ! grep -Fq "Microsoft.Hosting.Lifetime" "$app/TestResults/hardslice-check.log"; then
+    printf '%s\n' "$commit_output" >&2
+    echo "error: the last 40 lines of a check that fails on a test do not name it with its message, or TestResults/hardslice-check.log does not hold the logs of the application." >&2
+    exit 1
+  fi
   app_git rm --quiet --cached "$probe_test"
   rm "${app:?}/${probe_test:?}"
   # PB-172: the full check that scripts/check.sh just passed is not repeated, and a later change of a module folder runs a targeted one.

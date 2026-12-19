@@ -1,6 +1,7 @@
 namespace HardSlice.Tool;
 
-// The verification of a solution, in one of its modes. Compiler and test output reach the console as is.
+// The verification of a solution, in one of its modes. Compiler and test output reach the console as is. A step that fails on a test ends
+// with the names and the messages of the tests that failed (FailedTests).
 internal enum CheckMode
 {
     // The full check, for humans, the pre-commit hook and CI: the only mode that leaves no step out.
@@ -73,18 +74,19 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
 
     private int RunFull(Solution solution, ModuleScope? scope)
     {
+        Delete(KeptOutput(solution));
         var restore = RestoreState.Read(solution);
         return TestProjectsInSolution(solution)
             ?? Restored(restore, Step(solution, $"Building {solution.File}", "build", solution.File))
             ?? AnalyzersReceived(solution)
-            ?? Step(solution, "Running unit tests", "test", "--project", solution.TestProject("Tests"), "--no-build")
-            ?? Step(solution, "Running architecture tests", "test", "--project", solution.TestProject("ArchitectureTests"), "--no-build")
+            ?? Tests(solution, "Running unit tests", "--project", solution.TestProject("Tests"), "--no-build")
+            ?? Tests(solution, "Running architecture tests", "--project", solution.TestProject("ArchitectureTests"), "--no-build")
             ?? OtherTestProjects(solution)
             ?? ContainerRuntime(solution)
             ?? (scope is null
-                ? Step(solution, "Running integration tests", "test", "--project", solution.TestProject("IntegrationTests"), "--no-build")
-                : Step(solution, $"Running the integration tests {(scope.Tested.Count == 0 ? "" : $"of {Modules(scope.Tested)} and those ")}outside every module",
-                    "test", "--project", solution.TestProject("IntegrationTests"), "--no-build",
+                ? Tests(solution, "Running integration tests", "--project", solution.TestProject("IntegrationTests"), "--no-build")
+                : Tests(solution, $"Running the integration tests {(scope.Tested.Count == 0 ? "" : $"of {Modules(scope.Tested)} and those ")}outside every module",
+                    "--project", solution.TestProject("IntegrationTests"), "--no-build",
                     "--filter-query", scope.IntegrationTestsQuery(solution.Name), "--ignore-exit-code", NoTestRan))
             ?? Markers(solution)
             ?? Passed(scope is null
@@ -104,7 +106,7 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
                 || known.Contains(project, StringComparer.OrdinalIgnoreCase))
                 continue;
 
-            if (Step(solution, $"Running the tests of {project}", "test", "--project", project, "--no-build") is { } failure)
+            if (Tests(solution, $"Running the tests of {project}", "--project", project, "--no-build") is { } failure)
                 return failure;
         }
 
@@ -149,6 +151,53 @@ internal sealed class CheckCommand(ICommandRunner runner, TextWriter output, Tex
     {
         output.WriteLine($"==> {title}");
         return runner.Run("dotnet", arguments, solution.Root) == 0 ? null : Failure;
+    }
+
+    // dotnet test, whose failure ends with the tests that failed, when its output was kept: in a terminal, it is not. The output of a
+    // step that passed never stays behind, nor that of an earlier check (RunFull). check --build leaves it: whoever fixes a test reads it.
+    private int? Tests(Solution solution, string title, params string[] arguments)
+    {
+        output.WriteLine($"==> {title}");
+        var kept = KeptOutput(solution);
+        if (runner.RunKept("dotnet", ["test", .. arguments], solution.Root, kept) == 0)
+        {
+            Delete(kept);
+            return null;
+        }
+
+        if (File.Exists(kept))
+        {
+            foreach (var line in FailedTests.Summary(Lines(kept)))
+                output.WriteLine(line);
+        }
+
+        return Failure;
+    }
+
+    private static string KeptOutput(Solution solution) => Path.Combine(solution.Root, FailedTests.KeptOutput);
+
+    private static string[] Lines(string file)
+    {
+        try
+        {
+            return File.ReadAllLines(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static void Delete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The output of an earlier step stays: it never changes the verdict.
+        }
     }
 
     // dotnet test --no-build runs the binaries of the last build of a test project: one left out of the .slnx is no longer

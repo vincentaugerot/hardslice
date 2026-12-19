@@ -10,6 +10,11 @@ internal interface ICommandRunner
     // Runs a command in the console of the tool: its output is never captured nor reinterpreted.
     int Run(string fileName, IReadOnlyList<string> arguments, string workingDirectory);
 
+    // Runs a command as Run does and, when the console of the tool is redirected, as by an agent, a pipe or CI, also writes its
+    // standard output to the file, byte for byte. In a terminal, where a command draws its progress and its colors only when it writes to
+    // the terminal itself, it writes no file. A file that cannot be written never fails the command.
+    int RunKept(string fileName, IReadOnlyList<string> arguments, string workingDirectory, string file);
+
     // Runs a command with its output discarded: true if it exits 0, false if it fails or cannot start.
     bool Succeeds(string fileName, IReadOnlyList<string> arguments, string workingDirectory);
 
@@ -30,11 +35,75 @@ internal sealed class ProcessRunner(Func<string, string?> environment) : IComman
     public static string Resolve(string fileName, Func<string, string?> environment) =>
         fileName == "dotnet" && environment(HostPathVariable) is { Length: > 0 } host && File.Exists(host) ? host : fileName;
 
-    public int Run(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
+    public int Run(string fileName, IReadOnlyList<string> arguments, string workingDirectory) =>
+        Run(StartInfo(fileName, arguments, workingDirectory), fileName, _ => { });
+
+    public int RunKept(string fileName, IReadOnlyList<string> arguments, string workingDirectory, string file) =>
+        Console.IsOutputRedirected
+            ? RunKept(fileName, arguments, workingDirectory, file, Console.OpenStandardOutput())
+            : Run(fileName, arguments, workingDirectory);
+
+    internal int RunKept(string fileName, IReadOnlyList<string> arguments, string workingDirectory, string file, Stream console)
+    {
+        var startInfo = StartInfo(fileName, arguments, workingDirectory);
+        startInfo.RedirectStandardOutput = true;
+        return Run(startInfo, fileName, process =>
+        {
+            var copy = Task.Run(() => Copy(process.StandardOutput.BaseStream, console, file));
+            process.WaitForExit();
+            // A process that the command started and left running may hold its output open: the step is over without it.
+            copy.Wait(OutputGrace);
+        });
+    }
+
+    private static readonly TimeSpan OutputGrace = TimeSpan.FromSeconds(5);
+
+    // Copies each block as it comes, so that the console shows it while the command runs. A console whose reader is gone, as after
+    // 'head', or a full disk stops its own copy alone: the command is always read to its end, and never blocks on a full pipe.
+    private static void Copy(Stream source, Stream console, string file)
+    {
+        using var kept = Create(file);
+        var targets = new List<Stream> { console };
+        if (kept is not null)
+            targets.Add(kept);
+        var buffer = new byte[16 * 1024];
+        while (source.Read(buffer) is > 0 and var read)
+            targets.RemoveAll(target => !TryWrite(target, buffer.AsSpan(0, read)));
+    }
+
+    private static bool TryWrite(Stream target, ReadOnlySpan<byte> bytes)
     {
         try
         {
-            using var process = Process.Start(StartInfo(fileName, arguments, workingDirectory))!;
+            target.Write(bytes);
+            target.Flush();
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    private static FileStream? Create(string file)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            return new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static int Run(ProcessStartInfo startInfo, string fileName, Action<Process> started)
+    {
+        try
+        {
+            using var process = Process.Start(startInfo)!;
+            started(process);
             process.WaitForExit();
             return process.ExitCode;
         }

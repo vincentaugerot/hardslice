@@ -55,6 +55,84 @@ public sealed class ProcessRunnerTests
         result.Output.ShouldBe("listed\n");
     }
 
+    // PB-188: the console shows each line while the command runs, and the file holds the same bytes.
+    [Fact]
+    public async Task A_kept_command_writes_its_output_to_the_console_as_it_comes_and_to_the_file()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Skip("sh is a command of Linux and macOS.");
+
+        var folder = Directory.CreateTempSubdirectory("hardslice-kept-").FullName;
+        try
+        {
+            var (file, go) = (Path.Combine(folder, "TestResults", "kept.log"), Path.Combine(folder, "go"));
+            using var console = new FirstWrite();
+            var run = Task.Run(() => new ProcessRunner(_ => null).RunKept(
+                "sh", ["-c", "printf 'first \\303\\251\\n'; while [ ! -f go ]; do sleep 0.05; done; echo last; exit 3"], folder, file, console),
+                TestContext.Current.CancellationToken);
+
+            // The command waits for the file that this test writes once the console has the first line.
+            await console.Written.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            run.IsCompleted.ShouldBeFalse();
+            await File.WriteAllTextAsync(go, "", TestContext.Current.CancellationToken);
+
+            (await run).ShouldBe(3);
+            console.Text.ShouldBe("first \u00e9\nlast\n");
+            (await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).ShouldBe(console.Text);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // PB-188: neither a file that cannot be written nor a console whose reader is gone changes the result of the command.
+    [Fact]
+    public void A_kept_command_keeps_its_code_when_the_file_or_the_console_cannot_be_written()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Skip("sh is a command of Linux and macOS.");
+
+        var folder = Directory.CreateTempSubdirectory("hardslice-kept-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "TestResults"), "a file where the folder should be");
+            using var console = new FirstWrite();
+            var runner = new ProcessRunner(_ => null);
+            runner.RunKept("sh", ["-c", "echo shown; exit 2"], folder, Path.Combine(folder, "TestResults", "kept.log"), console).ShouldBe(2);
+            console.Text.ShouldBe("shown\n");
+
+            // More than a pipe holds: a command whose output is no longer read would never end.
+            var file = Path.Combine(folder, "kept.log");
+            runner.RunKept("sh", ["-c", "head -c 300000 /dev/zero; exit 2"], folder, file, new ClosedConsole()).ShouldBe(2);
+            new FileInfo(file).Length.ShouldBe(300000);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private sealed class FirstWrite : MemoryStream
+    {
+        private readonly TaskCompletionSource _written = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Written => _written.Task;
+
+        public string Text => System.Text.Encoding.UTF8.GetString(ToArray());
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            base.Write(buffer);
+            _written.TrySetResult();
+        }
+    }
+
+    private sealed class ClosedConsole : MemoryStream
+    {
+        public override void Write(ReadOnlySpan<byte> buffer) => throw new IOException("Broken pipe");
+    }
+
     // A folder of the user: the first account that runs a check never owns the state of the others.
     [Fact]
     public void The_state_of_the_check_lives_in_a_folder_of_the_user()

@@ -29,6 +29,20 @@ internal sealed class FakeRunner : ICommandRunner
     public int Run(string fileName, IReadOnlyList<string> arguments, string workingDirectory) =>
         Record(fileName, arguments, workingDirectory);
 
+    // The output given with the command is in the file, as in a redirected console. Without one, there is no file, as in a terminal.
+    public int RunKept(string fileName, IReadOnlyList<string> arguments, string workingDirectory, string file)
+    {
+        var exitCode = Record(fileName, arguments, workingDirectory);
+        var command = Commands[^1];
+        if (_outputs.FirstOrDefault(output => command.StartsWith(output.Key, StringComparison.Ordinal)).Value is { } text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, text);
+        }
+
+        return exitCode;
+    }
+
     public bool Succeeds(string fileName, IReadOnlyList<string> arguments, string workingDirectory) =>
         Record(fileName, arguments, workingDirectory) == 0;
 
